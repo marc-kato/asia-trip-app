@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Calendar, Clock, ExternalLink, MapPin, Pencil, Plus, Trash2, Users, User } from 'lucide-react';
+import { Calendar, Clock, ExternalLink, MapPin, Pencil, Plus, Trash2, User, Users, X } from 'lucide-react';
 import type { City, ItemStatus, ItineraryItem, Traveler } from '../data/types';
 
 interface ItineraryViewProps {
@@ -13,7 +13,7 @@ interface ItineraryViewProps {
   onOpenOnMap: (item: ItineraryItem) => void;
 }
 
-type ViewMode = 'mine' | 'everyone' | number;
+type ViewMode = 'mine' | 'individual' | 'everyone';
 
 function formatDateHeading(isoDate: string): string {
   const [y, m, d] = isoDate.split('-').map(Number);
@@ -43,19 +43,39 @@ export function ItineraryView({
   onOpenOnMap
 }: ItineraryViewProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('mine');
+  const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+  const [includeGroupForPerson, setIncludeGroupForPerson] = useState<boolean>(true);
   const [statusFilter, setStatusFilter] = useState<'all' | ItemStatus>('all');
 
   const travelerById = new Map(travelers.map((t) => [t.id, t]));
+  const selectedPerson = selectedPersonId !== null ? travelerById.get(selectedPersonId) ?? null : null;
+
+  function matchesTraveler(item: ItineraryItem, travelerId: number): boolean {
+    if (item.traveler_ids.length > 0) {
+      return item.traveler_ids.includes(travelerId);
+    }
+    return item.created_by === travelerId;
+  }
 
   const filtered = items
     .filter((item) => item.city_id === city.id)
     .filter((item) => {
       if (statusFilter !== 'all' && item.status !== statusFilter) return false;
-      if (viewMode === 'everyone') return true;
-      if (viewMode === 'mine') {
-        return item.scope === 'all' || item.traveler_ids.includes(currentTravelerId) || item.created_by === currentTravelerId;
+
+      // If a specific person is selected from the Person dropdown:
+      if (selectedPersonId !== null) {
+        if (item.scope === 'all') {
+          return viewMode !== 'individual' && includeGroupForPerson;
+        }
+        return matchesTraveler(item, selectedPersonId);
       }
-      return item.scope === 'all' || item.traveler_ids.includes(viewMode);
+
+      if (viewMode === 'everyone') return true;
+      if (viewMode === 'individual') {
+        return item.scope === 'individual';
+      }
+      // 'mine': All group plans + plans assigned to current traveler
+      return item.scope === 'all' || matchesTraveler(item, currentTravelerId);
     })
     .sort((a, b) => a.item_date.localeCompare(b.item_date) || a.sort_order - b.sort_order || a.id - b.id);
 
@@ -89,23 +109,42 @@ export function ItineraryView({
         </button>
       </div>
 
-      {/* View Mode & Status Controls */}
+      {/* View Mode & Person Selector */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 text-xs font-medium">
           <button
             type="button"
-            onClick={() => setViewMode('mine')}
-            className={`px-3 py-1.5 rounded-lg transition ${
-              viewMode === 'mine' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
+            onClick={() => {
+              setViewMode('mine');
+              setSelectedPersonId(null);
+            }}
+            className={`px-2.5 py-1.5 rounded-lg transition ${
+              viewMode === 'mine' && selectedPersonId === null
+                ? 'bg-white text-teal-800 shadow-xs'
+                : 'text-slate-600'
             }`}
           >
             My Schedule
           </button>
           <button
             type="button"
-            onClick={() => setViewMode('everyone')}
-            className={`px-3 py-1.5 rounded-lg transition ${
-              viewMode === 'everyone' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
+            onClick={() => setViewMode('individual')}
+            className={`px-2.5 py-1.5 rounded-lg transition ${
+              viewMode === 'individual' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600'
+            }`}
+          >
+            Individual
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setViewMode('everyone');
+              setSelectedPersonId(null);
+            }}
+            className={`px-2.5 py-1.5 rounded-lg transition ${
+              viewMode === 'everyone' && selectedPersonId === null
+                ? 'bg-white text-teal-800 shadow-xs'
+                : 'text-slate-600'
             }`}
           >
             Everyone
@@ -113,12 +152,15 @@ export function ItineraryView({
         </div>
 
         <select
-          aria-label="Filter by traveler"
-          value={typeof viewMode === 'number' ? String(viewMode) : ''}
-          onChange={(e) => setViewMode(e.target.value ? Number(e.target.value) : 'everyone')}
+          aria-label="View a specific person's itinerary"
+          value={selectedPersonId !== null ? String(selectedPersonId) : ''}
+          onChange={(e) => {
+            const next = e.target.value ? Number(e.target.value) : null;
+            setSelectedPersonId(next);
+          }}
           className="text-xs rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-slate-700 font-medium"
         >
-          <option value="">Person filter…</option>
+          <option value="">All people…</option>
           {travelers.map((t) => (
             <option key={t.id} value={t.id}>
               {t.display_name}
@@ -126,6 +168,37 @@ export function ItineraryView({
           ))}
         </select>
       </div>
+
+      {/* Active Person Filter Banner */}
+      {selectedPerson && (
+        <div className="bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-indigo-900">
+          <span className="font-semibold flex items-center gap-1.5">
+            <User className="w-3.5 h-3.5" />
+            Viewing {selectedPerson.display_name}'s {viewMode === 'individual' || !includeGroupForPerson ? 'individual plans' : 'full itinerary'}
+          </span>
+          <div className="flex items-center gap-2">
+            {viewMode !== 'individual' && (
+              <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px] font-medium">
+                <input
+                  type="checkbox"
+                  checked={includeGroupForPerson}
+                  onChange={(e) => setIncludeGroupForPerson(e.target.checked)}
+                  className="accent-indigo-600 rounded"
+                />
+                Include group plans
+              </label>
+            )}
+            <button
+              type="button"
+              onClick={() => setSelectedPersonId(null)}
+              aria-label="Clear person filter"
+              className="p-0.5 rounded hover:bg-indigo-100"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Status chips */}
       <div className="flex gap-1.5 overflow-x-auto pb-0.5">
@@ -148,8 +221,14 @@ export function ItineraryView({
       {/* Grouped Days */}
       {grouped.size === 0 ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center space-y-2">
-          <p className="text-sm font-semibold text-slate-700">No plans match this filter</p>
-          <p className="text-xs text-slate-500">Tap “Add Plan” to add a group or personal activity in {city.name}.</p>
+          <p className="text-sm font-semibold text-slate-700">
+            {viewMode === 'individual'
+              ? `No individual plans in ${city.name}${selectedPerson ? ` for ${selectedPerson.display_name}` : ''} yet`
+              : 'No plans match this filter'}
+          </p>
+          <p className="text-xs text-slate-500">
+            Tap “Add Plan” and choose <strong>Just Me / Select</strong> to add an individual plan in {city.name}.
+          </p>
         </div>
       ) : (
         Array.from(grouped.entries()).map(([dateKey, dayItems]) => (
