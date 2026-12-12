@@ -28,17 +28,17 @@ export function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: 
 }
 
 export function formatDistance(meters: number): string {
-  const km = meters / 1000;
-  const miles = meters / 1609.344;
-  if (meters < 1000) {
-    return `${Math.round(meters)} m (${miles.toFixed(2)} mi)`;
+  const feet = meters * 3.28084;
+  if (feet < 528) {
+    const rounded = Math.max(10, Math.round(feet / 10) * 10);
+    return `${rounded} ft`;
   }
-  return `${km.toFixed(1)} km (${miles.toFixed(1)} mi)`;
+  const miles = meters / 1609.344;
+  return `${miles < 10 ? miles.toFixed(1) : Math.round(miles)} mi`;
 }
 
 export function formatShortDistance(meters: number): string {
-  if (meters < 1000) return `${Math.round(meters)} m`;
-  return `${(meters / 1000).toFixed(1)} km`;
+  return formatDistance(meters);
 }
 
 export function formatDuration(seconds: number): string {
