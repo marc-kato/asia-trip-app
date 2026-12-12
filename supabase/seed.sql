@@ -10,7 +10,7 @@ values
   ('Marc',     'MK', '#0f766e', 'admin',  'Marc.Kato@comcast.net'),
   ('Manila',   'MN', '#0d9488', 'editor', null),
   ('Latda',    'LA', '#2563eb', 'editor', null),
-  ('Whit',     'WH', '#1d4ed8', 'editor', null),
+  ('Whitney',  'WH', '#1d4ed8', 'editor', null),
   ('David',    'DV', '#d97706', 'editor', null),
   ('Victoria', 'VC', '#9333ea', 'editor', null),
   ('Alex',     'AX', '#7c3aed', 'editor', null),
@@ -18,7 +18,6 @@ values
   ('Sharon',   'SH', '#059669', 'editor', null),
   ('Miya',     'MY', '#10b981', 'editor', null),
   ('Annie',    'AN', '#16a34a', 'editor', null),
-  ('Victor',   'VT', '#ea580c', 'editor', null),
   ('Boun',     'BN', '#4f46e5', 'editor', null),
   ('Sim',      'SM', '#6366f1', 'editor', null)
 on conflict (display_name) do nothing;
@@ -47,15 +46,15 @@ select
   s.notes
 from (
   values
-    ('macau',         'The St. Regis Macao @ The Londoner', 'The Londoner Macao, Estrada do Istmo, Cotai, Macau',          22.1456, 113.5653, '2027-01-06'::date, '2027-01-08'::date, array['Marc','Manila','Latda','Whit','Victoria','David'], '30-minute walk to Broadway Food Street'),
-    ('hong-kong',     'Motto by Hilton Hong Kong Soho',     '83 Jervois St, Sheung Wan, Hong Kong',                        22.2853, 114.1503, '2027-01-08'::date, '2027-01-11'::date, array['Marc','Manila','Latda','Whit'],                    'Close to Sheung Wan MTR & Soho dining'),
+    ('macau',         'The St. Regis Macao @ The Londoner', 'The Londoner Macao, Estrada do Istmo, Cotai, Macau',          22.1456, 113.5653, '2027-01-06'::date, '2027-01-08'::date, array['Marc','Manila','Latda','Whitney','Victoria','David'], '30-minute walk to Broadway Food Street'),
+    ('hong-kong',     'Motto by Hilton Hong Kong Soho',     '83 Jervois St, Sheung Wan, Hong Kong',                        22.2853, 114.1503, '2027-01-08'::date, '2027-01-11'::date, array['Marc','Manila','Latda','Whitney'],                    'Close to Sheung Wan MTR & Soho dining'),
     ('hong-kong',     'Eco Tree Hotel Sheung Wan',          '156-160 Des Voeux Rd West, Sai Ying Pun, Hong Kong',          22.2881, 114.1422, '2027-01-08'::date, '2027-01-11'::date, array['David'],                                           'Short walk from Motto by Hilton Soho'),
-    ('vientiane',     'Amari Vientiane',                    'Fa Ngum Rd, Vientiane, Laos',                                 17.9632, 102.6015, '2027-01-11'::date, '2027-01-14'::date, array['Marc','Manila','Latda','Whit','David'],            'Near Vientiane Night Market & Mekong riverside'),
+    ('vientiane',     'Amari Vientiane',                    'Fa Ngum Rd, Vientiane, Laos',                                 17.9632, 102.6015, '2027-01-11'::date, '2027-01-14'::date, array['Marc','Manila','Latda','Whitney','David'],            'Near Vientiane Night Market & Mekong riverside'),
     ('vientiane',     'Vientiane Airbnb',                   'Vientiane, Laos (update exact address once confirmed)',        17.9667, 102.6131, '2027-01-11'::date, '2027-01-14'::date, array['Sharon','Miya'],                                   'Add confirmed Airbnb address in app'),
-    ('luang-prabang', 'V Maison Boutique Hotel',            'Ban Wat Sene, Luang Prabang, Laos',                           19.8936, 102.1387, '2027-01-14'::date, '2027-01-18'::date, array['Marc','Manila','Latda','Whit'],                    'Walking distance to Night Market & Mount Phousi'),
+    ('luang-prabang', 'V Maison Boutique Hotel',            'Ban Wat Sene, Luang Prabang, Laos',                           19.8936, 102.1387, '2027-01-14'::date, '2027-01-18'::date, array['Marc','Manila','Latda','Whitney'],                    'Walking distance to Night Market & Mount Phousi'),
     ('luang-prabang', 'Elegant Boutique Hotel',             'Luang Prabang, Laos',                                         19.8904, 102.1361, '2027-01-14'::date, '2027-01-18'::date, array['Sharon','Miya','Annie'],                           'Central Luang Prabang'),
-    ('luang-prabang', 'Airbnb near Elegant Boutique',       'Near Elegant Boutique Hotel, Luang Prabang, Laos',            19.8908, 102.1366, '2027-01-14'::date, '2027-01-18'::date, array['David','Victor'],                                  'Update exact pin/address once confirmed'),
-    ('bangkok',       'Crowne Plaza Bangkok Lumpini Park',  '952 Rama IV Rd, Suriya Wong, Bang Rak, Bangkok 10500',        13.7294, 100.5332, '2027-01-18'::date, '2027-01-21'::date, array['Marc','Manila','Latda','Whit','David'],            'Steps from Silom, Sala Daeng BTS & Lumpini Park')
+    ('luang-prabang', 'Airbnb near Elegant Boutique',       'Near Elegant Boutique Hotel, Luang Prabang, Laos',            19.8908, 102.1366, '2027-01-14'::date, '2027-01-18'::date, array['David'],                                           'Update exact pin/address once confirmed'),
+    ('bangkok',       'Crowne Plaza Bangkok Lumpini Park',  '952 Rama IV Rd, Suriya Wong, Bang Rak, Bangkok 10500',        13.7294, 100.5332, '2027-01-18'::date, '2027-01-21'::date, array['Marc','Manila','Latda','Whitney','David'],            'Steps from Silom, Sala Daeng BTS & Lumpini Park')
 ) as s(city_slug, name, address, lat, lng, check_in, check_out, guest_names, notes)
 join public.cities c on c.slug = s.city_slug;
 

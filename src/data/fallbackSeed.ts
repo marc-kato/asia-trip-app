@@ -14,7 +14,7 @@ export const FALLBACK_TRAVELERS: Traveler[] = [
   { id: 1, auth_user_id: null, email: 'Marc.Kato@comcast.net', display_name: 'Marc', initials: 'MK', color: '#0f766e', role: 'admin' },
   { id: 2, auth_user_id: null, email: null, display_name: 'Manila', initials: 'MN', color: '#0d9488', role: 'editor' },
   { id: 3, auth_user_id: null, email: null, display_name: 'Latda', initials: 'LA', color: '#2563eb', role: 'editor' },
-  { id: 4, auth_user_id: null, email: null, display_name: 'Whit', initials: 'WH', color: '#1d4ed8', role: 'editor' },
+  { id: 4, auth_user_id: null, email: null, display_name: 'Whitney', initials: 'WH', color: '#1d4ed8', role: 'editor' },
   { id: 5, auth_user_id: null, email: null, display_name: 'David', initials: 'DV', color: '#d97706', role: 'editor' },
   { id: 6, auth_user_id: null, email: null, display_name: 'Victoria', initials: 'VC', color: '#9333ea', role: 'editor' },
   { id: 7, auth_user_id: null, email: null, display_name: 'Alex', initials: 'AX', color: '#7c3aed', role: 'editor' },
@@ -22,7 +22,6 @@ export const FALLBACK_TRAVELERS: Traveler[] = [
   { id: 9, auth_user_id: null, email: null, display_name: 'Sharon', initials: 'SH', color: '#059669', role: 'editor' },
   { id: 10, auth_user_id: null, email: null, display_name: 'Miya', initials: 'MY', color: '#10b981', role: 'editor' },
   { id: 11, auth_user_id: null, email: null, display_name: 'Annie', initials: 'AN', color: '#16a34a', role: 'editor' },
-  { id: 12, auth_user_id: null, email: null, display_name: 'Victor', initials: 'VT', color: '#ea580c', role: 'editor' },
   { id: 13, auth_user_id: null, email: null, display_name: 'Boun', initials: 'BN', color: '#4f46e5', role: 'editor' },
   { id: 14, auth_user_id: null, email: null, display_name: 'Sim', initials: 'SM', color: '#6366f1', role: 'editor' }
 ];
@@ -43,7 +42,7 @@ export const FALLBACK_STAYS: Stay[] = [
   { id: 5, city_id: 3, name: 'Vientiane Airbnb', address: 'Vientiane, Laos (update exact address once confirmed)', lat: 17.9667, lng: 102.6131, check_in: '2027-01-11', check_out: '2027-01-14', traveler_ids: [9, 10], notes: 'Add confirmed Airbnb address in app' },
   { id: 6, city_id: 4, name: 'V Maison Boutique Hotel', address: 'Ban Wat Sene, Luang Prabang, Laos', lat: 19.8936, lng: 102.1387, check_in: '2027-01-14', check_out: '2027-01-18', traveler_ids: [1, 2, 3, 4], notes: 'Walking distance to Night Market & Mount Phousi' },
   { id: 7, city_id: 4, name: 'Elegant Boutique Hotel', address: 'Luang Prabang, Laos', lat: 19.8904, lng: 102.1361, check_in: '2027-01-14', check_out: '2027-01-18', traveler_ids: [9, 10, 11], notes: 'Central Luang Prabang' },
-  { id: 8, city_id: 4, name: 'Airbnb near Elegant Boutique', address: 'Near Elegant Boutique Hotel, Luang Prabang, Laos', lat: 19.8908, lng: 102.1366, check_in: '2027-01-14', check_out: '2027-01-18', traveler_ids: [5, 12], notes: 'Update exact pin/address once confirmed' },
+  { id: 8, city_id: 4, name: 'Airbnb near Elegant Boutique', address: 'Near Elegant Boutique Hotel, Luang Prabang, Laos', lat: 19.8908, lng: 102.1366, check_in: '2027-01-14', check_out: '2027-01-18', traveler_ids: [5], notes: 'Update exact pin/address once confirmed' },
   { id: 9, city_id: 5, name: 'Crowne Plaza Bangkok Lumpini Park', address: '952 Rama IV Rd, Suriya Wong, Bang Rak, Bangkok 10500', lat: 13.7294, lng: 100.5332, check_in: '2027-01-18', check_out: '2027-01-21', traveler_ids: [1, 2, 3, 4, 5], notes: 'Steps from Silom, Sala Daeng BTS & Lumpini Park' }
 ];
 
