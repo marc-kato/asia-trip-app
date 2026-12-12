@@ -24,13 +24,13 @@ Offline-ready Progressive Web App (PWA) for our Jan 4–21, 2027 group trip acro
    npm run dev
    ```
 
-### 3. Push to GitHub (`marckato-dev`)
-Create a **private** repository named `asia-trip-app` under https://github.com/marckato-dev, then run:
+### 3. Push to GitHub (`marc-kato`)
+Create a **private** repository named `asia-trip-app` under https://github.com/marc-kato, then run:
 ```bash
 git init
 git branch -M main
 git add .
 git commit -m "chore: Phase 0 PWA scaffold and Supabase schema/seed"
-git remote add origin https://github.com/marckato-dev/asia-trip-app.git
+git remote add origin https://github.com/marc-kato/asia-trip-app.git
 git push -u origin main
 ```

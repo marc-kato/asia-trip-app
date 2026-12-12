@@ -1,0 +1,265 @@
+import { useState } from 'react';
+import { Calendar, Clock, ExternalLink, MapPin, Pencil, Plus, Trash2, Users, User } from 'lucide-react';
+import type { City, ItemStatus, ItineraryItem, Traveler } from '../data/types';
+
+interface ItineraryViewProps {
+  city: City;
+  items: ItineraryItem[];
+  travelers: Traveler[];
+  currentTravelerId: number;
+  onAddClick: () => void;
+  onEditClick: (item: ItineraryItem) => void;
+  onDeleteClick: (item: ItineraryItem) => void;
+  onOpenOnMap: (item: ItineraryItem) => void;
+}
+
+type ViewMode = 'mine' | 'everyone' | number;
+
+function formatDateHeading(isoDate: string): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC'
+  });
+}
+
+function statusPill(status: ItemStatus): string {
+  if (status === 'confirmed') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+  if (status === 'tentative') return 'bg-amber-50 text-amber-700 border-amber-200';
+  return 'bg-slate-100 text-slate-600 border-slate-200';
+}
+
+export function ItineraryView({
+  city,
+  items,
+  travelers,
+  currentTravelerId,
+  onAddClick,
+  onEditClick,
+  onDeleteClick,
+  onOpenOnMap
+}: ItineraryViewProps) {
+  const [viewMode, setViewMode] = useState<ViewMode>('mine');
+  const [statusFilter, setStatusFilter] = useState<'all' | ItemStatus>('all');
+
+  const travelerById = new Map(travelers.map((t) => [t.id, t]));
+
+  const filtered = items
+    .filter((item) => item.city_id === city.id)
+    .filter((item) => {
+      if (statusFilter !== 'all' && item.status !== statusFilter) return false;
+      if (viewMode === 'everyone') return true;
+      if (viewMode === 'mine') {
+        return item.scope === 'all' || item.traveler_ids.includes(currentTravelerId) || item.created_by === currentTravelerId;
+      }
+      return item.scope === 'all' || item.traveler_ids.includes(viewMode);
+    })
+    .sort((a, b) => a.item_date.localeCompare(b.item_date) || a.sort_order - b.sort_order || a.id - b.id);
+
+  const grouped = new Map<string, ItineraryItem[]>();
+  for (const item of filtered) {
+    const list = grouped.get(item.item_date) ?? [];
+    list.push(item);
+    grouped.set(item.item_date, list);
+  }
+
+  return (
+    <div className="space-y-3 pb-20">
+      {/* City Summary Banner */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-sm font-bold text-slate-900">{city.name}</div>
+          <div className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
+            <Calendar className="w-3.5 h-3.5 shrink-0 text-teal-700" />
+            <span>
+              {formatDateHeading(city.start_date)} – {formatDateHeading(city.end_date)}
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onAddClick}
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 transition"
+        >
+          <Plus className="w-4 h-4" />
+          Add Plan
+        </button>
+      </div>
+
+      {/* View Mode & Status Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 text-xs font-medium">
+          <button
+            type="button"
+            onClick={() => setViewMode('mine')}
+            className={`px-3 py-1.5 rounded-lg transition ${
+              viewMode === 'mine' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
+            }`}
+          >
+            My Schedule
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('everyone')}
+            className={`px-3 py-1.5 rounded-lg transition ${
+              viewMode === 'everyone' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
+            }`}
+          >
+            Everyone
+          </button>
+        </div>
+
+        <select
+          aria-label="Filter by traveler"
+          value={typeof viewMode === 'number' ? String(viewMode) : ''}
+          onChange={(e) => setViewMode(e.target.value ? Number(e.target.value) : 'everyone')}
+          className="text-xs rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-slate-700 font-medium"
+        >
+          <option value="">Person filter…</option>
+          {travelers.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.display_name}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* Status chips */}
+      <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+        {(['all', 'confirmed', 'tentative', 'idea'] as const).map((st) => (
+          <button
+            key={st}
+            type="button"
+            onClick={() => setStatusFilter(st)}
+            className={`px-2.5 py-1 rounded-full text-xs font-medium capitalize border transition whitespace-nowrap ${
+              statusFilter === st
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+            }`}
+          >
+            {st === 'all' ? 'All Statuses' : st}
+          </button>
+        ))}
+      </div>
+
+      {/* Grouped Days */}
+      {grouped.size === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center space-y-2">
+          <p className="text-sm font-semibold text-slate-700">No plans match this filter</p>
+          <p className="text-xs text-slate-500">Tap “Add Plan” to add a group or personal activity in {city.name}.</p>
+        </div>
+      ) : (
+        Array.from(grouped.entries()).map(([dateKey, dayItems]) => (
+          <section key={dateKey} className="space-y-2">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 pt-1">
+              {formatDateHeading(dateKey)} · {city.name}
+            </h2>
+            {dayItems.map((item) => {
+              const assignedNames = item.traveler_ids
+                .map((id) => travelerById.get(id)?.display_name)
+                .filter(Boolean) as string[];
+              const isPending = item.id < 0;
+
+              return (
+                <article
+                  key={item.id}
+                  className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2 shadow-2xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-slate-900 leading-snug">{item.title}</h3>
+                    <span
+                      className={`text-[11px] px-2 py-0.5 rounded-full font-medium capitalize border shrink-0 ${statusPill(
+                        item.status
+                      )}`}
+                    >
+                      {item.status}
+                    </span>
+                  </div>
+
+                  {/* Meta badges */}
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                    {item.time_label && (
+                      <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+                        <Clock className="w-3.5 h-3.5 text-slate-400" />
+                        {item.time_label}
+                      </span>
+                    )}
+                    <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 capitalize text-[11px]">
+                      {item.category}
+                    </span>
+                    {item.scope === 'all' ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 text-[11px] font-medium">
+                        <Users className="w-3 h-3" />
+                        All Travelers
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-medium">
+                        <User className="w-3 h-3" />
+                        {assignedNames.length > 0 ? assignedNames.join(', ') : 'Personal'}
+                      </span>
+                    )}
+                    {isPending && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-medium">
+                        Pending sync
+                      </span>
+                    )}
+                  </div>
+
+                  {item.notes && <p className="text-xs text-slate-600 leading-relaxed">{item.notes}</p>}
+
+                  {/* Card Actions */}
+                  <div className="flex items-center justify-between pt-1 border-t border-slate-100">
+                    <div className="flex items-center gap-2">
+                      {item.lat !== null && item.lng !== null && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenOnMap(item)}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-teal-700 hover:text-teal-900"
+                        >
+                          <MapPin className="w-3.5 h-3.5" />
+                          {item.location_name || 'Show on map'}
+                        </button>
+                      )}
+                      {item.url && (
+                        <a
+                          href={item.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          Link
+                        </a>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onEditClick(item)}
+                        aria-label="Edit plan"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteClick(item)}
+                        aria-label="Delete plan"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+        ))
+      )}
+    </div>
+  );
+}

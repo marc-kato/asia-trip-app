@@ -1,0 +1,394 @@
+import { supabase } from './supabase';
+import {
+  enqueueMutation,
+  loadCachedTrip,
+  loadPendingMutations,
+  removeMutation,
+  saveCachedTrip,
+  type PendingMutation
+} from './offlineStore';
+import { createFallbackTripData, type TripData } from '../data/fallbackSeed';
+import type { DocItem, ItineraryItem, Stay } from '../data/types';
+
+export type NewItineraryInput = Omit<ItineraryItem, 'id' | 'updated_at'>;
+export type NewStayInput = Omit<Stay, 'id'>;
+export type NewDocInput = Omit<DocItem, 'id'>;
+
+function makeId(): string {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+export async function flushPendingMutations(): Promise<{ flushed: number; remaining: number }> {
+  if (!supabase || !navigator.onLine) {
+    const queued = await loadPendingMutations();
+    return { flushed: 0, remaining: queued.length };
+  }
+
+  const mutations = await loadPendingMutations();
+  let flushed = 0;
+
+  for (const m of mutations) {
+    try {
+      if (m.action === 'insert') {
+        const { error } = await supabase.from(m.table).insert(m.payload);
+        if (error) throw error;
+      } else if (m.action === 'update') {
+        const { error } = await supabase.from(m.table).update(m.payload).eq('id', m.rowId);
+        if (error) throw error;
+      } else if (m.action === 'delete') {
+        const { error } = await supabase.from(m.table).delete().eq('id', m.rowId);
+        if (error) throw error;
+      }
+      await removeMutation(m.id);
+      flushed += 1;
+    } catch {
+      // Stop on first failure so ordering is preserved
+      break;
+    }
+  }
+
+  const remaining = (await loadPendingMutations()).length;
+  return { flushed, remaining };
+}
+
+export async function fetchTripData(useRemote: boolean): Promise<{ data: TripData; fromCache: boolean; pendingCount: number }> {
+  const pending = await loadPendingMutations();
+
+  if (useRemote && supabase && navigator.onLine) {
+    if (pending.length > 0) {
+      await flushPendingMutations();
+    }
+
+    const [travelersRes, citiesRes, staysRes, itemsRes, flightsRes, docsRes] = await Promise.all([
+      supabase.from('travelers').select('*').order('id'),
+      supabase.from('cities').select('*').order('sort_order'),
+      supabase.from('stays').select('*').order('check_in'),
+      supabase.from('itinerary_items').select('*').order('item_date').order('sort_order').order('id'),
+      supabase.from('flights').select('*').order('sort_order'),
+      supabase.from('docs_and_lists').select('*').order('sort_order').order('id')
+    ]);
+
+    const firstError =
+      travelersRes.error ||
+      citiesRes.error ||
+      staysRes.error ||
+      itemsRes.error ||
+      flightsRes.error ||
+      docsRes.error;
+
+    if (!firstError) {
+      const data: TripData = {
+        travelers: travelersRes.data ?? [],
+        cities: citiesRes.data ?? [],
+        stays: staysRes.data ?? [],
+        itineraryItems: itemsRes.data ?? [],
+        flights: flightsRes.data ?? [],
+        docs: docsRes.data ?? [],
+        lastSyncedAt: new Date().toISOString()
+      };
+      await saveCachedTrip(data);
+      const remaining = (await loadPendingMutations()).length;
+      return { data, fromCache: false, pendingCount: remaining };
+    }
+  }
+
+  const cached = await loadCachedTrip();
+  if (cached) {
+    return { data: cached, fromCache: true, pendingCount: pending.length };
+  }
+
+  const fallback = createFallbackTripData();
+  await saveCachedTrip(fallback);
+  return { data: fallback, fromCache: true, pendingCount: pending.length };
+}
+
+export async function addItineraryItem(
+  input: NewItineraryInput,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; queued: boolean }> {
+  const tempId = -Date.now();
+  const optimisticItem: ItineraryItem = {
+    ...input,
+    id: tempId,
+    updated_at: new Date().toISOString()
+  };
+
+  if (useRemote && supabase && navigator.onLine) {
+    const { data, error } = await supabase.from('itinerary_items').insert(input).select('*').single();
+    if (!error && data) {
+      const nextData: TripData = {
+        ...currentData,
+        itineraryItems: [...currentData.itineraryItems, data as ItineraryItem],
+        lastSyncedAt: new Date().toISOString()
+      };
+      await saveCachedTrip(nextData);
+      return { nextData, queued: false };
+    }
+  }
+
+  if (useRemote && supabase) {
+    const m: PendingMutation = {
+      id: makeId(),
+      table: 'itinerary_items',
+      action: 'insert',
+      payload: input as unknown as Record<string, unknown>,
+      tempId,
+      createdAt: new Date().toISOString()
+    };
+    await enqueueMutation(m);
+  }
+
+  const nextData: TripData = {
+    ...currentData,
+    itineraryItems: [...currentData.itineraryItems, optimisticItem]
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, queued: useRemote };
+}
+
+export async function updateItineraryItem(
+  rowId: number,
+  patch: Partial<NewItineraryInput>,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; queued: boolean }> {
+  if (useRemote && supabase && navigator.onLine && rowId > 0) {
+    const { data, error } = await supabase
+      .from('itinerary_items')
+      .update(patch)
+      .eq('id', rowId)
+      .select('*')
+      .single();
+    if (!error && data) {
+      const nextData: TripData = {
+        ...currentData,
+        itineraryItems: currentData.itineraryItems.map((it) => (it.id === rowId ? (data as ItineraryItem) : it)),
+        lastSyncedAt: new Date().toISOString()
+      };
+      await saveCachedTrip(nextData);
+      return { nextData, queued: false };
+    }
+  }
+
+  if (useRemote && supabase && rowId > 0) {
+    await enqueueMutation({
+      id: makeId(),
+      table: 'itinerary_items',
+      action: 'update',
+      rowId,
+      payload: patch as Record<string, unknown>,
+      createdAt: new Date().toISOString()
+    });
+  }
+
+  const nextData: TripData = {
+    ...currentData,
+    itineraryItems: currentData.itineraryItems.map((it) =>
+      it.id === rowId ? { ...it, ...patch, updated_at: new Date().toISOString() } : it
+    )
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, queued: useRemote };
+}
+
+export async function deleteItineraryItem(
+  rowId: number,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; queued: boolean }> {
+  if (useRemote && supabase && navigator.onLine && rowId > 0) {
+    const { error } = await supabase.from('itinerary_items').delete().eq('id', rowId);
+    if (!error) {
+      const nextData: TripData = {
+        ...currentData,
+        itineraryItems: currentData.itineraryItems.filter((it) => it.id !== rowId),
+        lastSyncedAt: new Date().toISOString()
+      };
+      await saveCachedTrip(nextData);
+      return { nextData, queued: false };
+    }
+  }
+
+  if (useRemote && supabase && rowId > 0) {
+    await enqueueMutation({
+      id: makeId(),
+      table: 'itinerary_items',
+      action: 'delete',
+      rowId,
+      createdAt: new Date().toISOString()
+    });
+  }
+
+  const nextData: TripData = {
+    ...currentData,
+    itineraryItems: currentData.itineraryItems.filter((it) => it.id !== rowId)
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, queued: useRemote };
+}
+
+export async function saveStay(
+  input: NewStayInput,
+  editingId: number | null,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; queued: boolean }> {
+  if (editingId !== null) {
+    if (useRemote && supabase && navigator.onLine && editingId > 0) {
+      const { data, error } = await supabase.from('stays').update(input).eq('id', editingId).select('*').single();
+      if (!error && data) {
+        const nextData: TripData = {
+          ...currentData,
+          stays: currentData.stays.map((s) => (s.id === editingId ? (data as Stay) : s)),
+          lastSyncedAt: new Date().toISOString()
+        };
+        await saveCachedTrip(nextData);
+        return { nextData, queued: false };
+      }
+    }
+    if (useRemote && supabase && editingId > 0) {
+      await enqueueMutation({
+        id: makeId(),
+        table: 'stays',
+        action: 'update',
+        rowId: editingId,
+        payload: input as unknown as Record<string, unknown>,
+        createdAt: new Date().toISOString()
+      });
+    }
+    const nextData: TripData = {
+      ...currentData,
+      stays: currentData.stays.map((s) => (s.id === editingId ? { ...s, ...input } : s))
+    };
+    await saveCachedTrip(nextData);
+    return { nextData, queued: useRemote };
+  }
+
+  const tempId = -Date.now();
+  if (useRemote && supabase && navigator.onLine) {
+    const { data, error } = await supabase.from('stays').insert(input).select('*').single();
+    if (!error && data) {
+      const nextData: TripData = {
+        ...currentData,
+        stays: [...currentData.stays, data as Stay],
+        lastSyncedAt: new Date().toISOString()
+      };
+      await saveCachedTrip(nextData);
+      return { nextData, queued: false };
+    }
+  }
+  if (useRemote && supabase) {
+    await enqueueMutation({
+      id: makeId(),
+      table: 'stays',
+      action: 'insert',
+      payload: input as unknown as Record<string, unknown>,
+      tempId,
+      createdAt: new Date().toISOString()
+    });
+  }
+  const nextData: TripData = {
+    ...currentData,
+    stays: [...currentData.stays, { ...input, id: tempId }]
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, queued: useRemote };
+}
+
+export async function toggleDocCheck(
+  doc: DocItem,
+  travelerId: number,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; queued: boolean }> {
+  const alreadyChecked = doc.checked_by.includes(travelerId);
+  const nextChecked = alreadyChecked
+    ? doc.checked_by.filter((id) => id !== travelerId)
+    : [...doc.checked_by, travelerId];
+
+  if (useRemote && supabase && navigator.onLine && doc.id > 0) {
+    const { data, error } = await supabase
+      .from('docs_and_lists')
+      .update({ checked_by: nextChecked })
+      .eq('id', doc.id)
+      .select('*')
+      .single();
+    if (!error && data) {
+      const nextData: TripData = {
+        ...currentData,
+        docs: currentData.docs.map((d) => (d.id === doc.id ? (data as DocItem) : d)),
+        lastSyncedAt: new Date().toISOString()
+      };
+      await saveCachedTrip(nextData);
+      return { nextData, queued: false };
+    }
+  }
+
+  if (useRemote && supabase && doc.id > 0) {
+    await enqueueMutation({
+      id: makeId(),
+      table: 'docs_and_lists',
+      action: 'update',
+      rowId: doc.id,
+      payload: { checked_by: nextChecked },
+      createdAt: new Date().toISOString()
+    });
+  }
+
+  const nextData: TripData = {
+    ...currentData,
+    docs: currentData.docs.map((d) => (d.id === doc.id ? { ...d, checked_by: nextChecked } : d))
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, queued: useRemote };
+}
+
+export async function addShoppingItem(
+  title: string,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; queued: boolean }> {
+  const input: NewDocInput = {
+    kind: 'shopping',
+    city_id: null,
+    title: title.trim(),
+    due_date: null,
+    url: null,
+    notes: null,
+    checked_by: [],
+    sort_order: 20 + currentData.docs.length
+  };
+  const tempId = -Date.now();
+
+  if (useRemote && supabase && navigator.onLine) {
+    const { data, error } = await supabase.from('docs_and_lists').insert(input).select('*').single();
+    if (!error && data) {
+      const nextData: TripData = {
+        ...currentData,
+        docs: [...currentData.docs, data as DocItem],
+        lastSyncedAt: new Date().toISOString()
+      };
+      await saveCachedTrip(nextData);
+      return { nextData, queued: false };
+    }
+  }
+
+  if (useRemote && supabase) {
+    await enqueueMutation({
+      id: makeId(),
+      table: 'docs_and_lists',
+      action: 'insert',
+      payload: input as unknown as Record<string, unknown>,
+      tempId,
+      createdAt: new Date().toISOString()
+    });
+  }
+
+  const nextData: TripData = {
+    ...currentData,
+    docs: [...currentData.docs, { ...input, id: tempId }]
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, queued: useRemote };
+}
