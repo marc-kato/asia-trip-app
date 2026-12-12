@@ -1,12 +1,15 @@
 import { useState, type FormEvent } from 'react';
 import { Banknote, Bus, ExternalLink, FileCheck2, Plus, ShoppingBag, Trash2 } from 'lucide-react';
-import type { City, DocItem } from '../data/types';
+import type { City, DocItem, Traveler } from '../data/types';
+import { AdminPasswordPanel } from './AdminPasswordPanel';
 
 interface DocsViewProps {
   city: City;
   docs: DocItem[];
-  currentTravelerId: number;
-  currentTravelerName: string;
+  travelers: Traveler[];
+  currentTraveler: Traveler;
+  useRemote: boolean;
+  isOnline: boolean;
   onToggleDoc: (doc: DocItem) => Promise<void>;
   onAddShopping: (title: string) => Promise<void>;
   onDeleteShopping: (doc: DocItem) => Promise<void>;
@@ -15,12 +18,16 @@ interface DocsViewProps {
 export function DocsView({
   city,
   docs,
-  currentTravelerId,
-  currentTravelerName,
+  travelers,
+  currentTraveler,
+  useRemote,
+  isOnline,
   onToggleDoc,
   onAddShopping,
   onDeleteShopping
 }: DocsViewProps) {
+  const currentTravelerId = currentTraveler.id;
+  const currentTravelerName = currentTraveler.display_name;
   const [newItem, setNewItem] = useState('');
   const [adding, setAdding] = useState(false);
 
@@ -167,6 +174,11 @@ export function DocsView({
           </form>
         </div>
       </section>
+
+      {/* Admin-Only Password Manager */}
+      {currentTraveler.role === 'admin' && (
+        <AdminPasswordPanel travelers={travelers} useRemote={useRemote} isOnline={isOnline} />
+      )}
     </div>
   );
 }

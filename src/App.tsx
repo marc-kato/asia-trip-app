@@ -382,8 +382,10 @@ export default function App() {
           <DocsView
             city={activeCity}
             docs={tripData.docs}
-            currentTravelerId={currentTraveler.id}
-            currentTravelerName={currentTraveler.display_name}
+            travelers={tripData.travelers}
+            currentTraveler={currentTraveler}
+            useRemote={useRemote}
+            isOnline={isOnline}
             onToggleDoc={handleToggleDoc}
             onAddShopping={handleAddShopping}
             onDeleteShopping={handleDeleteShopping}
