@@ -53,15 +53,30 @@ Deno.serve(async (req) => {
     }
 
     // 2. Confirm caller has role = 'admin' in public.travelers
-    const { data: callerRow, error: roleErr } = await supabaseAdmin
+    let { data: callerRow, error: roleErr } = await supabaseAdmin
       .from('travelers')
-      .select('id, role')
-      .or(`auth_user_id.eq.${caller.id},email.ilike.${caller.email}`)
-      .limit(1)
+      .select('id, role, email')
+      .eq('auth_user_id', caller.id)
       .maybeSingle();
 
-    if (roleErr || !callerRow || callerRow.role !== 'admin') {
-      return jsonResponse({ error: 'Forbidden: admin role required' }, 403);
+    if (!callerRow && !roleErr) {
+      const byEmail = await supabaseAdmin
+        .from('travelers')
+        .select('id, role, email')
+        .ilike('email', caller.email.trim())
+        .maybeSingle();
+      callerRow = byEmail.data;
+      roleErr = byEmail.error;
+    }
+
+    if (roleErr) {
+      return jsonResponse({ error: `Role lookup failed: ${roleErr.message}` }, 500);
+    }
+    if (!callerRow || callerRow.role !== 'admin') {
+      return jsonResponse(
+        { error: `Forbidden: admin role required (signed in as ${caller.email})` },
+        403
+      );
     }
 
     // 3. Validate request payload
