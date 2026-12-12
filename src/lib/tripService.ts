@@ -8,7 +8,7 @@ import {
   type PendingMutation
 } from './offlineStore';
 import { createFallbackTripData, type TripData } from '../data/fallbackSeed';
-import type { DocItem, ItineraryItem, Stay } from '../data/types';
+import type { DocItem, ItineraryItem, Stay, Traveler, TravelerRole } from '../data/types';
 
 export type NewItineraryInput = Omit<ItineraryItem, 'id' | 'updated_at'>;
 export type NewStayInput = Omit<Stay, 'id'>;
@@ -429,4 +429,40 @@ export async function deleteShoppingItem(
   };
   await saveCachedTrip(nextData);
   return { nextData, queued: useRemote };
+}
+
+export async function updateTravelerRole(
+  travelerId: number,
+  role: TravelerRole,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; error: string | null }> {
+  if (useRemote && supabase) {
+    if (!navigator.onLine) {
+      return { nextData: currentData, error: 'You need internet to change roles.' };
+    }
+    const { data, error } = await supabase
+      .from('travelers')
+      .update({ role })
+      .eq('id', travelerId)
+      .select('*')
+      .single();
+    if (error || !data) {
+      return { nextData: currentData, error: error?.message ?? 'Failed to update role.' };
+    }
+    const nextData: TripData = {
+      ...currentData,
+      travelers: currentData.travelers.map((t) => (t.id === travelerId ? (data as Traveler) : t)),
+      lastSyncedAt: new Date().toISOString()
+    };
+    await saveCachedTrip(nextData);
+    return { nextData, error: null };
+  }
+
+  const nextData: TripData = {
+    ...currentData,
+    travelers: currentData.travelers.map((t) => (t.id === travelerId ? { ...t, role } : t))
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, error: null };
 }

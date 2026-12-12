@@ -21,11 +21,12 @@ import {
   saveStay,
   toggleDocCheck,
   updateItineraryItem,
+  updateTravelerRole,
   type NewItineraryInput,
   type NewStayInput
 } from './lib/tripService';
 import type { TripData } from './data/fallbackSeed';
-import type { DocItem, ItineraryItem } from './data/types';
+import type { DocItem, ItineraryItem, TravelerRole } from './data/types';
 import { AuthGate } from './components/AuthGate';
 import { ItineraryView } from './components/ItineraryView';
 import { PlanModal } from './components/PlanModal';
@@ -238,6 +239,13 @@ export default function App() {
     if (queued) setPendingCount((c) => c + 1);
   }
 
+  async function handleChangeTravelerRole(travelerId: number, role: TravelerRole): Promise<string | null> {
+    if (!tripData) return 'Trip data not loaded.';
+    const { nextData, error } = await updateTravelerRole(travelerId, role, tripData, useRemote);
+    setTripData(nextData);
+    return error;
+  }
+
   async function handleSignOut() {
     if (supabase && session) {
       await supabase.auth.signOut();
@@ -389,6 +397,7 @@ export default function App() {
             onToggleDoc={handleToggleDoc}
             onAddShopping={handleAddShopping}
             onDeleteShopping={handleDeleteShopping}
+            onChangeTravelerRole={handleChangeTravelerRole}
           />
         )}
       </main>
