@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { Banknote, Bus, ExternalLink, FileCheck2, Plus, ShoppingBag, Trash2 } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Banknote, Bus, ExternalLink, FileCheck2, Plus, ShoppingBag, Trash2, User } from 'lucide-react';
 import type { City, DocItem, Traveler, TravelerRole } from '../data/types';
 import { AdminPasswordPanel } from './AdminPasswordPanel';
 
@@ -10,8 +10,8 @@ interface DocsViewProps {
   currentTraveler: Traveler;
   useRemote: boolean;
   isOnline: boolean;
-  onToggleDoc: (doc: DocItem) => Promise<void>;
-  onAddShopping: (title: string) => Promise<void>;
+  onToggleDoc: (doc: DocItem, targetTravelerId: number) => Promise<void>;
+  onAddShopping: (title: string, targetTravelerId: number) => Promise<void>;
   onDeleteShopping: (doc: DocItem) => Promise<void>;
   onChangeTravelerRole: (travelerId: number, role: TravelerRole) => Promise<string | null>;
 }
@@ -28,41 +28,79 @@ export function DocsView({
   onDeleteShopping,
   onChangeTravelerRole
 }: DocsViewProps) {
-  const currentTravelerId = currentTraveler.id;
-  const currentTravelerName = currentTraveler.display_name;
+  const [selectedTravelerId, setSelectedTravelerId] = useState<number>(currentTraveler.id);
   const [newItem, setNewItem] = useState('');
   const [adding, setAdding] = useState(false);
 
+  // Keep default synced if signed-in traveler changes (e.g. Preview Mode switcher)
+  useEffect(() => {
+    setSelectedTravelerId(currentTraveler.id);
+  }, [currentTraveler.id]);
+
+  const selectedTraveler = travelers.find((t) => t.id === selectedTravelerId) ?? currentTraveler;
+  const isOwnList = selectedTraveler.id === currentTraveler.id;
+  const canEditSelectedShopping = isOwnList || currentTraveler.role === 'admin';
+  const canEditSelectedVisas = isOwnList || currentTraveler.role === 'admin';
+
   const visas = docs.filter((d) => d.kind === 'visa');
-  const shopping = docs.filter((d) => d.kind === 'shopping' && d.created_by === currentTravelerId);
+  const shopping = docs.filter((d) => d.kind === 'shopping' && d.created_by === selectedTraveler.id);
 
   async function handleAddShopping(e: FormEvent) {
     e.preventDefault();
-    if (!newItem.trim()) return;
+    if (!newItem.trim() || !canEditSelectedShopping) return;
     setAdding(true);
-    await onAddShopping(newItem.trim());
+    await onAddShopping(newItem.trim(), selectedTraveler.id);
     setNewItem('');
     setAdding(false);
   }
 
   return (
     <div className="space-y-5 pb-20">
+      {/* Person Switcher for Visas & What to Buy */}
+      <div className="bg-white border border-slate-200 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-2xs">
+        <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+          <User className="w-4 h-4 text-teal-700 shrink-0" />
+          <span>Viewing checklists for</span>
+        </div>
+        <select
+          aria-label="Select traveler for Visas and What to Buy"
+          value={selectedTraveler.id}
+          onChange={(e) => setSelectedTravelerId(Number(e.target.value))}
+          className="text-xs rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-semibold text-slate-800"
+        >
+          {travelers.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.display_name}
+              {t.id === currentTraveler.id ? ' (You)' : ''}
+            </option>
+          ))}
+        </select>
+      </div>
+
       {/* Visas & Digital Cards */}
       <section className="space-y-2">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-          <FileCheck2 className="w-4 h-4 text-teal-700" />
-          Visas &amp; Entry Cards Checklist
-        </h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+            <FileCheck2 className="w-4 h-4 text-teal-700" />
+            Visas &amp; Entry Cards ({selectedTraveler.display_name})
+          </h2>
+          {!canEditSelectedVisas && (
+            <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 font-medium">
+              View only
+            </span>
+          )}
+        </div>
         <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden shadow-2xs">
           {visas.map((doc) => {
-            const done = doc.checked_by.includes(currentTravelerId);
+            const done = doc.checked_by.includes(selectedTraveler.id);
             return (
               <div key={doc.id} className="p-3.5 flex items-start gap-3">
                 <input
                   type="checkbox"
                   checked={done}
-                  onChange={() => onToggleDoc(doc)}
-                  className="mt-1 h-4 w-4 accent-teal-700 rounded cursor-pointer"
+                  disabled={!canEditSelectedVisas}
+                  onChange={() => onToggleDoc(doc, selectedTraveler.id)}
+                  className="mt-1 h-4 w-4 accent-teal-700 rounded cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 />
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className={`text-sm font-semibold ${done ? 'line-through text-slate-400' : 'text-slate-900'}`}>
@@ -113,67 +151,74 @@ export function DocsView({
         </div>
       </section>
 
-      {/* Personal Shopping List */}
+      {/* Personal Shopping List (Switchable by Person) */}
       <section className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
             <ShoppingBag className="w-4 h-4 text-teal-700" />
-            What to Buy ({currentTravelerName})
+            What to Buy ({selectedTraveler.display_name})
           </h2>
           <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-medium">
-            Private to you
+            {isOwnList ? 'Your list' : canEditSelectedShopping ? 'Admin edit' : 'View only'}
           </span>
         </div>
         <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden shadow-2xs">
           {shopping.length === 0 ? (
             <div className="p-4 text-xs text-slate-500 text-center">
-              Your personal shopping list is empty. Add souvenirs or items you want to pick up below.
+              {isOwnList
+                ? 'Your shopping list is empty. Add souvenirs or items you want to pick up below.'
+                : `${selectedTraveler.display_name} hasn't added any items yet.`}
             </div>
           ) : (
             shopping.map((item) => {
-              const done = item.checked_by.includes(currentTravelerId);
+              const done = item.checked_by.includes(selectedTraveler.id);
               return (
                 <div key={item.id} className="flex items-center justify-between gap-2 px-4 py-3 text-sm">
                   <label className="flex items-center gap-3 cursor-pointer flex-1 min-w-0">
                     <input
                       type="checkbox"
                       checked={done}
-                      onChange={() => onToggleDoc(item)}
-                      className="h-4 w-4 accent-teal-700 rounded shrink-0"
+                      disabled={!canEditSelectedShopping}
+                      onChange={() => onToggleDoc(item, selectedTraveler.id)}
+                      className="h-4 w-4 accent-teal-700 rounded shrink-0 disabled:opacity-60 disabled:cursor-not-allowed"
                     />
                     <span className={done ? 'line-through text-slate-400 truncate' : 'text-slate-800 font-medium truncate'}>
                       {item.title}
                     </span>
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteShopping(item)}
-                    aria-label={`Remove ${item.title}`}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 shrink-0"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  {canEditSelectedShopping && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteShopping(item)}
+                      aria-label={`Remove ${item.title}`}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               );
             })
           )}
-          <form onSubmit={handleAddShopping} className="p-3 flex gap-2 bg-slate-50">
-            <input
-              type="text"
-              value={newItem}
-              onChange={(e) => setNewItem(e.target.value)}
-              placeholder="Add item to your personal list…"
-              className="flex-1 px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white"
-            />
-            <button
-              type="submit"
-              disabled={adding || !newItem.trim()}
-              className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold disabled:opacity-50"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Add
-            </button>
-          </form>
+          {canEditSelectedShopping && (
+            <form onSubmit={handleAddShopping} className="p-3 flex gap-2 bg-slate-50">
+              <input
+                type="text"
+                value={newItem}
+                onChange={(e) => setNewItem(e.target.value)}
+                placeholder={`Add item to ${isOwnList ? 'your' : `${selectedTraveler.display_name}'s`} list…`}
+                className="flex-1 px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white"
+              />
+              <button
+                type="submit"
+                disabled={adding || !newItem.trim()}
+                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add
+              </button>
+            </form>
+          )}
         </div>
       </section>
 

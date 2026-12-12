@@ -218,16 +218,16 @@ export default function App() {
     if (queued) setPendingCount((c) => c + 1);
   }
 
-  async function handleToggleDoc(doc: DocItem) {
-    if (!tripData || !currentTraveler) return;
-    const { nextData, queued } = await toggleDocCheck(doc, currentTraveler.id, tripData, useRemote);
+  async function handleToggleDoc(doc: DocItem, targetTravelerId: number) {
+    if (!tripData) return;
+    const { nextData, queued } = await toggleDocCheck(doc, targetTravelerId, tripData, useRemote);
     setTripData(nextData);
     if (queued) setPendingCount((c) => c + 1);
   }
 
-  async function handleAddShopping(title: string) {
-    if (!tripData || !currentTraveler) return;
-    const { nextData, queued } = await addShoppingItem(title, currentTraveler.id, tripData, useRemote);
+  async function handleAddShopping(title: string, targetTravelerId: number) {
+    if (!tripData) return;
+    const { nextData, queued } = await addShoppingItem(title, targetTravelerId, tripData, useRemote);
     setTripData(nextData);
     if (queued) setPendingCount((c) => c + 1);
   }
