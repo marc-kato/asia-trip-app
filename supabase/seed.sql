@@ -14,12 +14,10 @@ values
   ('David',    'DV', '#d97706', 'editor', null),
   ('Victoria', 'VC', '#9333ea', 'editor', null),
   ('Alex',     'AX', '#7c3aed', 'editor', null),
-  ('Dree',     'DR', '#db2777', 'editor', null),
   ('Sharon',   'SH', '#059669', 'editor', null),
   ('Miya',     'MY', '#10b981', 'editor', null),
   ('Annie',    'AN', '#16a34a', 'editor', null),
-  ('Boun',     'BN', '#4f46e5', 'editor', null),
-  ('Sim',      'SM', '#6366f1', 'editor', null)
+  ('Boun',     'BN', '#4f46e5', 'editor', null)
 on conflict (display_name) do nothing;
 
 -- 2. Cities
@@ -76,7 +74,7 @@ values
   (
     'LPQ → BKK', '2027-01-18', 'Lao Airlines (verify vs Bangkok Airways 942)', 'QV / PG942',
     'Mon Jan 18 · 7:40 AM (or 1:45 PM PG942)', 'Mon Jan 18 · 9:40 AM (or 4:00 PM)',
-    '[{"name":"Manila","seat":"2C"},{"name":"Marc","seat":"2D"},{"name":"Latda","seat":"3C"},{"name":"Whit","seat":"3D"},{"name":"Victoria","seat":"4C"},{"name":"Dree","seat":"TBD"},{"name":"Alex","seat":"TBD"}]'::jsonb,
+    '[{"name":"Manila","seat":"2C"},{"name":"Marc","seat":"2D"},{"name":"Latda","seat":"3C"},{"name":"Whitney","seat":"3D"},{"name":"Victoria","seat":"4C"},{"name":"David","seat":"TBD"},{"name":"Alex","seat":"TBD"}]'::jsonb,
     'Nonstop to Bangkok', 'Verify final airline/time between Flights/Hotels and Group Itinerary tabs.', 3
   ),
   (
@@ -132,7 +130,7 @@ from (
     ('luang-prabang', '2027-01-15', 'Daytime',  1, 'Kuang Si Waterfalls, Bear Sanctuary & Hmong Village', 'sight', 'confirmed', 'all', array[]::text[], 'Kuang Si Waterfalls', 19.7494, 101.9923, 'Reminder: submit Laos digital departure card & Thai TDAC arrival card today!', null),
     ('luang-prabang', '2027-01-16', 'Daytime',  1, 'Charter Boat along the Mekong (Tour Uncle Mo''s Village)', 'special', 'confirmed', 'all', array[]::text[], 'Mekong River Pier', 19.8925, 102.1338, 'Full group river excursion.', null),
     ('luang-prabang', '2027-01-17', 'Morning',  1, 'Lazy Day / Brunch', 'food', 'tentative', 'all', array[]::text[], 'Luang Prabang Old Town', 19.8913, 102.1359, 'Easy recovery day before flying to Bangkok.', null),
-    ('luang-prabang', '2027-01-17', 'PM',       2, 'Boun & Sim return to Vientiane', 'transit', 'confirmed', 'individual', array['Boun','Sim'], 'Luang Prabang', 19.8856, 102.1347, 'B&S return to VTE in the afternoon; rejoin group in Bangkok on Jan 19.', null),
+    ('luang-prabang', '2027-01-17', 'PM',       2, 'Boun & Sim return to Vientiane', 'transit', 'confirmed', 'individual', array['Boun'], 'Luang Prabang', 19.8856, 102.1347, 'B&S return to VTE in the afternoon; rejoin group in Bangkok on Jan 19.', null),
 
     -- Bangkok
     ('bangkok', '2027-01-18', 'Daytime',  1, 'Fly LPQ → BKK + Patpong / Silom Rooftops', 'transit', 'confirmed', 'all', array[]::text[], 'Crowne Plaza Lumpini / Silom', 13.7289, 100.5327, 'Patpong Night Market, Soi Thaniya (Little Tokyo), Silom Soi 4, Convent Rd. Rooftop bars: Spire, 1970 Bar, Marcus Bar.', null),

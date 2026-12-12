@@ -18,12 +18,10 @@ export const FALLBACK_TRAVELERS: Traveler[] = [
   { id: 5, auth_user_id: null, email: null, display_name: 'David', initials: 'DV', color: '#d97706', role: 'editor' },
   { id: 6, auth_user_id: null, email: null, display_name: 'Victoria', initials: 'VC', color: '#9333ea', role: 'editor' },
   { id: 7, auth_user_id: null, email: null, display_name: 'Alex', initials: 'AX', color: '#7c3aed', role: 'editor' },
-  { id: 8, auth_user_id: null, email: null, display_name: 'Dree', initials: 'DR', color: '#db2777', role: 'editor' },
   { id: 9, auth_user_id: null, email: null, display_name: 'Sharon', initials: 'SH', color: '#059669', role: 'editor' },
   { id: 10, auth_user_id: null, email: null, display_name: 'Miya', initials: 'MY', color: '#10b981', role: 'editor' },
   { id: 11, auth_user_id: null, email: null, display_name: 'Annie', initials: 'AN', color: '#16a34a', role: 'editor' },
-  { id: 13, auth_user_id: null, email: null, display_name: 'Boun', initials: 'BN', color: '#4f46e5', role: 'editor' },
-  { id: 14, auth_user_id: null, email: null, display_name: 'Sim', initials: 'SM', color: '#6366f1', role: 'editor' }
+  { id: 13, auth_user_id: null, email: null, display_name: 'Boun', initials: 'BN', color: '#4f46e5', role: 'editor' }
 ];
 
 export const FALLBACK_CITIES: City[] = [
@@ -103,7 +101,7 @@ export const FALLBACK_FLIGHTS: Flight[] = [
       { name: 'Latda', seat: '3C' },
       { name: 'Whit', seat: '3D' },
       { name: 'Victoria', seat: '4C' },
-      { name: 'Dree', seat: 'TBD' },
+      { name: 'David', seat: 'TBD' },
       { name: 'Alex', seat: 'TBD' }
     ],
     baggage_note: 'Nonstop to Bangkok',
@@ -156,7 +154,7 @@ export const FALLBACK_ITINERARY: ItineraryItem[] = [
   { id: 18, city_id: 4, item_date: '2027-01-15', time_label: 'Daytime', sort_order: 1, title: 'Kuang Si Waterfalls, Bear Sanctuary & Hmong Village', category: 'sight', status: 'confirmed', scope: 'all', traveler_ids: [], location_name: 'Kuang Si Waterfalls', lat: 19.7494, lng: 101.9923, notes: 'Reminder: submit Laos digital departure card & Thai TDAC arrival card today!', url: null, created_by: 1, updated_at: nowIso },
   { id: 19, city_id: 4, item_date: '2027-01-16', time_label: 'Daytime', sort_order: 1, title: "Charter Boat along the Mekong (Tour Uncle Mo's Village)", category: 'special', status: 'confirmed', scope: 'all', traveler_ids: [], location_name: 'Mekong River Pier', lat: 19.8925, lng: 102.1338, notes: 'Full group river excursion.', url: null, created_by: 1, updated_at: nowIso },
   { id: 20, city_id: 4, item_date: '2027-01-17', time_label: 'Morning', sort_order: 1, title: 'Lazy Day / Brunch', category: 'food', status: 'tentative', scope: 'all', traveler_ids: [], location_name: 'Luang Prabang Old Town', lat: 19.8913, lng: 102.1359, notes: 'Easy recovery day before flying to Bangkok.', url: null, created_by: 1, updated_at: nowIso },
-  { id: 21, city_id: 4, item_date: '2027-01-17', time_label: 'PM', sort_order: 2, title: 'Boun & Sim return to Vientiane', category: 'transit', status: 'confirmed', scope: 'individual', traveler_ids: [13, 14], location_name: 'Luang Prabang', lat: 19.8856, lng: 102.1347, notes: 'B&S return to VTE in the afternoon; rejoin group in Bangkok on Jan 19.', url: null, created_by: 1, updated_at: nowIso },
+  { id: 21, city_id: 4, item_date: '2027-01-17', time_label: 'PM', sort_order: 2, title: 'Boun & Sim return to Vientiane', category: 'transit', status: 'confirmed', scope: 'individual', traveler_ids: [13], location_name: 'Luang Prabang', lat: 19.8856, lng: 102.1347, notes: 'B&S return to VTE in the afternoon; rejoin group in Bangkok on Jan 19.', url: null, created_by: 1, updated_at: nowIso },
 
   { id: 22, city_id: 5, item_date: '2027-01-18', time_label: 'Daytime', sort_order: 1, title: 'Fly LPQ → BKK + Patpong / Silom Rooftops', category: 'transit', status: 'confirmed', scope: 'all', traveler_ids: [], location_name: 'Crowne Plaza Lumpini / Silom', lat: 13.7289, lng: 100.5327, notes: 'Patpong Night Market, Soi Thaniya (Little Tokyo), Silom Soi 4, Convent Rd. Rooftops: Spire, 1970 Bar, Marcus Bar.', url: null, created_by: 1, updated_at: nowIso },
   { id: 23, city_id: 5, item_date: '2027-01-19', time_label: 'Morning', sort_order: 1, title: 'Lalai Sap Market · Wat Pho · Grand Palace · Wat Arun', category: 'sight', status: 'confirmed', scope: 'all', traveler_ids: [], location_name: 'Wat Pho & Grand Palace', lat: 13.7465, lng: 100.493, notes: 'IMPORTANT DRESS CODE: Must cover shoulders and knees!', url: null, created_by: 1, updated_at: nowIso },
