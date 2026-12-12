@@ -2,6 +2,8 @@ import { useState, type FormEvent } from 'react';
 import { User, Users, X } from 'lucide-react';
 import type { City, ItemCategory, ItemScope, ItemStatus, ItineraryItem, Traveler } from '../data/types';
 import type { NewItineraryInput } from '../lib/tripService';
+import type { PlaceResult } from '../lib/placeSearch';
+import { PlaceSearchBox } from './PlaceSearchBox';
 
 interface PlanModalProps {
   cities: City[];
@@ -29,6 +31,7 @@ export function PlanModal({
   const [itemDate, setItemDate] = useState(editingItem?.item_date ?? defaultCity.start_date);
   const [timeLabel, setTimeLabel] = useState(editingItem?.time_label ?? '');
   const [category, setCategory] = useState<ItemCategory>(editingItem?.category ?? 'activity');
+  const [categoryTouched, setCategoryTouched] = useState(Boolean(editingItem));
   const [status, setStatus] = useState<ItemStatus>(editingItem?.status ?? 'tentative');
   const [scope, setScope] = useState<ItemScope>(editingItem?.scope ?? 'all');
   const [selectedTravelers, setSelectedTravelers] = useState<number[]>(
@@ -37,11 +40,13 @@ export function PlanModal({
       : [currentTravelerId]
   );
   const [locationName, setLocationName] = useState(editingItem?.location_name ?? '');
-  const [latText, setLatText] = useState(editingItem?.lat !== null && editingItem?.lat !== undefined ? String(editingItem.lat) : '');
-  const [lngText, setLngText] = useState(editingItem?.lng !== null && editingItem?.lng !== undefined ? String(editingItem.lng) : '');
+  const [lat, setLat] = useState<number | null>(editingItem?.lat ?? null);
+  const [lng, setLng] = useState<number | null>(editingItem?.lng ?? null);
   const [notes, setNotes] = useState(editingItem?.notes ?? '');
   const [url, setUrl] = useState(editingItem?.url ?? '');
   const [saving, setSaving] = useState(false);
+
+  const selectedCity = cities.find((c) => c.id === cityId) ?? defaultCity;
 
   function toggleTraveler(id: number) {
     setSelectedTravelers((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -55,11 +60,15 @@ export function PlanModal({
     }
   }
 
-  function fillCityCenterCoords() {
-    const found = cities.find((c) => c.id === cityId);
-    if (found) {
-      setLatText(String(found.center_lat));
-      setLngText(String(found.center_lng));
+  function handleSelectPlace(place: PlaceResult) {
+    setLocationName(place.fullLabel);
+    setLat(place.lat);
+    setLng(place.lng);
+    if (!title.trim()) {
+      setTitle(place.name);
+    }
+    if (!categoryTouched && place.suggestedCategory) {
+      setCategory(place.suggestedCategory);
     }
   }
 
@@ -67,9 +76,6 @@ export function PlanModal({
     e.preventDefault();
     if (!title.trim()) return;
     setSaving(true);
-
-    const parsedLat = latText.trim() ? Number(latText) : null;
-    const parsedLng = lngText.trim() ? Number(lngText) : null;
 
     const payload: NewItineraryInput = {
       city_id: cityId,
@@ -82,8 +88,8 @@ export function PlanModal({
       scope,
       traveler_ids: scope === 'all' ? [] : selectedTravelers.length > 0 ? selectedTravelers : [currentTravelerId],
       location_name: locationName.trim() || null,
-      lat: parsedLat !== null && !Number.isNaN(parsedLat) ? parsedLat : null,
-      lng: parsedLng !== null && !Number.isNaN(parsedLng) ? parsedLng : null,
+      lat,
+      lng,
       notes: notes.trim() || null,
       url: url.trim() || null,
       created_by: editingItem?.created_by ?? currentTravelerId
@@ -112,6 +118,62 @@ export function PlanModal({
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-4">
+          {/* City & Date first so place search biases to the right city */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-700">City</label>
+              <select
+                value={cityId}
+                onChange={(e) => handleCityChange(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-white"
+              >
+                {cities.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-700">Date</label>
+              <input
+                type="date"
+                required
+                value={itemDate}
+                onChange={(e) => setItemDate(e.target.value)}
+                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
+              />
+            </div>
+          </div>
+
+          {/* Place & Address Search (Auto-populates Title, Address, Category & Map Pin) */}
+          <PlaceSearchBox
+            city={selectedCity}
+            label={`Find Place or Address in ${selectedCity.name}`}
+            placeholder={`Search e.g. "Bar Leone" or paste address / Maps link…`}
+            locationText={locationName}
+            lat={lat}
+            lng={lng}
+            onLocationTextChange={setLocationName}
+            onSelectPlace={handleSelectPlace}
+            onCoordsChange={(nextLat, nextLng) => {
+              setLat(nextLat);
+              setLng(nextLng);
+            }}
+          />
+
+          <div className="space-y-1">
+            <label className="text-xs font-semibold text-slate-700">Plan Title *</label>
+            <input
+              type="text"
+              required
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Auto-filled from place search, or type a title"
+              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-600"
+            />
+          </div>
+
           {/* Scope Picker: All Travelers vs Individual */}
           <div className="space-y-1.5">
             <label className="text-xs font-semibold text-slate-700">Who is this plan for?</label>
@@ -164,45 +226,6 @@ export function PlanModal({
             )}
           </div>
 
-          <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700">Title *</label>
-            <input
-              type="text"
-              required
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g., Sunset drinks at Sky Bar"
-              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-600"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700">City</label>
-              <select
-                value={cityId}
-                onChange={(e) => handleCityChange(Number(e.target.value))}
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-white"
-              >
-                {cities.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700">Date</label>
-              <input
-                type="date"
-                required
-                value={itemDate}
-                onChange={(e) => setItemDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
-              />
-            </div>
-          </div>
-
           <div className="grid grid-cols-3 gap-2">
             <div className="space-y-1">
               <label className="text-xs font-semibold text-slate-700">Time</label>
@@ -218,7 +241,10 @@ export function PlanModal({
               <label className="text-xs font-semibold text-slate-700">Category</label>
               <select
                 value={category}
-                onChange={(e) => setCategory(e.target.value as ItemCategory)}
+                onChange={(e) => {
+                  setCategory(e.target.value as ItemCategory);
+                  setCategoryTouched(true);
+                }}
                 className="w-full px-2 py-2 text-xs rounded-xl border border-slate-300 bg-white"
               >
                 <option value="activity">Activity</option>
@@ -240,42 +266,6 @@ export function PlanModal({
                 <option value="tentative">Tentative</option>
                 <option value="idea">Idea</option>
               </select>
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-slate-700">Place Name &amp; Optional Map Pin</label>
-              <button
-                type="button"
-                onClick={fillCityCenterCoords}
-                className="text-[11px] font-medium text-teal-700 hover:underline"
-              >
-                Use city center pin
-              </button>
-            </div>
-            <input
-              type="text"
-              value={locationName}
-              onChange={(e) => setLocationName(e.target.value)}
-              placeholder="Restaurant, temple, or neighborhood"
-              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
-            />
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                type="text"
-                value={latText}
-                onChange={(e) => setLatText(e.target.value)}
-                placeholder="Latitude (optional)"
-                className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-200"
-              />
-              <input
-                type="text"
-                value={lngText}
-                onChange={(e) => setLngText(e.target.value)}
-                placeholder="Longitude (optional)"
-                className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-200"
-              />
             </div>
           </div>
 

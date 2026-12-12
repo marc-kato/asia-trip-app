@@ -2,6 +2,8 @@ import { useState, type FormEvent } from 'react';
 import { Building2, Check, Copy, ExternalLink, Luggage, Pencil, Plane, Plus, X } from 'lucide-react';
 import type { City, Flight, Stay, Traveler } from '../data/types';
 import type { NewStayInput } from '../lib/tripService';
+import type { PlaceResult } from '../lib/placeSearch';
+import { PlaceSearchBox } from './PlaceSearchBox';
 
 interface StaysFlightsViewProps {
   city: City;
@@ -18,6 +20,8 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay }
 
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
+  const [stayLat, setStayLat] = useState<number | null>(null);
+  const [stayLng, setStayLng] = useState<number | null>(null);
   const [checkIn, setCheckIn] = useState(city.start_date);
   const [checkOut, setCheckOut] = useState(city.end_date);
   const [notes, setNotes] = useState('');
@@ -31,6 +35,8 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay }
     setEditingStay(null);
     setName('');
     setAddress('');
+    setStayLat(null);
+    setStayLng(null);
     setCheckIn(city.start_date);
     setCheckOut(city.end_date);
     setNotes('');
@@ -42,11 +48,22 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay }
     setEditingStay(stay);
     setName(stay.name);
     setAddress(stay.address ?? '');
+    setStayLat(stay.lat);
+    setStayLng(stay.lng);
     setCheckIn(stay.check_in);
     setCheckOut(stay.check_out);
     setNotes(stay.notes ?? '');
     setGuestIds(stay.traveler_ids);
     setModalOpen(true);
+  }
+
+  function handleSelectStayPlace(place: PlaceResult) {
+    setAddress(place.address);
+    setStayLat(place.lat);
+    setStayLng(place.lng);
+    if (!name.trim()) {
+      setName(place.name);
+    }
   }
 
   async function handleCopyAddress(stay: Stay) {
@@ -73,8 +90,8 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay }
         city_id: editingStay?.city_id ?? city.id,
         name: name.trim(),
         address: address.trim() || null,
-        lat: editingStay?.lat ?? city.center_lat,
-        lng: editingStay?.lng ?? city.center_lng,
+        lat: stayLat ?? city.center_lat,
+        lng: stayLng ?? city.center_lng,
         check_in: checkIn,
         check_out: checkOut,
         traveler_ids: guestIds,
@@ -234,6 +251,20 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay }
               </button>
             </div>
             <form onSubmit={handleSubmitStay} className="p-5 overflow-y-auto space-y-3.5">
+              <PlaceSearchBox
+                city={city}
+                label={`Find Hotel or Airbnb Address in ${city.name}`}
+                placeholder="Search hotel name or street address…"
+                locationText={address}
+                lat={stayLat}
+                lng={stayLng}
+                onLocationTextChange={setAddress}
+                onSelectPlace={handleSelectStayPlace}
+                onCoordsChange={(nextLat, nextLng) => {
+                  setStayLat(nextLat);
+                  setStayLng(nextLng);
+                }}
+              />
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-slate-700">Hotel / Airbnb Name *</label>
                 <input
@@ -241,15 +272,6 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay }
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700">Address</label>
-                <input
-                  type="text"
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
                   className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
                 />
               </div>
