@@ -18,7 +18,7 @@ export interface RouteResult {
   isEstimate: boolean;
 }
 
-const ROUTE_CACHE_KEY = 'asia-2027-route-cache';
+const ROUTE_CACHE_KEY = 'asia-2027-route-cache-v2';
 
 /**
  * Great-circle Haversine distance in meters (works 100% offline).
@@ -180,46 +180,57 @@ export async function fetchDirections(
     return readCachedRoute(key) ?? buildOfflineEstimate(from, to, mode);
   }
 
-  const profile = mode === 'walking' ? 'foot' : 'driving';
-  const url = `https://router.project-osrm.org/route/v1/${profile}/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson&steps=true`;
+  // Dedicated FOSSGIS OSRM servers (true pedestrian footpaths for 'foot' vs car roads for 'car'),
+  // with OSRM demo server as secondary fallback if unreachable.
+  const endpoints =
+    mode === 'walking'
+      ? [
+          `https://routing.openstreetmap.de/routed-foot/route/v1/foot/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson&steps=true`,
+          `https://router.project-osrm.org/route/v1/foot/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson&steps=true`
+        ]
+      : [
+          `https://routing.openstreetmap.de/routed-car/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson&steps=true`,
+          `https://router.project-osrm.org/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson&steps=true`
+        ];
 
-  try {
-    const res = await fetch(url, { signal });
-    if (!res.ok) return readCachedRoute(key) ?? buildOfflineEstimate(from, to, mode);
-    const json = (await res.json()) as OsrmResponse;
-    const route = json.routes?.[0];
-    if (!route || !route.geometry) {
-      return readCachedRoute(key) ?? buildOfflineEstimate(from, to, mode);
+  for (const url of endpoints) {
+    try {
+      const res = await fetch(url, { signal });
+      if (!res.ok) continue;
+      const json = (await res.json()) as OsrmResponse;
+      const route = json.routes?.[0];
+      if (!route || !route.geometry) continue;
+
+      const rawSteps = route.legs?.[0]?.steps ?? [];
+      const steps: RouteStep[] = rawSteps
+        .filter((s) => (s.distance ?? 0) > 0 || s.maneuver?.type === 'arrive')
+        .map((s) => {
+          const loc = s.maneuver?.location;
+          return {
+            instruction: buildStepInstruction(s),
+            distanceMeters: s.distance ?? 0,
+            lat: loc ? loc[1] : to.lat,
+            lng: loc ? loc[0] : to.lng,
+            turnKind: inferTurnKind(s.maneuver?.type, s.maneuver?.modifier)
+          };
+        });
+
+      const durationSeconds =
+        mode === 'walking' ? Math.max(route.duration, route.distance / 1.33) : route.duration;
+
+      const result: RouteResult = {
+        distanceMeters: route.distance,
+        durationSeconds,
+        geometry: route.geometry,
+        steps,
+        isEstimate: false
+      };
+      writeCachedRoute(key, result);
+      return result;
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') throw err;
     }
-
-    const rawSteps = route.legs?.[0]?.steps ?? [];
-    const steps: RouteStep[] = rawSteps
-      .filter((s) => (s.distance ?? 0) > 0 || s.maneuver?.type === 'arrive')
-      .map((s) => {
-        const loc = s.maneuver?.location;
-        return {
-          instruction: buildStepInstruction(s),
-          distanceMeters: s.distance ?? 0,
-          lat: loc ? loc[1] : to.lat,
-          lng: loc ? loc[0] : to.lng,
-          turnKind: inferTurnKind(s.maneuver?.type, s.maneuver?.modifier)
-        };
-      });
-
-    const durationSeconds =
-      mode === 'walking' ? Math.max(route.duration, route.distance / 1.33) : route.duration;
-
-    const result: RouteResult = {
-      distanceMeters: route.distance,
-      durationSeconds,
-      geometry: route.geometry,
-      steps,
-      isEstimate: false
-    };
-    writeCachedRoute(key, result);
-    return result;
-  } catch (err) {
-    if ((err as Error).name === 'AbortError') throw err;
-    return readCachedRoute(key) ?? buildOfflineEstimate(from, to, mode);
   }
+
+  return readCachedRoute(key) ?? buildOfflineEstimate(from, to, mode);
 }
