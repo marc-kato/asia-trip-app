@@ -132,18 +132,16 @@ asia-trip-app/
 
 ## 8. Phased Roadmap
 
-- [ ] **Phase 0 — Git Setup & Supabase Project**
+- [x] **Phase 0 — Git Setup & Supabase Project**
   - Initialize Git repo in `asia-trip-app/`.
-  - Create Supabase project, apply `supabase/schema.sql` (tables + RLS allowlist), and run the one-time seed import from `Asia 2027` Google Sheet.
-- [ ] **Phase 1 — Auth, Live CRUD & Core Mobile UI (MVP)**
+  - Generate `supabase/schema.sql` (tables + RLS allowlist) and `supabase/seed.sql` from `Asia 2027` Google Sheet.
+- [x] **Phase 1 — Auth, Live CRUD & Core Mobile UI (MVP)**
   - Scaffold Vite + React + TypeScript + Tailwind PWA.
-  - Connect Supabase Auth (Magic Link / Google) + live read/write for **All** vs **Individual** itinerary items, stays, flights, and docs/shopping checklists.
-- [ ] **Phase 2 — Interactive 5-City Map**
-  - Geocode all hotels, food spots, bars, markets, and sights from your sheet.
-  - Build interactive MapLibre GL JS map with city presets, pin filters, live GPS dot, and Google/Apple Maps links.
-- [ ] **Phase 3 — Offline PWA & Sync Queue**
-  - Configure `vite-plugin-pwa` Service Worker + `IndexedDB` cache + offline write queue.
-  - Add offline city map tile caching for Macau, Hong Kong, Vientiane, Luang Prabang, and Bangkok.
-- [ ] **Phase 4 — Test & Rollout**
-  - Test login, group vs. individual edits, and Airplane Mode on iPhone Safari & Android Chrome.
-  - Deploy to Cloudflare Pages / Vercel and share install instructions with your group.
+  - Connect Supabase Auth (Magic Link) + live read/write for **All** vs **Individual** itinerary items, stays, flights, and docs/shopping checklists.
+- [x] **Phase 2 — Interactive 5-City Map**
+  - Geocode hotels, food spots, bars, markets, and sights from your sheet.
+  - Build interactive MapLibre GL JS map with city presets, pin filters, live GPS dot, and Google Maps links.
+- [x] **Phase 3 — Offline PWA & Sync Queue**
+  - Configure `vite-plugin-pwa` Service Worker + `IndexedDB` cache + offline write queue + Workbox map tile caching.
+- [ ] **Phase 4 — Connect Live Supabase, Deploy & Rollout**
+  - Follow `CHECKLIST.md` to apply SQL, test locally, deploy to Vercel/Cloudflare Pages, test Airplane Mode on iOS/Android, and share with the group.
