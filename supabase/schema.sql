@@ -81,6 +81,7 @@ create table if not exists public.itinerary_items (
   lng double precision,
   notes text,
   url text,
+  rsvp_ids bigint[] not null default '{}',
   created_by bigint references public.travelers (id) on delete set null,
   updated_at timestamptz not null default now()
 );

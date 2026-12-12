@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { Building2, Check, Copy, ExternalLink, Luggage, Pencil, Plane, Plus, X } from 'lucide-react';
-import type { City, Flight, Stay, Traveler } from '../data/types';
-import type { NewStayInput } from '../lib/tripService';
+import { Building2, Check, Copy, ExternalLink, Luggage, Pencil, Plane, Plus, Trash2, X } from 'lucide-react';
+import type { City, Flight, FlightSeat, Stay, Traveler } from '../data/types';
+import type { NewFlightInput, NewStayInput } from '../lib/tripService';
 import type { PlaceResult } from '../lib/placeSearch';
 import { PlaceSearchBox } from './PlaceSearchBox';
 
@@ -11,9 +11,10 @@ interface StaysFlightsViewProps {
   flights: Flight[];
   travelers: Traveler[];
   onSaveStay: (input: NewStayInput, editingId: number | null) => Promise<void>;
+  onSaveFlight: (input: NewFlightInput, editingId: number | null) => Promise<void>;
 }
 
-export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay }: StaysFlightsViewProps) {
+export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, onSaveFlight }: StaysFlightsViewProps) {
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingStay, setEditingStay] = useState<Stay | null>(null);
@@ -28,8 +29,76 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay }
   const [guestIds, setGuestIds] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
 
+  // Flight editor modal state
+  const [flightModalOpen, setFlightModalOpen] = useState(false);
+  const [editingFlight, setEditingFlight] = useState<Flight | null>(null);
+  const [fRoute, setFRoute] = useState('');
+  const [fDate, setFDate] = useState('2027-01-04');
+  const [fAirline, setFAirline] = useState('');
+  const [fNo, setFNo] = useState('');
+  const [fDepart, setFDepart] = useState('');
+  const [fArrive, setFArrive] = useState('');
+  const [fBaggage, setFBaggage] = useState('');
+  const [fNotes, setFNotes] = useState('');
+  const [fSeats, setFSeats] = useState<FlightSeat[]>([]);
+  const [savingFlight, setSavingFlight] = useState(false);
+
   const travelerById = new Map(travelers.map((t) => [t.id, t]));
   const cityStays = stays.filter((s) => s.city_id === city.id);
+
+  function openAddFlight() {
+    setEditingFlight(null);
+    setFRoute('');
+    setFDate(city.start_date);
+    setFAirline('');
+    setFNo('');
+    setFDepart('');
+    setFArrive('');
+    setFBaggage('');
+    setFNotes('');
+    setFSeats([]);
+    setFlightModalOpen(true);
+  }
+
+  function openEditFlight(f: Flight) {
+    setEditingFlight(f);
+    setFRoute(f.route);
+    setFDate(f.flight_date);
+    setFAirline(f.airline);
+    setFNo(f.flight_no ?? '');
+    setFDepart(f.depart_label);
+    setFArrive(f.arrive_label);
+    setFBaggage(f.baggage_note ?? '');
+    setFNotes(f.notes ?? '');
+    setFSeats(f.seats.map((s) => ({ ...s })));
+    setFlightModalOpen(true);
+  }
+
+  async function handleSubmitFlight(e: FormEvent) {
+    e.preventDefault();
+    if (!fRoute.trim() || !fAirline.trim()) return;
+    setSavingFlight(true);
+    const cleanedSeats = fSeats
+      .map((s) => ({ name: s.name.trim(), seat: s.seat.trim() || 'TBD' }))
+      .filter((s) => s.name.length > 0);
+    await onSaveFlight(
+      {
+        route: fRoute.trim(),
+        flight_date: fDate,
+        airline: fAirline.trim(),
+        flight_no: fNo.trim() || null,
+        depart_label: fDepart.trim() || fDate,
+        arrive_label: fArrive.trim() || 'TBD',
+        seats: cleanedSeats,
+        baggage_note: fBaggage.trim() || null,
+        notes: fNotes.trim() || null,
+        sort_order: editingFlight?.sort_order ?? flights.length + 1
+      },
+      editingFlight?.id ?? null
+    );
+    setSavingFlight(false);
+    setFlightModalOpen(false);
+  }
 
   function openAddStay() {
     setEditingStay(null);
@@ -200,17 +269,37 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay }
             <Plane className="w-4 h-4 text-teal-700" />
             Group Flights &amp; Seats
           </h2>
-          <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-medium">
-            <Luggage className="w-3 h-3" />
-            7 kg carry-on limit
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-medium">
+              <Luggage className="w-3 h-3" />
+              7 kg limit
+            </span>
+            <button
+              type="button"
+              onClick={openAddFlight}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-900"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add
+            </button>
+          </div>
         </div>
 
         {flights.map((f) => (
           <article key={f.id} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2 shadow-2xs">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900">{f.route}</h3>
-              <span className="text-xs font-medium text-slate-500">{f.flight_date}</span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-medium text-slate-500">{f.flight_date}</span>
+                <button
+                  type="button"
+                  onClick={() => openEditFlight(f)}
+                  aria-label={`Edit flight ${f.route}`}
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
             <div className="text-xs font-semibold text-teal-800">
               {f.airline} {f.flight_no ? `· ${f.flight_no}` : ''}
@@ -315,6 +404,183 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay }
                 </button>
                 <button type="submit" disabled={saving} className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-sm font-semibold">
                   {saving ? 'Saving…' : 'Save Stay'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Flight Modal */}
+      {flightModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl max-h-[88vh] flex flex-col overflow-hidden shadow-xl">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">
+                {editingFlight ? 'Edit Flight & Seats' : 'Add Flight'}
+              </h3>
+              <button type="button" onClick={() => setFlightModalOpen(false)} className="p-1.5 rounded-lg text-slate-500">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSubmitFlight} className="p-5 overflow-y-auto space-y-3.5">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700">Route *</label>
+                  <input
+                    type="text"
+                    required
+                    value={fRoute}
+                    onChange={(e) => setFRoute(e.target.value)}
+                    placeholder="LPQ → BKK"
+                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700">Flight Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={fDate}
+                    onChange={(e) => setFDate(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700">Airline *</label>
+                  <input
+                    type="text"
+                    required
+                    value={fAirline}
+                    onChange={(e) => setFAirline(e.target.value)}
+                    placeholder="Cathay Pacific"
+                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700">Flight #</label>
+                  <input
+                    type="text"
+                    value={fNo}
+                    onChange={(e) => setFNo(e.target.value)}
+                    placeholder="CX873"
+                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700">Departure</label>
+                  <input
+                    type="text"
+                    value={fDepart}
+                    onChange={(e) => setFDepart(e.target.value)}
+                    placeholder="Mon Jan 4 · 11:55 PM"
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700">Arrival</label>
+                  <input
+                    type="text"
+                    value={fArrive}
+                    onChange={(e) => setFArrive(e.target.value)}
+                    placeholder="Wed Jan 6 · 6:20 AM"
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-700">Baggage Note</label>
+                <input
+                  type="text"
+                  value={fBaggage}
+                  onChange={(e) => setFBaggage(e.target.value)}
+                  placeholder="Carry-on limit: 7 kg"
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                />
+              </div>
+
+              {/* Seat Assignments List */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-slate-700">Seat Assignments</label>
+                  <button
+                    type="button"
+                    onClick={() => setFSeats((prev) => [...prev, { name: '', seat: '' }])}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Seat
+                  </button>
+                </div>
+                <div className="space-y-1.5">
+                  {fSeats.map((row, idx) => (
+                    <div key={idx} className="flex gap-1.5 items-center">
+                      <input
+                        type="text"
+                        value={row.name}
+                        onChange={(e) =>
+                          setFSeats((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r))
+                          )
+                        }
+                        placeholder="Traveler name"
+                        className="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                      />
+                      <input
+                        type="text"
+                        value={row.seat}
+                        onChange={(e) =>
+                          setFSeats((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, seat: e.target.value } : r))
+                          )
+                        }
+                        placeholder="50J"
+                        className="w-24 px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setFSeats((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label="Remove seat row"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-600"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-700">Notes</label>
+                <textarea
+                  rows={2}
+                  value={fNotes}
+                  onChange={(e) => setFNotes(e.target.value)}
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                />
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setFlightModalOpen(false)}
+                  className="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingFlight}
+                  className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-sm font-semibold disabled:opacity-60"
+                >
+                  {savingFlight ? 'Saving…' : 'Save Flight'}
                 </button>
               </div>
             </form>

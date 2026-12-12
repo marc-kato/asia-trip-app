@@ -6,8 +6,10 @@ import {
   ArrowRight,
   ArrowUp,
   Car,
+  Check,
   ChevronDown,
   ChevronUp,
+  Download,
   ExternalLink,
   Flag,
   Footprints,
@@ -32,6 +34,7 @@ import {
   type TravelMode,
   type TurnIconKind
 } from '../lib/routing';
+import { cacheCityMapForOffline } from '../lib/mapCache';
 
 export interface MapPinItem {
   key: string;
@@ -108,6 +111,11 @@ export function CityMapView({
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [followGps, setFollowGps] = useState(true);
   const [rerouteTick, setRerouteTick] = useState(0);
+
+  // Offline Map Tile Caching state
+  const [cachingMap, setCachingMap] = useState(false);
+  const [cacheLabel, setCacheLabel] = useState<string | null>(null);
+  const [cachedCityIds, setCachedCityIds] = useState<number[]>([]);
 
   const travelerById = useMemo(() => new Map(travelers.map((t) => [t.id, t.display_name])), [travelers]);
 
@@ -332,8 +340,28 @@ export function CityMapView({
     setOriginKey('auto');
     setDirectionsOpen(false);
     setRoute(null);
+    setCacheLabel(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [city.id]);
+
+  async function handleCacheCityMap() {
+    if (cachingMap) return;
+    setCachingMap(true);
+    setCacheLabel('Preparing…');
+    try {
+      const { cachedCount } = await cacheCityMapForOffline(
+        city,
+        pins.map((p) => ({ lat: p.lat, lng: p.lng })),
+        (done, total) => setCacheLabel(`Caching ${done}/${total}…`)
+      );
+      setCachedCityIds((prev) => (prev.includes(city.id) ? prev : [...prev, city.id]));
+      setCacheLabel(`Cached ${city.name} map (${cachedCount} tiles)`);
+    } catch (err) {
+      setCacheLabel(err instanceof Error ? err.message : 'Map cache failed.');
+    } finally {
+      setCachingMap(false);
+    }
+  }
 
   // Cleanup GPS watch + wake lock on unmount
   useEffect(() => {
@@ -663,20 +691,44 @@ export function CityMapView({
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              onClick={handleLocateMe}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-medium shrink-0 transition ${
-                gpsCoords
-                  ? 'border-blue-300 bg-blue-50 text-blue-700'
-                  : 'border-slate-200 bg-white text-slate-700 hover:border-teal-600'
-              }`}
-              title="Locate me using phone GPS (works offline)"
-            >
-              <LocateFixed className="w-3.5 h-3.5 text-blue-600" />
-              GPS
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleCacheCityMap}
+                disabled={cachingMap}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-medium transition ${
+                  cachedCityIds.includes(city.id)
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                    : 'border-slate-200 bg-white text-slate-700 hover:border-teal-600'
+                }`}
+                title={`Download ${city.name} street tiles for offline use`}
+              >
+                {cachingMap ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700" />
+                ) : cachedCityIds.includes(city.id) ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                ) : (
+                  <Download className="w-3.5 h-3.5 text-teal-700" />
+                )}
+                {cachedCityIds.includes(city.id) ? 'Cached' : 'Cache'}
+              </button>
+              <button
+                type="button"
+                onClick={handleLocateMe}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-medium transition ${
+                  gpsCoords
+                    ? 'border-blue-300 bg-blue-50 text-blue-700'
+                    : 'border-slate-200 bg-white text-slate-700 hover:border-teal-600'
+                }`}
+                title="Locate me using phone GPS (works offline)"
+              >
+                <LocateFixed className="w-3.5 h-3.5 text-blue-600" />
+                GPS
+              </button>
+            </div>
           </div>
+
+          {cacheLabel && <p className="text-[11px] text-teal-700 font-medium px-1">{cacheLabel}</p>}
 
           {/* Starting Point Selector for Distances & Directions */}
           <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">

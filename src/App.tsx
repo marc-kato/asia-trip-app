@@ -18,10 +18,13 @@ import {
   deleteShoppingItem,
   fetchTripData,
   flushPendingMutations,
+  saveFlight,
   saveStay,
   toggleDocCheck,
+  toggleItineraryRsvp,
   updateItineraryItem,
   updateTravelerRole,
+  type NewFlightInput,
   type NewItineraryInput,
   type NewStayInput
 } from './lib/tripService';
@@ -38,6 +41,14 @@ type AppTab = 'itinerary' | 'map' | 'stays' | 'docs';
 
 const LAST_USER_EMAIL_KEY = 'asia-2027-last-email';
 
+function getLocalTodayIso(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [offlineEmail, setOfflineEmail] = useState<string | null>(() => localStorage.getItem(LAST_USER_EMAIL_KEY));
@@ -47,7 +58,8 @@ export default function App() {
   const [tripData, setTripData] = useState<TripData | null>(null);
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [activeTab, setActiveTab] = useState<AppTab>('itinerary');
-  const [activeCityId, setActiveCityId] = useState<number>(2); // Default to Hong Kong or first city
+  const [activeCityId, setActiveCityId] = useState<number>(2);
+  const [initialCityResolved, setInitialCityResolved] = useState(false);
   const [previewTravelerId, setPreviewTravelerId] = useState<number>(1);
   const [focusedPinKey, setFocusedPinKey] = useState<string | null>(null);
 
@@ -92,11 +104,22 @@ export default function App() {
     setTripData(result.data);
     setPendingCount(result.pendingCount);
     setLoadedOnce(true);
-    if (result.data.cities.length > 0 && !result.data.cities.some((c) => c.id === activeCityId)) {
-      setActiveCityId(result.data.cities[0].id);
+    if (result.data.cities.length > 0) {
+      if (!initialCityResolved) {
+        const today = getLocalTodayIso();
+        const todayCity = result.data.cities.find((c) => today >= c.start_date && today <= c.end_date);
+        if (todayCity) {
+          setActiveCityId(todayCity.id);
+        } else if (!result.data.cities.some((c) => c.id === activeCityId)) {
+          setActiveCityId(result.data.cities[0].id);
+        }
+        setInitialCityResolved(true);
+      } else if (!result.data.cities.some((c) => c.id === activeCityId)) {
+        setActiveCityId(result.data.cities[0].id);
+      }
     }
     setSyncing(false);
-  }, [useRemote, activeCityId]);
+  }, [useRemote, activeCityId, initialCityResolved]);
 
   const hasOfflineCachedAuth = Boolean(!isOnline && offlineEmail);
 
@@ -218,6 +241,24 @@ export default function App() {
     if (queued) setPendingCount((c) => c + 1);
   }
 
+  async function handleSaveFlight(input: NewFlightInput, editId: number | null) {
+    if (!tripData) return;
+    const { nextData, queued } = await saveFlight(input, editId, tripData, useRemote);
+    setTripData(nextData);
+    if (queued) setPendingCount((c) => c + 1);
+  }
+
+  async function handleToggleRsvp(item: ItineraryItem) {
+    if (!tripData || !currentTraveler) return;
+    const { nextData, queued, error } = await toggleItineraryRsvp(item, currentTraveler.id, tripData, useRemote);
+    if (error) {
+      window.alert(error);
+      return;
+    }
+    setTripData(nextData);
+    if (queued) setPendingCount((c) => c + 1);
+  }
+
   async function handleToggleDoc(doc: DocItem, targetTravelerId: number) {
     if (!tripData) return;
     const { nextData, queued } = await toggleDocCheck(doc, targetTravelerId, tripData, useRemote);
@@ -254,6 +295,9 @@ export default function App() {
     setOfflineEmail(null);
     setPreviewMode(false);
   }
+
+  const todayIso = getLocalTodayIso();
+  const todayCity = tripData.cities.find((c) => todayIso >= c.start_date && todayIso <= c.end_date) ?? null;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col max-w-lg mx-auto border-x border-slate-200/70">
@@ -350,6 +394,11 @@ export default function App() {
             items={tripData.itineraryItems}
             travelers={tripData.travelers}
             currentTravelerId={currentTraveler.id}
+            todayIso={todayIso}
+            todayCityName={todayCity?.name ?? null}
+            onJumpToToday={() => {
+              if (todayCity) setActiveCityId(todayCity.id);
+            }}
             onAddClick={() => {
               setEditingItem(null);
               setPlanModalOpen(true);
@@ -359,6 +408,7 @@ export default function App() {
               setPlanModalOpen(true);
             }}
             onDeleteClick={handleDeletePlan}
+            onToggleRsvp={handleToggleRsvp}
             onOpenOnMap={(item) => {
               setFocusedPinKey(`item-${item.id}`);
               setActiveTab('map');
@@ -384,11 +434,13 @@ export default function App() {
             flights={tripData.flights}
             travelers={tripData.travelers}
             onSaveStay={handleSaveStay}
+            onSaveFlight={handleSaveFlight}
           />
         )}
 
         {activeTab === 'docs' && currentTraveler && (
           <DocsView
+            city={activeCity}
             docs={tripData.docs}
             travelers={tripData.travelers}
             currentTraveler={currentTraveler}

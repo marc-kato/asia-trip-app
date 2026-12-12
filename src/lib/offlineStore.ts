@@ -7,6 +7,8 @@ export type PendingMutation =
   | { id: string; table: 'itinerary_items'; action: 'delete'; rowId: number; createdAt: string }
   | { id: string; table: 'stays'; action: 'insert'; payload: Record<string, unknown>; tempId: number; createdAt: string }
   | { id: string; table: 'stays'; action: 'update'; rowId: number; payload: Record<string, unknown>; createdAt: string }
+  | { id: string; table: 'flights'; action: 'insert'; payload: Record<string, unknown>; tempId: number; createdAt: string }
+  | { id: string; table: 'flights'; action: 'update'; rowId: number; payload: Record<string, unknown>; createdAt: string }
   | { id: string; table: 'docs_and_lists'; action: 'insert'; payload: Record<string, unknown>; tempId: number; createdAt: string }
   | { id: string; table: 'docs_and_lists'; action: 'update'; rowId: number; payload: Record<string, unknown>; createdAt: string }
   | { id: string; table: 'docs_and_lists'; action: 'delete'; rowId: number; createdAt: string };

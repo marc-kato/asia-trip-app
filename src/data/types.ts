@@ -57,6 +57,7 @@ export interface ItineraryItem {
   lng: number | null;
   notes: string | null;
   url: string | null;
+  rsvp_ids?: number[];
   created_by: number | null;
   updated_at: string;
 }

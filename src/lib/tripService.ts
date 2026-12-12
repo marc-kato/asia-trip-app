@@ -8,10 +8,11 @@ import {
   type PendingMutation
 } from './offlineStore';
 import { createFallbackTripData, type TripData } from '../data/fallbackSeed';
-import type { DocItem, ItineraryItem, Stay, Traveler, TravelerRole } from '../data/types';
+import type { DocItem, Flight, ItineraryItem, Stay, Traveler, TravelerRole } from '../data/types';
 
 export type NewItineraryInput = Omit<ItineraryItem, 'id' | 'updated_at'>;
 export type NewStayInput = Omit<Stay, 'id'>;
+export type NewFlightInput = Omit<Flight, 'id'>;
 export type NewDocInput = Omit<DocItem, 'id'>;
 
 function makeId(): string {
@@ -426,6 +427,131 @@ export async function deleteShoppingItem(
   const nextData: TripData = {
     ...currentData,
     docs: currentData.docs.filter((d) => d.id !== docId)
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, queued: useRemote };
+}
+
+export async function toggleItineraryRsvp(
+  item: ItineraryItem,
+  travelerId: number,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; queued: boolean; error: string | null }> {
+  const existing = item.rsvp_ids ?? [];
+  const nextRsvps = existing.includes(travelerId)
+    ? existing.filter((id) => id !== travelerId)
+    : [...existing, travelerId];
+
+  if (useRemote && supabase && navigator.onLine && item.id > 0) {
+    const { data, error } = await supabase
+      .from('itinerary_items')
+      .update({ rsvp_ids: nextRsvps })
+      .eq('id', item.id)
+      .select('*')
+      .single();
+    if (!error && data) {
+      const nextData: TripData = {
+        ...currentData,
+        itineraryItems: currentData.itineraryItems.map((it) => (it.id === item.id ? (data as ItineraryItem) : it)),
+        lastSyncedAt: new Date().toISOString()
+      };
+      await saveCachedTrip(nextData);
+      return { nextData, queued: false, error: null };
+    }
+    if (error && error.message.includes('rsvp_ids')) {
+      return {
+        nextData: currentData,
+        queued: false,
+        error: 'Run supabase/migrations/004_itinerary_rsvps.sql in Supabase SQL Editor first to save RSVPs.'
+      };
+    }
+  }
+
+  if (useRemote && supabase && item.id > 0) {
+    await enqueueMutation({
+      id: makeId(),
+      table: 'itinerary_items',
+      action: 'update',
+      rowId: item.id,
+      payload: { rsvp_ids: nextRsvps },
+      createdAt: new Date().toISOString()
+    });
+  }
+
+  const nextData: TripData = {
+    ...currentData,
+    itineraryItems: currentData.itineraryItems.map((it) =>
+      it.id === item.id ? { ...it, rsvp_ids: nextRsvps, updated_at: new Date().toISOString() } : it
+    )
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, queued: useRemote, error: null };
+}
+
+export async function saveFlight(
+  input: NewFlightInput,
+  editingId: number | null,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; queued: boolean }> {
+  if (editingId !== null) {
+    if (useRemote && supabase && navigator.onLine && editingId > 0) {
+      const { data, error } = await supabase.from('flights').update(input).eq('id', editingId).select('*').single();
+      if (!error && data) {
+        const nextData: TripData = {
+          ...currentData,
+          flights: currentData.flights.map((f) => (f.id === editingId ? (data as Flight) : f)),
+          lastSyncedAt: new Date().toISOString()
+        };
+        await saveCachedTrip(nextData);
+        return { nextData, queued: false };
+      }
+    }
+    if (useRemote && supabase && editingId > 0) {
+      await enqueueMutation({
+        id: makeId(),
+        table: 'flights',
+        action: 'update',
+        rowId: editingId,
+        payload: input as unknown as Record<string, unknown>,
+        createdAt: new Date().toISOString()
+      });
+    }
+    const nextData: TripData = {
+      ...currentData,
+      flights: currentData.flights.map((f) => (f.id === editingId ? { ...f, ...input } : f))
+    };
+    await saveCachedTrip(nextData);
+    return { nextData, queued: useRemote };
+  }
+
+  const tempId = -Date.now();
+  if (useRemote && supabase && navigator.onLine) {
+    const { data, error } = await supabase.from('flights').insert(input).select('*').single();
+    if (!error && data) {
+      const nextData: TripData = {
+        ...currentData,
+        flights: [...currentData.flights, data as Flight],
+        lastSyncedAt: new Date().toISOString()
+      };
+      await saveCachedTrip(nextData);
+      return { nextData, queued: false };
+    }
+  }
+  if (useRemote && supabase) {
+    await enqueueMutation({
+      id: makeId(),
+      table: 'flights',
+      action: 'insert',
+      payload: input as unknown as Record<string, unknown>,
+      tempId,
+      createdAt: new Date().toISOString()
+    });
+  }
+  const nextData: TripData = {
+    ...currentData,
+    flights: [...currentData.flights, { ...input, id: tempId }]
   };
   await saveCachedTrip(nextData);
   return { nextData, queued: useRemote };

@@ -1,9 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ExternalLink, FileCheck2, Plus, ShoppingBag, Trash2, User } from 'lucide-react';
-import type { DocItem, Traveler, TravelerRole } from '../data/types';
+import type { City, DocItem, Traveler, TravelerRole } from '../data/types';
 import { AdminPasswordPanel } from './AdminPasswordPanel';
+import { CurrencyConverter } from './CurrencyConverter';
 
 interface DocsViewProps {
+  city: City;
   docs: DocItem[];
   travelers: Traveler[];
   currentTraveler: Traveler;
@@ -16,6 +18,7 @@ interface DocsViewProps {
 }
 
 export function DocsView({
+  city,
   docs,
   travelers,
   currentTraveler,
@@ -196,6 +199,9 @@ export function DocsView({
           )}
         </div>
       </section>
+
+      {/* Offline Currency Converter */}
+      <CurrencyConverter city={city} />
 
       {/* Admin-Only Roles & Password Manager */}
       {currentTraveler.role === 'admin' && (

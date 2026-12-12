@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Calendar, Clock, ExternalLink, MapPin, Pencil, Plus, Trash2, User, Users, X } from 'lucide-react';
+import { Calendar, Clock, ExternalLink, MapPin, Pencil, Plus, ThumbsUp, Trash2, User, Users, X } from 'lucide-react';
 import type { City, ItemStatus, ItineraryItem, Traveler } from '../data/types';
 
 interface ItineraryViewProps {
@@ -7,9 +7,13 @@ interface ItineraryViewProps {
   items: ItineraryItem[];
   travelers: Traveler[];
   currentTravelerId: number;
+  todayIso: string;
+  todayCityName: string | null;
+  onJumpToToday: () => void;
   onAddClick: () => void;
   onEditClick: (item: ItineraryItem) => void;
   onDeleteClick: (item: ItineraryItem) => void;
+  onToggleRsvp: (item: ItineraryItem) => void;
   onOpenOnMap: (item: ItineraryItem) => void;
 }
 
@@ -37,9 +41,13 @@ export function ItineraryView({
   items,
   travelers,
   currentTravelerId,
+  todayIso,
+  todayCityName,
+  onJumpToToday,
   onAddClick,
   onEditClick,
   onDeleteClick,
+  onToggleRsvp,
   onOpenOnMap
 }: ItineraryViewProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('mine');
@@ -88,6 +96,18 @@ export function ItineraryView({
 
   return (
     <div className="space-y-3 pb-20">
+      {/* Jump to Today Banner (shown during the trip when viewing another city) */}
+      {todayCityName && todayCityName !== city.name && (
+        <button
+          type="button"
+          onClick={onJumpToToday}
+          className="w-full py-2 px-3.5 rounded-xl bg-teal-50 border border-teal-200 text-xs font-semibold text-teal-800 flex items-center justify-between hover:bg-teal-100 transition"
+        >
+          <span>Today is in {todayCityName}</span>
+          <span className="underline">Jump to Today →</span>
+        </button>
+      )}
+
       {/* City Summary Banner */}
       <div className="bg-white border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between gap-3">
         <div className="min-w-0">
@@ -231,15 +251,29 @@ export function ItineraryView({
           </p>
         </div>
       ) : (
-        Array.from(grouped.entries()).map(([dateKey, dayItems]) => (
+        Array.from(grouped.entries()).map(([dateKey, dayItems]) => {
+          const isToday = dateKey === todayIso;
+          return (
           <section key={dateKey} className="space-y-2">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 pt-1">
-              {formatDateHeading(dateKey)} · {city.name}
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 pt-1 flex items-center gap-2">
+              <span>
+                {formatDateHeading(dateKey)} · {city.name}
+              </span>
+              {isToday && (
+                <span className="px-2 py-0.5 rounded-full bg-teal-700 text-white text-[10px] font-bold tracking-wide">
+                  TODAY
+                </span>
+              )}
             </h2>
             {dayItems.map((item) => {
               const assignedNames = item.traveler_ids
                 .map((id) => travelerById.get(id)?.display_name)
                 .filter(Boolean) as string[];
+              const rsvpIds = item.rsvp_ids ?? [];
+              const rsvpNames = rsvpIds
+                .map((id) => travelerById.get(id)?.display_name)
+                .filter(Boolean) as string[];
+              const isUserIn = rsvpIds.includes(currentTravelerId);
               const isPending = item.id < 0;
 
               return (
@@ -289,6 +323,36 @@ export function ItineraryView({
 
                   {item.notes && <p className="text-xs text-slate-600 leading-relaxed">{item.notes}</p>}
 
+                  {/* 1-Tap "I'm In" RSVP Row */}
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => onToggleRsvp(item)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition ${
+                        isUserIn
+                          ? 'bg-teal-700 text-white border-teal-700'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-teal-600'
+                      }`}
+                    >
+                      <ThumbsUp className="w-3.5 h-3.5" />
+                      {isUserIn ? "I'm in" : "I'm in?"}
+                      {rsvpIds.length > 0 && (
+                        <span
+                          className={`px-1.5 py-0.2 rounded-full text-[10px] ${
+                            isUserIn ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {rsvpIds.length}
+                        </span>
+                      )}
+                    </button>
+                    {rsvpNames.length > 0 && (
+                      <span className="text-[11px] text-slate-500 truncate max-w-[220px]">
+                        {rsvpNames.join(', ')}
+                      </span>
+                    )}
+                  </div>
+
                   {/* Card Actions */}
                   <div className="flex items-center justify-between pt-1 border-t border-slate-100">
                     <div className="flex items-center gap-2">
@@ -337,7 +401,8 @@ export function ItineraryView({
               );
             })}
           </section>
-        ))
+          );
+        })
       )}
     </div>
   );
