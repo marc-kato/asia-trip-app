@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Mail, MapPin, ShieldCheck } from 'lucide-react';
+import { KeyRound, Mail, MapPin, ShieldCheck } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 interface AuthGateProps {
@@ -8,24 +8,69 @@ interface AuthGateProps {
 
 export function AuthGate({ onEnterPreview }: AuthGateProps) {
   const [email, setEmail] = useState('');
-  const [sent, setSent] = useState(false);
+  const [code, setCode] = useState('');
+  const [step, setStep] = useState<'email' | 'code'>('email');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
 
-  async function handleMagicLink(e: FormEvent) {
+  async function handleSendCode(e: FormEvent) {
     e.preventDefault();
     if (!supabase || !email.trim()) return;
     setLoading(true);
     setError(null);
+    setInfo(null);
+
     const { error: err } = await supabase.auth.signInWithOtp({
       email: email.trim(),
-      options: { emailRedirectTo: window.location.origin }
+      options: {
+        shouldCreateUser: true
+      }
     });
+
     setLoading(false);
     if (err) {
       setError(err.message);
     } else {
-      setSent(true);
+      setStep('code');
+      setInfo(`We emailed a sign-in code to ${email.trim()}.`);
+    }
+  }
+
+  async function handleVerifyCode(e: FormEvent) {
+    e.preventDefault();
+    if (!supabase || !email.trim() || !code.trim()) return;
+    setLoading(true);
+    setError(null);
+
+    const { error: err } = await supabase.auth.verifyOtp({
+      email: email.trim(),
+      token: code.trim(),
+      type: 'email'
+    });
+
+    setLoading(false);
+    if (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleResend() {
+    if (!supabase || !email.trim()) return;
+    setLoading(true);
+    setError(null);
+    setInfo(null);
+
+    const { error: err } = await supabase.auth.signInWithOtp({
+      email: email.trim(),
+      options: { shouldCreateUser: true }
+    });
+
+    setLoading(false);
+    if (err) {
+      setError(err.message);
+    } else {
+      setInfo('Sent a fresh sign-in code. Check your inbox (and spam folder).');
     }
   }
 
@@ -43,22 +88,66 @@ export function AuthGate({ onEnterPreview }: AuthGateProps) {
         </div>
 
         {isSupabaseConfigured ? (
-          sent ? (
-            <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 space-y-2 text-sm text-emerald-900">
-              <p className="font-semibold">Check your email!</p>
-              <p className="text-xs text-emerald-800 leading-relaxed">
-                We sent a one-tap sign-in link to <strong>{email}</strong>. Open it on your phone to stay signed in for the trip.
-              </p>
+          step === 'code' ? (
+            <form onSubmit={handleVerifyCode} className="space-y-3.5">
+              {info && (
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-900 leading-relaxed">
+                  {info}
+                </div>
+              )}
+              <div className="space-y-1">
+                <label htmlFor="otp-code" className="text-xs font-semibold text-slate-700">
+                  Enter Sign-In Code
+                </label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="otp-code"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    required
+                    maxLength={8}
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.replace(/\s+/g, ''))}
+                    placeholder="123456"
+                    className="w-full pl-9 pr-3 py-2.5 text-base font-mono tracking-widest rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-teal-600"
+                  />
+                </div>
+              </div>
+              {error && <p className="text-xs text-red-600">{error}</p>}
               <button
-                type="button"
-                onClick={() => setSent(false)}
-                className="text-xs font-semibold text-teal-700 underline pt-1"
+                type="submit"
+                disabled={loading || code.trim().length < 6}
+                className="w-full py-2.5 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold transition disabled:opacity-60"
               >
-                Use a different email
+                {loading ? 'Verifying…' : 'Verify & Sign In'}
               </button>
-            </div>
+              <div className="flex items-center justify-between text-xs pt-1">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={handleResend}
+                  className="font-semibold text-teal-700 hover:underline disabled:opacity-50"
+                >
+                  Resend code
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep('email');
+                    setCode('');
+                    setError(null);
+                    setInfo(null);
+                  }}
+                  className="text-slate-500 hover:text-slate-800"
+                >
+                  Change email
+                </button>
+              </div>
+            </form>
           ) : (
-            <form onSubmit={handleMagicLink} className="space-y-3">
+            <form onSubmit={handleSendCode} className="space-y-3">
               <div className="space-y-1">
                 <label htmlFor="email" className="text-xs font-semibold text-slate-700">
                   Traveler Email
@@ -82,11 +171,11 @@ export function AuthGate({ onEnterPreview }: AuthGateProps) {
                 disabled={loading}
                 className="w-full py-2.5 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold transition disabled:opacity-60"
               >
-                {loading ? 'Sending sign-in link…' : 'Send Magic Sign-In Link'}
+                {loading ? 'Sending code…' : 'Email Me a Sign-In Code'}
               </button>
               <p className="text-[11px] text-slate-500 flex items-center gap-1.5 justify-center pt-1">
                 <ShieldCheck className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                Private group access · Only invited travelers can view
+                Private group access · Works inside iPhone &amp; Android Home Screen apps
               </p>
             </form>
           )
