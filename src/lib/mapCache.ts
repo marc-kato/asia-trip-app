@@ -1,6 +1,7 @@
 import type { City } from '../data/types';
 
 const TILE_CACHE_NAME = 'map-tiles-cache';
+const CACHED_CITIES_KEY = 'asia-2027-cached-cities-v1';
 const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
 
 function lngToTileX(lng: number, z: number): number {
@@ -16,11 +17,51 @@ function latToTileY(lat: number, z: number): number {
 
 interface StyleJson {
   sprite?: string;
+  glyphs?: string;
   sources?: Record<string, { url?: string; tiles?: string[] }>;
+  layers?: Array<{ layout?: { 'text-font'?: unknown } }>;
 }
 
 interface TileJson {
   tiles?: string[];
+}
+
+export function loadCachedCityIds(): number[] {
+  try {
+    const raw = localStorage.getItem(CACHED_CITIES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is number => typeof x === 'number') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function markCityCached(cityId: number): number[] {
+  const existing = loadCachedCityIds();
+  const next = existing.includes(cityId) ? existing : [...existing, cityId];
+  try {
+    localStorage.setItem(CACHED_CITIES_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return next;
+}
+
+function collectFontStacks(styleJson: StyleJson): string[] {
+  const stacks = new Set<string>();
+  for (const layer of styleJson.layers ?? []) {
+    const tf = layer.layout?.['text-font'];
+    if (Array.isArray(tf) && typeof tf[0] === 'string' && !tf[0].startsWith('literal')) {
+      stacks.add(tf[0]);
+    }
+  }
+  // Fallback standard OpenFreeMap Liberty font stacks
+  if (stacks.size === 0) {
+    stacks.add('Noto Sans Regular');
+    stacks.add('Noto Sans Bold');
+  }
+  return Array.from(stacks).slice(0, 4);
 }
 
 export async function cacheCityMapForOffline(
@@ -37,7 +78,7 @@ export async function cacheCityMapForOffline(
 
   const cache = await caches.open(TILE_CACHE_NAME);
 
-  // 1. Cache the MapLibre style JSON and discover vector tile template URLs
+  // 1. Cache Style JSON, Sprites, basic English/Latin Font Glyphs, and discover vector tile template
   const urlsToCache = new Set<string>([STYLE_URL]);
   let tileTemplate: string | null = null;
 
@@ -47,7 +88,6 @@ export async function cacheCityMapForOffline(
       await cache.put(STYLE_URL, styleRes.clone());
       const styleJson = (await styleRes.json()) as StyleJson;
 
-      // Cache sprite sheets if present
       if (styleJson.sprite) {
         urlsToCache.add(`${styleJson.sprite}.json`);
         urlsToCache.add(`${styleJson.sprite}.png`);
@@ -55,7 +95,19 @@ export async function cacheCityMapForOffline(
         urlsToCache.add(`${styleJson.sprite}@2x.png`);
       }
 
-      // Inspect vector sources to locate the TileJSON / tile template
+      // Pre-cache Latin/English glyph ranges (0-255, 256-511) so street labels appear offline
+      if (styleJson.glyphs) {
+        const stacks = collectFontStacks(styleJson);
+        for (const fontStack of stacks) {
+          for (const range of ['0-255', '256-511']) {
+            const glyphUrl = styleJson.glyphs
+              .replace('{fontstack}', encodeURIComponent(fontStack))
+              .replace('{range}', range);
+            urlsToCache.add(glyphUrl);
+          }
+        }
+      }
+
       const sources = Object.values(styleJson.sources ?? {});
       for (const src of sources) {
         if (src.tiles && src.tiles.length > 0) {
@@ -84,56 +136,79 @@ export async function cacheCityMapForOffline(
     throw new Error('Could not reach map tile server right now.');
   }
 
-  // 2. Compute bounding box around city center + all saved pins (with generous padding)
   const points = [{ lat: city.center_lat, lng: city.center_lng }, ...pinCoords];
-  let minLat = Infinity;
-  let maxLat = -Infinity;
-  let minLng = Infinity;
-  let maxLng = -Infinity;
-  for (const p of points) {
-    if (p.lat < minLat) minLat = p.lat;
-    if (p.lat > maxLat) maxLat = p.lat;
-    if (p.lng < minLng) minLng = p.lng;
-    if (p.lng > maxLng) maxLng = p.lng;
-  }
-  const pad = 0.025;
-  minLat -= pad;
-  maxLat += pad;
-  minLng -= pad;
-  maxLng += pad;
 
-  // 3. Collect tile URLs across zooms 11..14 (capped at 60 tiles per city so it finishes fast!)
   if (tileTemplate) {
-    const zooms = [11, 12, 13, 14];
-    let tileCount = 0;
-    const MAX_TILES = 60;
+    const MAX_TILES = 140;
+    const tileUrls = new Set<string>();
 
-    outer: for (const z of zooms) {
-      const xMin = lngToTileX(minLng, z);
-      const xMax = lngToTileX(maxLng, z);
-      const yMin = latToTileY(maxLat, z);
-      const yMax = latToTileY(minLat, z);
+    const addTile = (z: number, x: number, y: number) => {
+      if (tileUrls.size >= MAX_TILES) return;
+      const url = tileTemplate!
+        .replace('{z}', String(z))
+        .replace('{x}', String(x))
+        .replace('{y}', String(y));
+      tileUrls.add(url);
+    };
 
-      for (let x = xMin; x <= xMax; x++) {
-        for (let y = yMin; y <= yMax; y++) {
-          const url = tileTemplate
-            .replace('{z}', String(z))
-            .replace('{x}', String(x))
-            .replace('{y}', String(y));
-          urlsToCache.add(url);
-          tileCount += 1;
-          if (tileCount >= MAX_TILES) break outer;
+    // 2. High-detail zoom-14 tiles directly around EVERY saved pin (3x3 tiles = ~4.5 mi x 4.5 mi each)
+    //    MapLibre automatically overzooms zoom-14 vector tiles smoothly to street/building level (z15-18).
+    for (const p of points) {
+      const cx = lngToTileX(p.lng, 14);
+      const cy = latToTileY(p.lat, 14);
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          addTile(14, cx + dx, cy + dy);
         }
       }
     }
+
+    // 3. Mid-level zoom-13 tiles around every pin (3x3) for smooth zooming out
+    for (const p of points) {
+      const cx = lngToTileX(p.lng, 13);
+      const cy = latToTileY(p.lat, 13);
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          addTile(13, cx + dx, cy + dy);
+        }
+      }
+    }
+
+    // 4. City-wide overview zooms (11 & 12) covering the full bounding box of all pins
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    let minLng = Infinity;
+    let maxLng = -Infinity;
+    for (const p of points) {
+      if (p.lat < minLat) minLat = p.lat;
+      if (p.lat > maxLat) maxLat = p.lat;
+      if (p.lng < minLng) minLng = p.lng;
+      if (p.lng > maxLng) maxLng = p.lng;
+    }
+    const pad = 0.02;
+    for (const z of [11, 12]) {
+      const xMin = lngToTileX(minLng - pad, z);
+      const xMax = lngToTileX(maxLng + pad, z);
+      const yMin = latToTileY(maxLat + pad, z);
+      const yMax = latToTileY(minLat - pad, z);
+      for (let x = xMin; x <= xMax; x++) {
+        for (let y = yMin; y <= yMax; y++) {
+          addTile(z, x, y);
+        }
+      }
+    }
+
+    for (const url of tileUrls) {
+      urlsToCache.add(url);
+    }
   }
 
-  // 4. Fetch & store in small concurrent batches
+  // 5. Fetch & store in small concurrent batches
   const list = Array.from(urlsToCache);
   let done = 0;
   let cachedCount = 0;
   let failedCount = 0;
-  const BATCH_SIZE = 6;
+  const BATCH_SIZE = 8;
 
   onProgress?.(0, list.length);
 
@@ -142,12 +217,17 @@ export async function cacheCityMapForOffline(
     await Promise.all(
       batch.map(async (url) => {
         try {
-          const res = await fetch(url);
-          if (res.ok) {
-            await cache.put(url, res);
+          const existing = await cache.match(url);
+          if (existing) {
             cachedCount += 1;
           } else {
-            failedCount += 1;
+            const res = await fetch(url);
+            if (res.ok) {
+              await cache.put(url, res);
+              cachedCount += 1;
+            } else {
+              failedCount += 1;
+            }
           }
         } catch {
           failedCount += 1;
@@ -159,5 +239,6 @@ export async function cacheCityMapForOffline(
     );
   }
 
+  markCityCached(city.id);
   return { cachedCount, failedCount };
 }

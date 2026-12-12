@@ -34,7 +34,7 @@ import {
   type TravelMode,
   type TurnIconKind
 } from '../lib/routing';
-import { cacheCityMapForOffline } from '../lib/mapCache';
+import { cacheCityMapForOffline, loadCachedCityIds, markCityCached } from '../lib/mapCache';
 
 export interface MapPinItem {
   key: string;
@@ -115,7 +115,7 @@ export function CityMapView({
   // Offline Map Tile Caching state
   const [cachingMap, setCachingMap] = useState(false);
   const [cacheLabel, setCacheLabel] = useState<string | null>(null);
-  const [cachedCityIds, setCachedCityIds] = useState<number[]>([]);
+  const [cachedCityIds, setCachedCityIds] = useState<number[]>(() => loadCachedCityIds());
 
   const travelerById = useMemo(() => new Map(travelers.map((t) => [t.id, t.display_name])), [travelers]);
 
@@ -354,8 +354,8 @@ export function CityMapView({
         pins.map((p) => ({ lat: p.lat, lng: p.lng })),
         (done, total) => setCacheLabel(`Caching ${done}/${total}…`)
       );
-      setCachedCityIds((prev) => (prev.includes(city.id) ? prev : [...prev, city.id]));
-      setCacheLabel(`Cached ${city.name} map (${cachedCount} tiles)`);
+      setCachedCityIds(markCityCached(city.id));
+      setCacheLabel(`Cached ${city.name} map (${cachedCount} tiles & fonts ready offline)`);
     } catch (err) {
       setCacheLabel(err instanceof Error ? err.message : 'Map cache failed.');
     } finally {
