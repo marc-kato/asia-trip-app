@@ -86,13 +86,32 @@ export function AdminPasswordPanel({
     setSavingPasswordId(null);
 
     if (error) {
+      let detailedMsg = error.message;
+      try {
+        const ctx = (error as { context?: Response }).context;
+        if (ctx) {
+          const status = ctx.status;
+          const body = (await ctx.json().catch(() => null)) as { error?: string; message?: string } | null;
+          const serverMsg = body?.error || body?.message;
+          if (serverMsg) {
+            detailedMsg = `${status}: ${serverMsg}`;
+          } else if (status === 401) {
+            detailedMsg = '401 Unauthorized — turn OFF "Verify JWT with legacy secret" in Edge Function Details, then retry.';
+          } else {
+            detailedMsg = `HTTP ${status}: ${error.message}`;
+          }
+        }
+      } catch {
+        // fall back to error.message
+      }
+
       setFeedback((prev) => ({
         ...prev,
         [traveler.id]: {
           ok: false,
           msg: error.message.includes('Failed to send')
             ? 'Deploy the "admin-set-password" Edge Function in Supabase first.'
-            : error.message
+            : detailedMsg
         }
       }));
       return;
