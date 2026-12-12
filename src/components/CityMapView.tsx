@@ -165,6 +165,23 @@ export function CityMapView({
     }
   }, [city.id, focusedPinKey, pins, selectedKey]);
 
+  const sortedVisiblePins = useMemo(() => {
+    return [...visiblePins]
+      .map((pin) => ({
+        pin,
+        dist:
+          activeOrigin.key === pin.key
+            ? null
+            : haversineMeters(activeOrigin.lat, activeOrigin.lng, pin.lat, pin.lng)
+      }))
+      .sort((a, b) => {
+        if (a.dist === null && b.dist === null) return 0;
+        if (a.dist === null) return -1;
+        if (b.dist === null) return 1;
+        return a.dist - b.dist;
+      });
+  }, [visiblePins, activeOrigin]);
+
   const selectedPin = visiblePins.find((p) => p.key === selectedKey) ?? visiblePins[0] ?? null;
 
   // Straight-line distance between activeOrigin and selectedPin (always available, even offline)
@@ -622,12 +639,8 @@ export function CityMapView({
             Distance from {activeOrigin.name}
           </span>
         </div>
-        {visiblePins.map((pin) => {
+        {sortedVisiblePins.map(({ pin, dist }) => {
           const active = selectedPin?.key === pin.key;
-          const dist =
-            activeOrigin.key !== pin.key
-              ? haversineMeters(activeOrigin.lat, activeOrigin.lng, pin.lat, pin.lng)
-              : null;
 
           return (
             <button
