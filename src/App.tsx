@@ -15,6 +15,7 @@ import {
   addItineraryItem,
   addShoppingItem,
   deleteItineraryItem,
+  deleteShoppingItem,
   fetchTripData,
   flushPendingMutations,
   saveStay,
@@ -224,8 +225,15 @@ export default function App() {
   }
 
   async function handleAddShopping(title: string) {
+    if (!tripData || !currentTraveler) return;
+    const { nextData, queued } = await addShoppingItem(title, currentTraveler.id, tripData, useRemote);
+    setTripData(nextData);
+    if (queued) setPendingCount((c) => c + 1);
+  }
+
+  async function handleDeleteShopping(doc: DocItem) {
     if (!tripData) return;
-    const { nextData, queued } = await addShoppingItem(title, tripData, useRemote);
+    const { nextData, queued } = await deleteShoppingItem(doc.id, tripData, useRemote);
     setTripData(nextData);
     if (queued) setPendingCount((c) => c + 1);
   }
@@ -375,8 +383,10 @@ export default function App() {
             city={activeCity}
             docs={tripData.docs}
             currentTravelerId={currentTraveler.id}
+            currentTravelerName={currentTraveler.display_name}
             onToggleDoc={handleToggleDoc}
             onAddShopping={handleAddShopping}
+            onDeleteShopping={handleDeleteShopping}
           />
         )}
       </main>

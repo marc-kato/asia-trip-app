@@ -346,6 +346,7 @@ export async function toggleDocCheck(
 
 export async function addShoppingItem(
   title: string,
+  travelerId: number,
   currentData: TripData,
   useRemote: boolean
 ): Promise<{ nextData: TripData; queued: boolean }> {
@@ -357,7 +358,8 @@ export async function addShoppingItem(
     url: null,
     notes: null,
     checked_by: [],
-    sort_order: 20 + currentData.docs.length
+    sort_order: 20 + currentData.docs.length,
+    created_by: travelerId
   };
   const tempId = -Date.now();
 
@@ -388,6 +390,42 @@ export async function addShoppingItem(
   const nextData: TripData = {
     ...currentData,
     docs: [...currentData.docs, { ...input, id: tempId }]
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, queued: useRemote };
+}
+
+export async function deleteShoppingItem(
+  docId: number,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; queued: boolean }> {
+  if (useRemote && supabase && navigator.onLine && docId > 0) {
+    const { error } = await supabase.from('docs_and_lists').delete().eq('id', docId);
+    if (!error) {
+      const nextData: TripData = {
+        ...currentData,
+        docs: currentData.docs.filter((d) => d.id !== docId),
+        lastSyncedAt: new Date().toISOString()
+      };
+      await saveCachedTrip(nextData);
+      return { nextData, queued: false };
+    }
+  }
+
+  if (useRemote && supabase && docId > 0) {
+    await enqueueMutation({
+      id: makeId(),
+      table: 'docs_and_lists',
+      action: 'delete',
+      rowId: docId,
+      createdAt: new Date().toISOString()
+    });
+  }
+
+  const nextData: TripData = {
+    ...currentData,
+    docs: currentData.docs.filter((d) => d.id !== docId)
   };
   await saveCachedTrip(nextData);
   return { nextData, queued: useRemote };

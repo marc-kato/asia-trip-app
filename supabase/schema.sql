@@ -382,24 +382,41 @@ create policy "flights_delete_editors" on public.flights
   for delete to authenticated
   using ((select private.is_trip_editor()));
 
--- docs_and_lists: members read, editors insert/update/delete
+-- docs_and_lists:
+--   - shared docs ('visa', 'note'): members read, editors manage (members can update checked_by)
+--   - personal shopping lists ('shopping'): private to created_by (each traveler has their own list)
 drop policy if exists "docs_select_members" on public.docs_and_lists;
 create policy "docs_select_members" on public.docs_and_lists
   for select to authenticated
-  using ((select private.is_trip_member()));
+  using (
+    (kind <> 'shopping' and (select private.is_trip_member()))
+    or (kind = 'shopping' and created_by = (select private.current_traveler_id()))
+  );
 
 drop policy if exists "docs_insert_editors" on public.docs_and_lists;
 create policy "docs_insert_editors" on public.docs_and_lists
   for insert to authenticated
-  with check ((select private.is_trip_editor()));
+  with check (
+    (kind <> 'shopping' and (select private.is_trip_editor()))
+    or (kind = 'shopping' and created_by = (select private.current_traveler_id()))
+  );
 
 drop policy if exists "docs_update_editors" on public.docs_and_lists;
 create policy "docs_update_editors" on public.docs_and_lists
   for update to authenticated
-  using ((select private.is_trip_editor()))
-  with check ((select private.is_trip_editor()));
+  using (
+    (kind <> 'shopping' and (select private.is_trip_member()))
+    or (kind = 'shopping' and created_by = (select private.current_traveler_id()))
+  )
+  with check (
+    (kind <> 'shopping' and (select private.is_trip_member()))
+    or (kind = 'shopping' and created_by = (select private.current_traveler_id()))
+  );
 
 drop policy if exists "docs_delete_editors" on public.docs_and_lists;
 create policy "docs_delete_editors" on public.docs_and_lists
   for delete to authenticated
-  using ((select private.is_trip_editor()));
+  using (
+    (kind <> 'shopping' and (select private.is_trip_editor()))
+    or (kind = 'shopping' and created_by = (select private.current_traveler_id()))
+  );

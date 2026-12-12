@@ -144,15 +144,28 @@ from (
 ) as i(city_slug, item_date, time_label, sort_order, title, category, status, scope, t_names, location_name, lat, lng, notes, url)
 join public.cities c on c.slug = i.city_slug;
 
--- 6. Visas, Entry Documents & Shopping List (from Visas & Documents + Sheet3)
-insert into public.docs_and_lists (kind, title, due_date, url, notes, sort_order)
+-- 6. Visas, Entry Documents & David's Personal Shopping List (from Visas & Documents + Sheet3)
+insert into public.docs_and_lists (kind, title, due_date, url, notes, sort_order, created_by)
 values
-  ('visa',     'Laos Tourist eVisa ($50) — PRINT Approval', '2027-01-01', 'https://laoevisa.gov.la',           'Apply early and bring a printed copy of the approval.', 1),
-  ('visa',     'Laos Digital Arrival Card (Free)',          '2027-01-08', 'https://www.immigration.gov.la',    'Complete 3 days before arriving in Vientiane.', 2),
-  ('visa',     'Laos Digital Departure Card (Free)',        '2027-01-15', 'https://www.immigration.gov.la',    'Complete before departing Luang Prabang.', 3),
-  ('visa',     'Thailand Digital Arrival Card — TDAC (Free)', '2027-01-15', 'https://tdac.immigration.go.th',  'No visa required for U.S. passport holders. Submit 1–3 days before arriving in Bangkok.', 4),
-  ('shopping', 'Elephant pants',                            null,         null,                                'From Sheet3 shopping list', 10),
-  ('shopping', '2 Krok Mai wood mortar and pestle',         null,         null,                                'From Sheet3 shopping list', 11),
-  ('shopping', 'Local snacks',                              null,         null,                                'From Sheet3 shopping list', 12),
-  ('shopping', 'Ornaments',                                 null,         null,                                'From Sheet3 shopping list', 13),
-  ('shopping', 'Basketball shorts',                         null,         null,                                'From Sheet3 shopping list', 14);
+  ('visa', 'Laos Tourist eVisa ($50) — PRINT Approval',   '2027-01-01', 'https://laoevisa.gov.la',          'Apply early and bring a printed copy of the approval.', 1, null),
+  ('visa', 'Laos Digital Arrival Card (Free)',            '2027-01-08', 'https://www.immigration.gov.la',   'Complete 3 days before arriving in Vientiane.', 2, null),
+  ('visa', 'Laos Digital Departure Card (Free)',          '2027-01-15', 'https://www.immigration.gov.la',   'Complete before departing Luang Prabang.', 3, null),
+  ('visa', 'Thailand Digital Arrival Card — TDAC (Free)', '2027-01-15', 'https://tdac.immigration.go.th',   'No visa required for U.S. passport holders. Submit 1–3 days before arriving in Bangkok.', 4, null);
+
+insert into public.docs_and_lists (kind, title, due_date, url, notes, sort_order, created_by)
+select
+  'shopping',
+  s.title,
+  null,
+  null,
+  'David''s list (from Sheet3)',
+  s.sort_order,
+  (select id from public.travelers where display_name = 'David' limit 1)
+from (
+  values
+    ('Elephant pants', 10),
+    ('2 Krok Mai wood mortar and pestle', 11),
+    ('Local snacks', 12),
+    ('Ornaments', 13),
+    ('Basketball shorts', 14)
+) as s(title, sort_order);

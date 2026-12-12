@@ -1,21 +1,31 @@
 import { useState, type FormEvent } from 'react';
-import { Banknote, Bus, ExternalLink, FileCheck2, Plus, ShoppingBag } from 'lucide-react';
+import { Banknote, Bus, ExternalLink, FileCheck2, Plus, ShoppingBag, Trash2 } from 'lucide-react';
 import type { City, DocItem } from '../data/types';
 
 interface DocsViewProps {
   city: City;
   docs: DocItem[];
   currentTravelerId: number;
+  currentTravelerName: string;
   onToggleDoc: (doc: DocItem) => Promise<void>;
   onAddShopping: (title: string) => Promise<void>;
+  onDeleteShopping: (doc: DocItem) => Promise<void>;
 }
 
-export function DocsView({ city, docs, currentTravelerId, onToggleDoc, onAddShopping }: DocsViewProps) {
+export function DocsView({
+  city,
+  docs,
+  currentTravelerId,
+  currentTravelerName,
+  onToggleDoc,
+  onAddShopping,
+  onDeleteShopping
+}: DocsViewProps) {
   const [newItem, setNewItem] = useState('');
   const [adding, setAdding] = useState(false);
 
   const visas = docs.filter((d) => d.kind === 'visa');
-  const shopping = docs.filter((d) => d.kind === 'shopping');
+  const shopping = docs.filter((d) => d.kind === 'shopping' && d.created_by === currentTravelerId);
 
   async function handleAddShopping(e: FormEvent) {
     e.preventDefault();
@@ -94,35 +104,56 @@ export function DocsView({ city, docs, currentTravelerId, onToggleDoc, onAddShop
         </div>
       </section>
 
-      {/* Shopping List */}
+      {/* Personal Shopping List */}
       <section className="space-y-2">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-          <ShoppingBag className="w-4 h-4 text-teal-700" />
-          What to Buy
-        </h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+            <ShoppingBag className="w-4 h-4 text-teal-700" />
+            What to Buy ({currentTravelerName})
+          </h2>
+          <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-medium">
+            Private to you
+          </span>
+        </div>
         <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden shadow-2xs">
-          {shopping.map((item) => {
-            const done = item.checked_by.includes(currentTravelerId);
-            return (
-              <label key={item.id} className="flex items-center gap-3 px-4 py-3 cursor-pointer text-sm">
-                <input
-                  type="checkbox"
-                  checked={done}
-                  onChange={() => onToggleDoc(item)}
-                  className="h-4 w-4 accent-teal-700 rounded"
-                />
-                <span className={done ? 'line-through text-slate-400' : 'text-slate-800 font-medium'}>
-                  {item.title}
-                </span>
-              </label>
-            );
-          })}
+          {shopping.length === 0 ? (
+            <div className="p-4 text-xs text-slate-500 text-center">
+              Your personal shopping list is empty. Add souvenirs or items you want to pick up below.
+            </div>
+          ) : (
+            shopping.map((item) => {
+              const done = item.checked_by.includes(currentTravelerId);
+              return (
+                <div key={item.id} className="flex items-center justify-between gap-2 px-4 py-3 text-sm">
+                  <label className="flex items-center gap-3 cursor-pointer flex-1 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={done}
+                      onChange={() => onToggleDoc(item)}
+                      className="h-4 w-4 accent-teal-700 rounded shrink-0"
+                    />
+                    <span className={done ? 'line-through text-slate-400 truncate' : 'text-slate-800 font-medium truncate'}>
+                      {item.title}
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteShopping(item)}
+                    aria-label={`Remove ${item.title}`}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              );
+            })
+          )}
           <form onSubmit={handleAddShopping} className="p-3 flex gap-2 bg-slate-50">
             <input
               type="text"
               value={newItem}
               onChange={(e) => setNewItem(e.target.value)}
-              placeholder="Add souvenir or item…"
+              placeholder="Add item to your personal list…"
               className="flex-1 px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white"
             />
             <button

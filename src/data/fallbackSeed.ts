@@ -167,15 +167,15 @@ export const FALLBACK_ITINERARY: ItineraryItem[] = [
 ];
 
 export const FALLBACK_DOCS: DocItem[] = [
-  { id: 1, kind: 'visa', city_id: null, title: 'Laos Tourist eVisa ($50) — PRINT Approval', due_date: '2027-01-01', url: 'https://laoevisa.gov.la', notes: 'Apply early and bring a printed copy of the approval.', checked_by: [], sort_order: 1 },
-  { id: 2, kind: 'visa', city_id: 3, title: 'Laos Digital Arrival Card (Free)', due_date: '2027-01-08', url: 'https://www.immigration.gov.la', notes: 'Complete 3 days before arriving in Vientiane.', checked_by: [], sort_order: 2 },
-  { id: 3, kind: 'visa', city_id: 4, title: 'Laos Digital Departure Card (Free)', due_date: '2027-01-15', url: 'https://www.immigration.gov.la', notes: 'Complete before departing Luang Prabang.', checked_by: [], sort_order: 3 },
-  { id: 4, kind: 'visa', city_id: 5, title: 'Thailand Digital Arrival Card — TDAC (Free)', due_date: '2027-01-15', url: 'https://tdac.immigration.go.th', notes: 'No visa required for U.S. passport holders. Submit 1–3 days before arriving in Bangkok.', checked_by: [], sort_order: 4 },
-  { id: 5, kind: 'shopping', city_id: null, title: 'Elephant pants', due_date: null, url: null, notes: 'From Sheet3 shopping list', checked_by: [], sort_order: 10 },
-  { id: 6, kind: 'shopping', city_id: null, title: '2 Krok Mai wood mortar and pestle', due_date: null, url: null, notes: 'From Sheet3 shopping list', checked_by: [], sort_order: 11 },
-  { id: 7, kind: 'shopping', city_id: null, title: 'Local snacks', due_date: null, url: null, notes: 'From Sheet3 shopping list', checked_by: [], sort_order: 12 },
-  { id: 8, kind: 'shopping', city_id: null, title: 'Ornaments', due_date: null, url: null, notes: 'From Sheet3 shopping list', checked_by: [], sort_order: 13 },
-  { id: 9, kind: 'shopping', city_id: null, title: 'Basketball shorts', due_date: null, url: null, notes: 'From Sheet3 shopping list', checked_by: [], sort_order: 14 }
+  { id: 1, kind: 'visa', city_id: null, title: 'Laos Tourist eVisa ($50) — PRINT Approval', due_date: '2027-01-01', url: 'https://laoevisa.gov.la', notes: 'Apply early and bring a printed copy of the approval.', checked_by: [], sort_order: 1, created_by: null },
+  { id: 2, kind: 'visa', city_id: 3, title: 'Laos Digital Arrival Card (Free)', due_date: '2027-01-08', url: 'https://www.immigration.gov.la', notes: 'Complete 3 days before arriving in Vientiane.', checked_by: [], sort_order: 2, created_by: null },
+  { id: 3, kind: 'visa', city_id: 4, title: 'Laos Digital Departure Card (Free)', due_date: '2027-01-15', url: 'https://www.immigration.gov.la', notes: 'Complete before departing Luang Prabang.', checked_by: [], sort_order: 3, created_by: null },
+  { id: 4, kind: 'visa', city_id: 5, title: 'Thailand Digital Arrival Card — TDAC (Free)', due_date: '2027-01-15', url: 'https://tdac.immigration.go.th', notes: 'No visa required for U.S. passport holders. Submit 1–3 days before arriving in Bangkok.', checked_by: [], sort_order: 4, created_by: null },
+  { id: 5, kind: 'shopping', city_id: null, title: 'Elephant pants', due_date: null, url: null, notes: "David's list (from Sheet3)", checked_by: [], sort_order: 10, created_by: 5 },
+  { id: 6, kind: 'shopping', city_id: null, title: '2 Krok Mai wood mortar and pestle', due_date: null, url: null, notes: "David's list (from Sheet3)", checked_by: [], sort_order: 11, created_by: 5 },
+  { id: 7, kind: 'shopping', city_id: null, title: 'Local snacks', due_date: null, url: null, notes: "David's list (from Sheet3)", checked_by: [], sort_order: 12, created_by: 5 },
+  { id: 8, kind: 'shopping', city_id: null, title: 'Ornaments', due_date: null, url: null, notes: "David's list (from Sheet3)", checked_by: [], sort_order: 13, created_by: 5 },
+  { id: 9, kind: 'shopping', city_id: null, title: 'Basketball shorts', due_date: null, url: null, notes: "David's list (from Sheet3)", checked_by: [], sort_order: 14, created_by: 5 }
 ];
 
 export function createFallbackTripData(): TripData {

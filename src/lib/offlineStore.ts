@@ -8,7 +8,8 @@ export type PendingMutation =
   | { id: string; table: 'stays'; action: 'insert'; payload: Record<string, unknown>; tempId: number; createdAt: string }
   | { id: string; table: 'stays'; action: 'update'; rowId: number; payload: Record<string, unknown>; createdAt: string }
   | { id: string; table: 'docs_and_lists'; action: 'insert'; payload: Record<string, unknown>; tempId: number; createdAt: string }
-  | { id: string; table: 'docs_and_lists'; action: 'update'; rowId: number; payload: Record<string, unknown>; createdAt: string };
+  | { id: string; table: 'docs_and_lists'; action: 'update'; rowId: number; payload: Record<string, unknown>; createdAt: string }
+  | { id: string; table: 'docs_and_lists'; action: 'delete'; rowId: number; createdAt: string };
 
 const DB_NAME = 'asia-2027-offline-db';
 const DB_VERSION = 1;

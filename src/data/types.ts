@@ -90,4 +90,5 @@ export interface DocItem {
   notes: string | null;
   checked_by: number[];
   sort_order: number;
+  created_by: number | null;
 }
