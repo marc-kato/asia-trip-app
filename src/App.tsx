@@ -388,7 +388,6 @@ export default function App() {
 
         {activeTab === 'docs' && currentTraveler && (
           <DocsView
-            city={activeCity}
             docs={tripData.docs}
             travelers={tripData.travelers}
             currentTraveler={currentTraveler}

@@ -1,10 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Banknote, Bus, ExternalLink, FileCheck2, Plus, ShoppingBag, Trash2, User } from 'lucide-react';
-import type { City, DocItem, Traveler, TravelerRole } from '../data/types';
+import { ExternalLink, FileCheck2, Plus, ShoppingBag, Trash2, User } from 'lucide-react';
+import type { DocItem, Traveler, TravelerRole } from '../data/types';
 import { AdminPasswordPanel } from './AdminPasswordPanel';
 
 interface DocsViewProps {
-  city: City;
   docs: DocItem[];
   travelers: Traveler[];
   currentTraveler: Traveler;
@@ -17,7 +16,6 @@ interface DocsViewProps {
 }
 
 export function DocsView({
-  city,
   docs,
   travelers,
   currentTraveler,
@@ -125,29 +123,6 @@ export function DocsView({
               </div>
             );
           })}
-        </div>
-      </section>
-
-      {/* City Local Cheat Sheet */}
-      <section className="space-y-2">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-          {city.name} Transit &amp; Money Tips
-        </h2>
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-2xs">
-          <div className="flex items-start gap-2.5 text-xs">
-            <Bus className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
-            <div>
-              <div className="font-semibold text-slate-800">Getting Around</div>
-              <p className="text-slate-600 mt-0.5">{city.transit_tips || 'Local taxis & transit'}</p>
-            </div>
-          </div>
-          <div className="flex items-start gap-2.5 text-xs pt-2 border-t border-slate-100">
-            <Banknote className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
-            <div>
-              <div className="font-semibold text-slate-800">Currency Exchange</div>
-              <p className="text-slate-600 mt-0.5">{city.exchange_tips || 'Local banks or exchange booths'}</p>
-            </div>
-          </div>
         </div>
       </section>
 
