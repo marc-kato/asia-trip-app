@@ -253,6 +253,9 @@ revoke all on public.travelers, public.cities, public.stays, public.itinerary_it
 grant select, insert, update, delete on public.travelers, public.cities, public.stays, public.itinerary_items, public.flights, public.docs_and_lists to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
+
 -- 6. Enable RLS on every exposed table
 alter table public.travelers enable row level security;
 alter table public.cities enable row level security;
