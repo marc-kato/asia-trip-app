@@ -1,0 +1,93 @@
+export type TravelerRole = 'admin' | 'editor' | 'viewer';
+export type ItemCategory = 'transit' | 'food' | 'bars' | 'sight' | 'special' | 'activity';
+export type ItemStatus = 'confirmed' | 'tentative' | 'idea';
+export type ItemScope = 'all' | 'individual';
+export type DocKind = 'visa' | 'shopping' | 'note';
+
+export interface Traveler {
+  id: number;
+  auth_user_id: string | null;
+  email: string | null;
+  display_name: string;
+  initials: string;
+  color: string;
+  role: TravelerRole;
+}
+
+export interface City {
+  id: number;
+  slug: string;
+  name: string;
+  country: string;
+  sort_order: number;
+  start_date: string;
+  end_date: string;
+  center_lat: number;
+  center_lng: number;
+  transit_tips: string | null;
+  exchange_tips: string | null;
+}
+
+export interface Stay {
+  id: number;
+  city_id: number;
+  name: string;
+  address: string | null;
+  lat: number | null;
+  lng: number | null;
+  check_in: string;
+  check_out: string;
+  traveler_ids: number[];
+  notes: string | null;
+}
+
+export interface ItineraryItem {
+  id: number;
+  city_id: number;
+  item_date: string;
+  time_label: string | null;
+  sort_order: number;
+  title: string;
+  category: ItemCategory;
+  status: ItemStatus;
+  scope: ItemScope;
+  traveler_ids: number[];
+  location_name: string | null;
+  lat: number | null;
+  lng: number | null;
+  notes: string | null;
+  url: string | null;
+  created_by: number | null;
+  updated_at: string;
+}
+
+export interface FlightSeat {
+  name: string;
+  seat: string;
+}
+
+export interface Flight {
+  id: number;
+  route: string;
+  flight_date: string;
+  airline: string;
+  flight_no: string | null;
+  depart_label: string;
+  arrive_label: string;
+  seats: FlightSeat[];
+  baggage_note: string | null;
+  notes: string | null;
+  sort_order: number;
+}
+
+export interface DocItem {
+  id: number;
+  kind: DocKind;
+  city_id: number | null;
+  title: string;
+  due_date: string | null;
+  url: string | null;
+  notes: string | null;
+  checked_by: number[];
+  sort_order: number;
+}
