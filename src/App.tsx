@@ -366,12 +366,13 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'map' && (
+        {activeTab === 'map' && currentTraveler && (
           <CityMapView
             city={activeCity}
             stays={tripData.stays}
             items={tripData.itineraryItems}
             travelers={tripData.travelers}
+            currentTravelerId={currentTraveler.id}
             focusedPinKey={focusedPinKey}
           />
         )}
