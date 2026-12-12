@@ -18,8 +18,7 @@
 - [ ] Run [`supabase/schema.sql`](supabase/schema.sql) to create tables and Row-Level Security (RLS) policies.
 - [ ] Run [`supabase/seed.sql`](supabase/seed.sql) to load your initial `Asia 2027` cities, hotels, flights, itinerary items, visas, and shopping list.
 - [ ] In **Table Editor → `travelers`**, add the real email addresses for your group members *(Marc's email is pre-filled as `admin`; only emails in this table can sign in and view/edit the trip)*.
-- [ ] In **Authentication → Email Templates → Magic Link**, include `{{ .Token }}` in the email body (for example: `<p>Your Asia 2027 sign-in code is: <strong>{{ .Token }}</strong></p>`) so travelers receive the 6-digit code cleanly right in their email (works seamlessly inside iPhone **Add to Home Screen** apps without bouncing out to Safari).
-- [ ] *(Optional)* In **Authentication → URL Configuration**, add `http://localhost:5173` under **Redirect URLs** if you also keep the magic link in the email.
+- [ ] In **Authentication → Sign In / Providers → Email**, turn **OFF** *"Confirm email"* so travelers can create a password once and sign in immediately with zero email/SMTP delays (and stay signed in automatically on their phones).
 
 ---
 
@@ -32,7 +31,7 @@
   npm.cmd run dev
   ```
 - [ ] Open `http://localhost:5173` and test:
-  - [ ] 6-digit email code sign-in with your email
+  - [ ] First-Time Setup (create password) and verify reloading the page keeps you signed in automatically
   - [ ] Adding a plan for **All Travelers** and a plan for **Just Me / Selected Travelers**
   - [ ] Switching across all 5 cities on the **Map** tab and tapping pins
   - [ ] Editing a hotel/Airbnb in **Stays** and toggling items in **Docs**

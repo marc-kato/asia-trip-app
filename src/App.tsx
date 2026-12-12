@@ -34,12 +34,16 @@ import { DocsView } from './components/DocsView';
 
 type AppTab = 'itinerary' | 'map' | 'stays' | 'docs';
 
+const LAST_USER_EMAIL_KEY = 'asia-2027-last-email';
+
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
+  const [offlineEmail, setOfflineEmail] = useState<string | null>(() => localStorage.getItem(LAST_USER_EMAIL_KEY));
   const [authChecked, setAuthChecked] = useState(!isSupabaseConfigured);
   const [previewMode, setPreviewMode] = useState(false);
 
   const [tripData, setTripData] = useState<TripData | null>(null);
+  const [loadedOnce, setLoadedOnce] = useState(false);
   const [activeTab, setActiveTab] = useState<AppTab>('itinerary');
   const [activeCityId, setActiveCityId] = useState<number>(2); // Default to Hong Kong or first city
   const [previewTravelerId, setPreviewTravelerId] = useState<number>(1);
@@ -54,17 +58,28 @@ export default function App() {
 
   const useRemote = Boolean(isSupabaseConfigured && session && !previewMode);
 
-  // Track Supabase Auth session
+  // Track Supabase Auth session & persist last signed-in email for Airplane Mode reopens
   useEffect(() => {
     if (!supabase) return;
     supabase.auth.getSession().then(({ data }) => {
       setSession(data.session);
+      if (data.session?.user.email) {
+        localStorage.setItem(LAST_USER_EMAIL_KEY, data.session.user.email);
+        setOfflineEmail(data.session.user.email);
+      }
       setAuthChecked(true);
     });
     const {
       data: { subscription }
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
       setSession(nextSession);
+      if (nextSession?.user.email) {
+        localStorage.setItem(LAST_USER_EMAIL_KEY, nextSession.user.email);
+        setOfflineEmail(nextSession.user.email);
+      } else if (event === 'SIGNED_OUT') {
+        localStorage.removeItem(LAST_USER_EMAIL_KEY);
+        setOfflineEmail(null);
+      }
     });
     return () => subscription.unsubscribe();
   }, []);
@@ -74,18 +89,21 @@ export default function App() {
     const result = await fetchTripData(useRemote);
     setTripData(result.data);
     setPendingCount(result.pendingCount);
+    setLoadedOnce(true);
     if (result.data.cities.length > 0 && !result.data.cities.some((c) => c.id === activeCityId)) {
       setActiveCityId(result.data.cities[0].id);
     }
     setSyncing(false);
   }, [useRemote, activeCityId]);
 
-  // Initial load once authorized or in preview mode
+  const hasOfflineCachedAuth = Boolean(!isOnline && offlineEmail);
+
+  // Initial load once authorized, offline-cached, or in preview mode
   useEffect(() => {
-    if (session || previewMode) {
+    if (session || hasOfflineCachedAuth || previewMode) {
       refreshData();
     }
-  }, [session, previewMode, refreshData]);
+  }, [session, hasOfflineCachedAuth, previewMode, refreshData]);
 
   // Listen for online/offline events & auto-flush pending writes on reconnect
   useEffect(() => {
@@ -114,11 +132,11 @@ export default function App() {
     );
   }
 
-  if (!session && !previewMode) {
+  if (!session && !hasOfflineCachedAuth && !previewMode) {
     return <AuthGate onEnterPreview={() => setPreviewMode(true)} />;
   }
 
-  if (!tripData || tripData.cities.length === 0) {
+  if (!tripData || !loadedOnce) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-center text-sm text-slate-600">
         Loading your trip data…
@@ -126,11 +144,45 @@ export default function App() {
     );
   }
 
+  if (tripData.cities.length === 0) {
+    return (
+      <main className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="max-w-sm w-full bg-white border border-slate-200 rounded-3xl p-6 space-y-4 text-center">
+          <h1 className="text-lg font-bold text-slate-900">Access Pending</h1>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            You're signed in as <strong>{session?.user.email ?? offlineEmail}</strong>, but no trip data was returned. Make sure your email is listed in Supabase's <code className="bg-slate-100 px-1 py-0.5 rounded">travelers</code> table and <code className="bg-slate-100 px-1 py-0.5 rounded">seed.sql</code> has been run.
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={refreshData}
+              className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-xs font-semibold"
+            >
+              Retry Sync
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                if (supabase && session) await supabase.auth.signOut();
+                localStorage.removeItem(LAST_USER_EMAIL_KEY);
+                setOfflineEmail(null);
+                setPreviewMode(false);
+              }}
+              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   // Resolve signed-in traveler profile (or selected preview traveler)
-  const signedInTraveler =
-    session?.user.email
-      ? tripData.travelers.find((t) => t.email?.toLowerCase() === session.user.email?.toLowerCase())
-      : undefined;
+  const activeEmail = session?.user.email ?? offlineEmail;
+  const signedInTraveler = activeEmail
+    ? tripData.travelers.find((t) => t.email?.toLowerCase() === activeEmail.toLowerCase())
+    : undefined;
   const currentTraveler =
     signedInTraveler ?? tripData.travelers.find((t) => t.id === previewTravelerId) ?? tripData.travelers[0];
 
@@ -182,6 +234,8 @@ export default function App() {
     if (supabase && session) {
       await supabase.auth.signOut();
     }
+    localStorage.removeItem(LAST_USER_EMAIL_KEY);
+    setOfflineEmail(null);
     setPreviewMode(false);
   }
 
