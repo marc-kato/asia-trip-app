@@ -2,15 +2,23 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   Car,
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  Flag,
   Footprints,
   Loader2,
   LocateFixed,
   MapPin,
   Navigation,
+  RefreshCw,
+  RotateCcw,
+  Volume2,
+  VolumeX,
   X
 } from 'lucide-react';
 import type { City, ItineraryItem, Stay, Traveler } from '../data/types';
@@ -21,7 +29,8 @@ import {
   formatShortDistance,
   haversineMeters,
   type RouteResult,
-  type TravelMode
+  type TravelMode,
+  type TurnIconKind
 } from '../lib/routing';
 
 export interface MapPinItem {
@@ -54,6 +63,14 @@ const PIN_COLORS: Record<MapPinItem['kind'], string> = {
 const ROUTE_SOURCE_ID = 'active-route-source';
 const ROUTE_LAYER_ID = 'active-route-layer';
 
+function TurnIcon({ kind, className = 'w-6 h-6' }: { kind: TurnIconKind; className?: string }) {
+  if (kind === 'left') return <ArrowLeft className={className} />;
+  if (kind === 'right') return <ArrowRight className={className} />;
+  if (kind === 'uturn') return <RotateCcw className={className} />;
+  if (kind === 'arrive') return <Flag className={className} />;
+  return <ArrowUp className={className} />;
+}
+
 export function CityMapView({
   city,
   stays,
@@ -67,6 +84,9 @@ export function CityMapView({
   const mapLoadedRef = useRef(false);
   const markersRef = useRef<maplibregl.Marker[]>([]);
   const gpsMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const watchIdRef = useRef<number | null>(null);
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+  const lastSpokenStepRef = useRef<number>(-1);
 
   const [filterKind, setFilterKind] = useState<'all' | MapPinItem['kind']>('all');
   const [selectedKey, setSelectedKey] = useState<string | null>(focusedPinKey);
@@ -79,7 +99,15 @@ export function CityMapView({
   const [directionsOpen, setDirectionsOpen] = useState(false);
   const [routeLoading, setRouteLoading] = useState(false);
   const [route, setRoute] = useState<RouteResult | null>(null);
-  const [showSteps, setShowSteps] = useState(false);
+  const [showSteps, setShowSteps] = useState(true);
+
+  // Live In-App Navigation state
+  const [navigating, setNavigating] = useState(false);
+  const [currentStepIdx, setCurrentStepIdx] = useState(0);
+  const [arrived, setArrived] = useState(false);
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [followGps, setFollowGps] = useState(true);
+  const [rerouteTick, setRerouteTick] = useState(0);
 
   const travelerById = useMemo(() => new Map(travelers.map((t) => [t.id, t.display_name])), [travelers]);
 
@@ -149,22 +177,6 @@ export function CityMapView({
     return defaultOrigin;
   }, [originKey, defaultOrigin, gpsCoords, pins]);
 
-  // Reset route when switching cities
-  useEffect(() => {
-    setOriginKey('auto');
-    setDirectionsOpen(false);
-    setRoute(null);
-    setShowSteps(false);
-  }, [city.id]);
-
-  useEffect(() => {
-    if (focusedPinKey && pins.some((p) => p.key === focusedPinKey)) {
-      setSelectedKey(focusedPinKey);
-    } else if (pins.length > 0 && !pins.some((p) => p.key === selectedKey)) {
-      setSelectedKey(pins[0].key);
-    }
-  }, [city.id, focusedPinKey, pins, selectedKey]);
-
   const sortedVisiblePins = useMemo(() => {
     return [...visiblePins]
       .map((pin) => ({
@@ -184,14 +196,162 @@ export function CityMapView({
 
   const selectedPin = visiblePins.find((p) => p.key === selectedKey) ?? visiblePins[0] ?? null;
 
-  // Straight-line distance between activeOrigin and selectedPin (always available, even offline)
   const straightMeters =
     selectedPin && activeOrigin.key !== selectedPin.key
       ? haversineMeters(activeOrigin.lat, activeOrigin.lng, selectedPin.lat, selectedPin.lng)
       : null;
 
-  // Helper to update or clear the route line on MapLibre
-  function drawRouteOnMap(nextRoute: RouteResult | null, mode: TravelMode) {
+  function placeOrMoveGpsDot(lat: number, lng: number) {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (gpsMarkerRef.current) {
+      gpsMarkerRef.current.setLngLat([lng, lat]);
+    } else {
+      const dot = document.createElement('div');
+      dot.style.width = '16px';
+      dot.style.height = '16px';
+      dot.style.borderRadius = '9999px';
+      dot.style.backgroundColor = '#2563eb';
+      dot.style.border = '3px solid #ffffff';
+      dot.style.boxShadow = '0 0 0 6px rgba(37, 99, 235, 0.28)';
+      gpsMarkerRef.current = new maplibregl.Marker({ element: dot }).setLngLat([lng, lat]).addTo(map);
+    }
+  }
+
+  function speakInstruction(text: string) {
+    if (!voiceEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.rate = 1.0;
+      window.speechSynthesis.speak(utter);
+    } catch {
+      // Ignore speech synthesis failures
+    }
+  }
+
+  function stopNavigation() {
+    setNavigating(false);
+    setArrived(false);
+    setCurrentStepIdx(0);
+    lastSpokenStepRef.current = -1;
+    if (watchIdRef.current !== null && 'geolocation' in navigator) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    if (wakeLockRef.current) {
+      wakeLockRef.current.release().catch(() => {});
+      wakeLockRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+  }
+
+  async function startNavigation() {
+    if (!selectedPin) return;
+    setDirectionsOpen(true);
+    setNavigating(true);
+    setArrived(false);
+    setCurrentStepIdx(0);
+    setFollowGps(true);
+    lastSpokenStepRef.current = -1;
+
+    // Request screen wake lock on phones so screen stays awake while walking
+    try {
+      const navWithWake = navigator as Navigator & {
+        wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+      };
+      if (navWithWake.wakeLock) {
+        wakeLockRef.current = await navWithWake.wakeLock.request('screen');
+      }
+    } catch {
+      // Optional enhancement; ignore if unsupported
+    }
+
+    if ('geolocation' in navigator) {
+      if (watchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
+      setGpsStatus('Live navigation active · tracking GPS…');
+      watchIdRef.current = navigator.geolocation.watchPosition(
+        (pos) => {
+          const { latitude, longitude } = pos.coords;
+          setGpsCoords({ lat: latitude, lng: longitude });
+          setGpsStatus('Live GPS tracking active');
+          placeOrMoveGpsDot(latitude, longitude);
+          if (followGps && mapRef.current) {
+            mapRef.current.easeTo({ center: [longitude, latitude], zoom: Math.max(mapRef.current.getZoom(), 15.5), duration: 400 });
+          }
+        },
+        () => {
+          setGpsStatus('GPS unavailable — you can still step through directions manually.');
+        },
+        { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 }
+      );
+    }
+  }
+
+  // Auto-advance navigation steps as GPS moves closer to the next turn or destination
+  useEffect(() => {
+    if (!navigating || !route || !selectedPin) return;
+
+    const steps = route.steps;
+    const activeStep = steps[currentStepIdx];
+
+    if (activeStep && lastSpokenStepRef.current !== currentStepIdx) {
+      lastSpokenStepRef.current = currentStepIdx;
+      speakInstruction(activeStep.instruction);
+    }
+
+    if (!gpsCoords) return;
+
+    // Check arrival at destination (~30m)
+    const distToDest = haversineMeters(gpsCoords.lat, gpsCoords.lng, selectedPin.lat, selectedPin.lng);
+    if (distToDest <= 30) {
+      setArrived(true);
+      speakInstruction(`You have arrived at ${selectedPin.name}`);
+      return;
+    }
+
+    // Advance when within ~25m of next turn maneuver
+    const nextStep = steps[currentStepIdx + 1];
+    if (nextStep) {
+      const distToNextTurn = haversineMeters(gpsCoords.lat, gpsCoords.lng, nextStep.lat, nextStep.lng);
+      if (distToNextTurn <= 25) {
+        setCurrentStepIdx((idx) => Math.min(idx + 1, steps.length - 1));
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigating, gpsCoords, route, currentStepIdx, selectedPin?.key, voiceEnabled]);
+
+  // Reset route & navigation when switching cities
+  useEffect(() => {
+    stopNavigation();
+    setOriginKey('auto');
+    setDirectionsOpen(false);
+    setRoute(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [city.id]);
+
+  // Cleanup GPS watch + wake lock on unmount
+  useEffect(() => {
+    return () => {
+      stopNavigation();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (focusedPinKey && pins.some((p) => p.key === focusedPinKey)) {
+      setSelectedKey(focusedPinKey);
+    } else if (pins.length > 0 && !pins.some((p) => p.key === selectedKey)) {
+      setSelectedKey(pins[0].key);
+    }
+  }, [city.id, focusedPinKey, pins, selectedKey]);
+
+  function drawRouteOnMap(nextRoute: RouteResult | null, mode: TravelMode, fitToBounds = true) {
     const map = mapRef.current;
     if (!map || !mapLoadedRef.current) return;
 
@@ -219,23 +379,24 @@ export function CityMapView({
       },
       paint: {
         'line-color': mode === 'walking' ? '#0f766e' : '#2563eb',
-        'line-width': 4.5,
-        'line-opacity': 0.9,
+        'line-width': 5,
+        'line-opacity': 0.92,
         ...(mode === 'walking' || nextRoute.isEstimate ? { 'line-dasharray': [2, 1.5] } : {})
       }
     });
 
-    // Fit map bounds to show the entire route cleanly
-    const coords = nextRoute.geometry.coordinates;
-    if (coords.length >= 2) {
-      const bounds = new maplibregl.LngLatBounds(
-        [coords[0][0], coords[0][1]],
-        [coords[0][0], coords[0][1]]
-      );
-      for (const c of coords) {
-        bounds.extend([c[0], c[1]]);
+    if (fitToBounds) {
+      const coords = nextRoute.geometry.coordinates;
+      if (coords.length >= 2) {
+        const bounds = new maplibregl.LngLatBounds(
+          [coords[0][0], coords[0][1]],
+          [coords[0][0], coords[0][1]]
+        );
+        for (const c of coords) {
+          bounds.extend([c[0], c[1]]);
+        }
+        map.fitBounds(bounds, { padding: 48, maxZoom: 15.5, duration: 550 });
       }
-      map.fitBounds(bounds, { padding: 48, maxZoom: 15.5, duration: 550 });
     }
   }
 
@@ -254,6 +415,9 @@ export function CityMapView({
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     map.on('load', () => {
       mapLoadedRef.current = true;
+    });
+    map.on('dragstart', () => {
+      setFollowGps(false);
     });
     mapRef.current = map;
 
@@ -277,7 +441,7 @@ export function CityMapView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [city.center_lat, city.center_lng]);
 
-  // Fetch route when Directions panel is open and origin/destination/mode changes
+  // Fetch route when Directions panel is open
   useEffect(() => {
     if (!directionsOpen || !selectedPin || activeOrigin.key === selectedPin.key) {
       setRoute(null);
@@ -296,7 +460,8 @@ export function CityMapView({
     )
       .then((res) => {
         setRoute(res);
-        drawRouteOnMap(res, travelMode);
+        setCurrentStepIdx(0);
+        drawRouteOnMap(res, travelMode, !navigating);
       })
       .catch((err) => {
         if ((err as Error).name !== 'AbortError') {
@@ -309,7 +474,7 @@ export function CityMapView({
 
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [directionsOpen, selectedPin?.key, activeOrigin.key, activeOrigin.lat, activeOrigin.lng, travelMode]);
+  }, [directionsOpen, selectedPin?.key, activeOrigin.key, travelMode, rerouteTick]);
 
   // Render markers whenever visiblePins or selectedPin changes
   useEffect(() => {
@@ -354,21 +519,9 @@ export function CityMapView({
         const { latitude, longitude } = pos.coords;
         setGpsCoords({ lat: latitude, lng: longitude });
         setOriginKey('gps');
-        setGpsStatus(`GPS locked — distances now measured from your location`);
-        const map = mapRef.current;
-        if (!map) return;
-
-        gpsMarkerRef.current?.remove();
-        const dot = document.createElement('div');
-        dot.style.width = '16px';
-        dot.style.height = '16px';
-        dot.style.borderRadius = '9999px';
-        dot.style.backgroundColor = '#2563eb';
-        dot.style.border = '3px solid #ffffff';
-        dot.style.boxShadow = '0 0 0 6px rgba(37, 99, 235, 0.25)';
-
-        gpsMarkerRef.current = new maplibregl.Marker({ element: dot }).setLngLat([longitude, latitude]).addTo(map);
-        map.flyTo({ center: [longitude, latitude], zoom: 14, duration: 600 });
+        setGpsStatus('GPS locked — distances now measured from your location');
+        placeOrMoveGpsDot(latitude, longitude);
+        mapRef.current?.flyTo({ center: [longitude, latitude], zoom: 14, duration: 600 });
       },
       () => {
         setGpsStatus('Location permission denied or unavailable.');
@@ -393,67 +546,158 @@ export function CityMapView({
     return `https://maps.apple.com/?ll=${dest.lat},${dest.lng}&q=${encodeURIComponent(dest.name)}`;
   }
 
+  const activeStep = route?.steps[currentStepIdx] ?? null;
+  const nextTurn = route?.steps[currentStepIdx + 1] ?? null;
+  const liveDistToNextTurn =
+    navigating && gpsCoords && nextTurn
+      ? haversineMeters(gpsCoords.lat, gpsCoords.lng, nextTurn.lat, nextTurn.lng)
+      : activeStep?.distanceMeters ?? null;
+  const liveDistToDest =
+    navigating && gpsCoords && selectedPin
+      ? haversineMeters(gpsCoords.lat, gpsCoords.lng, selectedPin.lat, selectedPin.lng)
+      : null;
+
   return (
     <div className="space-y-3 pb-20">
-      {/* Filter & GPS bar */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-          {(
-            [
-              ['all', 'All'],
-              ['hotel', 'Hotels'],
-              ['food', 'Food/Bars'],
-              ['sight', 'Sights'],
-              ['transit', 'Transit']
-            ] as const
-          ).map(([val, label]) => (
-            <button
-              key={val}
-              type="button"
-              onClick={() => setFilterKind(val)}
-              className={`px-2.5 py-1 rounded-full text-xs font-medium border whitespace-nowrap transition ${
-                filterKind === val
-                  ? 'bg-teal-700 text-white border-teal-700'
-                  : 'bg-white text-slate-600 border-slate-200'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          onClick={handleLocateMe}
-          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-medium shrink-0 transition ${
-            gpsCoords
-              ? 'border-blue-300 bg-blue-50 text-blue-700'
-              : 'border-slate-200 bg-white text-slate-700 hover:border-teal-600'
-          }`}
-          title="Locate me using phone GPS (works offline)"
-        >
-          <LocateFixed className="w-3.5 h-3.5 text-blue-600" />
-          GPS
-        </button>
-      </div>
+      {/* Live In-App Navigation Banner */}
+      {navigating && selectedPin && (
+        <div className="bg-teal-800 text-white rounded-2xl p-4 shadow-md space-y-3">
+          <div className="flex items-start gap-3">
+            <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+              <TurnIcon kind={arrived ? 'arrive' : activeStep?.turnKind ?? 'straight'} className="w-6 h-6" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-semibold text-teal-200 uppercase tracking-wider">
+                {arrived
+                  ? 'Destination Reached'
+                  : liveDistToNextTurn !== null && liveDistToNextTurn > 0
+                    ? `In ${formatShortDistance(liveDistToNextTurn)}`
+                    : `Step ${currentStepIdx + 1} of ${route?.steps.length ?? 1}`}
+              </div>
+              <div className="text-base font-bold leading-snug mt-0.5">
+                {arrived ? `Arrived at ${selectedPin.name}` : activeStep?.instruction ?? `Head toward ${selectedPin.name}`}
+              </div>
+              {liveDistToDest !== null && !arrived && (
+                <div className="text-xs text-teal-100 mt-1">
+                  {formatShortDistance(liveDistToDest)} remaining to {selectedPin.name}
+                </div>
+              )}
+            </div>
+          </div>
 
-      {/* Starting Point Selector for Distances & Directions */}
-      <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
-        <span className="text-slate-500 font-medium shrink-0">From:</span>
-        <select
-          aria-label="Starting point for distances and directions"
-          value={originKey}
-          onChange={(e) => setOriginKey(e.target.value)}
-          className="flex-1 min-w-0 bg-transparent font-semibold text-slate-800 text-xs focus:outline-none truncate"
-        >
-          <option value="auto">Auto ({defaultOrigin.name})</option>
-          {gpsCoords && <option value="gps">My Live GPS Location</option>}
-          {pins.map((p) => (
-            <option key={p.key} value={p.key}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </div>
+          {/* Live Nav Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/15 text-xs">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setVoiceEnabled((v) => !v)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 font-semibold"
+              >
+                {voiceEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                {voiceEnabled ? 'Voice On' : 'Voice Off'}
+              </button>
+              {gpsCoords && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOriginKey('gps');
+                    setFollowGps(true);
+                    setRerouteTick((n) => n + 1);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 font-semibold"
+                  title="Recalculate route from current GPS position"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Reroute
+                </button>
+              )}
+              {route && route.steps.length > 1 && !arrived && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCurrentStepIdx((idx) => (idx + 1 < route.steps.length ? idx + 1 : 0))
+                  }
+                  className="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 font-semibold"
+                >
+                  Next Step →
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={stopNavigation}
+              className="px-3 py-1.5 rounded-lg bg-red-500 hover:bg-red-600 text-white font-semibold"
+            >
+              End
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Filter & GPS bar (hidden while actively navigating for cleaner screen) */}
+      {!navigating && (
+        <>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+              {(
+                [
+                  ['all', 'All'],
+                  ['hotel', 'Hotels'],
+                  ['food', 'Food/Bars'],
+                  ['sight', 'Sights'],
+                  ['transit', 'Transit']
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setFilterKind(val)}
+                  className={`px-2.5 py-1 rounded-full text-xs font-medium border whitespace-nowrap transition ${
+                    filterKind === val
+                      ? 'bg-teal-700 text-white border-teal-700'
+                      : 'bg-white text-slate-600 border-slate-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={handleLocateMe}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-medium shrink-0 transition ${
+                gpsCoords
+                  ? 'border-blue-300 bg-blue-50 text-blue-700'
+                  : 'border-slate-200 bg-white text-slate-700 hover:border-teal-600'
+              }`}
+              title="Locate me using phone GPS (works offline)"
+            >
+              <LocateFixed className="w-3.5 h-3.5 text-blue-600" />
+              GPS
+            </button>
+          </div>
+
+          {/* Starting Point Selector for Distances & Directions */}
+          <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
+            <span className="text-slate-500 font-medium shrink-0">From:</span>
+            <select
+              aria-label="Starting point for distances and directions"
+              value={originKey}
+              onChange={(e) => setOriginKey(e.target.value)}
+              className="flex-1 min-w-0 bg-transparent font-semibold text-slate-800 text-xs focus:outline-none truncate"
+            >
+              <option value="auto">Auto ({defaultOrigin.name})</option>
+              {gpsCoords && <option value="gps">My Live GPS Location</option>}
+              {pins.map((p) => (
+                <option key={p.key} value={p.key}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </>
+      )}
 
       {gpsStatus && <p className="text-[11px] text-slate-500 px-1">{gpsStatus}</p>}
 
@@ -463,13 +707,25 @@ export function CityMapView({
         <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full bg-white/95 border border-slate-200 text-[11px] font-medium text-slate-700 shadow-2xs">
           {city.name} · {visiblePins.length} pins
         </div>
-        {directionsOpen && route && (
+        {navigating && gpsCoords && !followGps && (
+          <button
+            type="button"
+            onClick={() => {
+              setFollowGps(true);
+              mapRef.current?.flyTo({ center: [gpsCoords.lng, gpsCoords.lat], zoom: 16, duration: 400 });
+            }}
+            className="absolute bottom-2.5 left-2.5 px-3 py-1.5 rounded-full bg-blue-600 text-white text-xs font-semibold inline-flex items-center gap-1 shadow-md"
+          >
+            <LocateFixed className="w-3.5 h-3.5" />
+            Re-center
+          </button>
+        )}
+        {directionsOpen && route && !navigating && (
           <button
             type="button"
             onClick={() => {
               setDirectionsOpen(false);
               setRoute(null);
-              setShowSteps(false);
               drawRouteOnMap(null, travelMode);
             }}
             className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-full bg-slate-900/90 text-white text-[11px] font-semibold inline-flex items-center gap-1 shadow-sm"
@@ -480,7 +736,7 @@ export function CityMapView({
         )}
       </div>
 
-      {/* Selected Pin Card + Directions & Distance */}
+      {/* Selected Pin Card + In-App Directions & Start Navigation */}
       {selectedPin && (
         <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-2xs">
           <div className="flex items-start justify-between gap-2">
@@ -503,10 +759,13 @@ export function CityMapView({
               <p className="text-xs text-slate-600">{selectedPin.subtitle}</p>
             </div>
 
-            {activeOrigin.key !== selectedPin.key && (
+            {activeOrigin.key !== selectedPin.key && !navigating && (
               <button
                 type="button"
-                onClick={() => setDirectionsOpen((v) => !v)}
+                onClick={() => {
+                  setDirectionsOpen((v) => !v);
+                  setShowSteps(true);
+                }}
                 className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold shrink-0 transition ${
                   directionsOpen
                     ? 'bg-slate-900 text-white'
@@ -521,7 +780,7 @@ export function CityMapView({
 
           {selectedPin.details && <p className="text-xs text-slate-500 leading-relaxed">{selectedPin.details}</p>}
 
-          {/* Active Directions & Distance Drawer */}
+          {/* Active Directions & Step-by-Step Drawer */}
           {directionsOpen && activeOrigin.key !== selectedPin.key && (
             <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -558,20 +817,31 @@ export function CityMapView({
                   Calculating {travelMode} route…
                 </div>
               ) : route ? (
-                <div className="space-y-2">
-                  <div className="flex items-baseline justify-between gap-2">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
                     <div className="text-sm font-bold text-slate-900">
                       {formatDuration(route.durationSeconds)}{' '}
                       <span className="text-xs font-medium text-slate-600">
                         · {formatDistance(route.distanceMeters)}
                       </span>
                     </div>
-                    {route.isEstimate && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-medium">
-                        Offline est.
-                      </span>
+                    {!navigating && (
+                      <button
+                        type="button"
+                        onClick={startNavigation}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0"
+                      >
+                        <Navigation className="w-3.5 h-3.5" />
+                        Start Live Nav
+                      </button>
                     )}
                   </div>
+
+                  {route.isEstimate && (
+                    <div className="text-[11px] px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">
+                      Offline mode: showing cached/estimated distance. Live GPS dot still tracks you!
+                    </div>
+                  )}
 
                   {route.steps.length > 0 && (
                     <div>
@@ -584,15 +854,32 @@ export function CityMapView({
                         {showSteps ? 'Hide' : 'Show'} step-by-step directions ({route.steps.length})
                       </button>
                       {showSteps && (
-                        <ol className="mt-2 space-y-1.5 max-h-48 overflow-y-auto pr-1 text-xs text-slate-700 list-decimal pl-4">
-                          {route.steps.map((step, idx) => (
-                            <li key={idx} className="leading-snug">
-                              <span>{step.instruction}</span>
-                              {step.distanceMeters > 0 && (
-                                <span className="text-slate-400 ml-1">({formatShortDistance(step.distanceMeters)})</span>
-                              )}
-                            </li>
-                          ))}
+                        <ol className="mt-2 space-y-1 max-h-56 overflow-y-auto pr-1 text-xs">
+                          {route.steps.map((step, idx) => {
+                            const isCurrent = navigating && idx === currentStepIdx;
+                            return (
+                              <li
+                                key={idx}
+                                onClick={() => {
+                                  if (navigating) setCurrentStepIdx(idx);
+                                  mapRef.current?.flyTo({ center: [step.lng, step.lat], zoom: 16, duration: 350 });
+                                }}
+                                className={`flex items-start gap-2 p-2 rounded-lg cursor-pointer transition ${
+                                  isCurrent
+                                    ? 'bg-teal-100/80 text-teal-950 font-semibold border border-teal-300'
+                                    : 'text-slate-700 hover:bg-slate-100'
+                                }`}
+                              >
+                                <TurnIcon kind={step.turnKind} className="w-4 h-4 shrink-0 mt-0.5 text-teal-700" />
+                                <span className="flex-1 leading-snug">{step.instruction}</span>
+                                {step.distanceMeters > 0 && (
+                                  <span className="text-[11px] text-slate-400 shrink-0">
+                                    {formatShortDistance(step.distanceMeters)}
+                                  </span>
+                                )}
+                              </li>
+                            );
+                          })}
                         </ol>
                       )}
                     </div>
@@ -602,13 +889,14 @@ export function CityMapView({
             </div>
           )}
 
-          {/* External Turn-by-Turn App Links */}
+          {/* Optional External Map Backup Links */}
           <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100">
+            <span className="text-[11px] text-slate-400">Open externally:</span>
             <a
               href={buildGoogleDirectionsUrl(selectedPin)}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-teal-50 text-teal-800 text-xs font-semibold hover:bg-teal-100"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-medium hover:bg-slate-200"
             >
               Google Maps
               <ExternalLink className="w-3 h-3" />
@@ -617,26 +905,23 @@ export function CityMapView({
               href={buildAppleDirectionsUrl(selectedPin)}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-medium hover:bg-slate-200"
             >
               Apple Maps
               <ExternalLink className="w-3 h-3" />
             </a>
-            <span className="text-[11px] font-mono text-slate-400 ml-auto">
-              {selectedPin.lat.toFixed(4)}, {selectedPin.lng.toFixed(4)}
-            </span>
           </div>
         </div>
       )}
 
-      {/* Offline-Safe Pin Directory with Live Distances */}
+      {/* Offline-Safe Pin Directory sorted by distance (Start at top) */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between px-1">
           <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
             {city.name} Saved Pins
           </h3>
           <span className="text-[11px] text-slate-400 truncate max-w-[180px]">
-            Distance from {activeOrigin.name}
+            From {activeOrigin.name}
           </span>
         </div>
         {sortedVisiblePins.map(({ pin, dist }) => {

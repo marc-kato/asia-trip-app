@@ -1,8 +1,13 @@
 export type TravelMode = 'walking' | 'driving';
 
+export type TurnIconKind = 'left' | 'right' | 'straight' | 'uturn' | 'arrive';
+
 export interface RouteStep {
   instruction: string;
   distanceMeters: number;
+  lat: number;
+  lng: number;
+  turnKind: TurnIconKind;
 }
 
 export interface RouteResult {
@@ -12,6 +17,8 @@ export interface RouteResult {
   steps: RouteStep[];
   isEstimate: boolean;
 }
+
+const ROUTE_CACHE_KEY = 'asia-2027-route-cache';
 
 /**
  * Great-circle Haversine distance in meters (works 100% offline).
@@ -55,6 +62,7 @@ interface OsrmStep {
   maneuver?: {
     type?: string;
     modifier?: string;
+    location?: [number, number];
   };
 }
 
@@ -67,6 +75,15 @@ interface OsrmResponse {
       steps?: OsrmStep[];
     }>;
   }>;
+}
+
+function inferTurnKind(type?: string, modifier?: string): TurnIconKind {
+  if (type === 'arrive') return 'arrive';
+  const m = (modifier ?? '').toLowerCase();
+  if (m.includes('uturn')) return 'uturn';
+  if (m.includes('left')) return 'left';
+  if (m.includes('right')) return 'right';
+  return 'straight';
 }
 
 function buildStepInstruction(step: OsrmStep): string {
@@ -89,9 +106,8 @@ export function buildOfflineEstimate(
   mode: TravelMode
 ): RouteResult {
   const straight = haversineMeters(from.lat, from.lng, to.lat, to.lng);
-  // Approximate street detour factor (~1.25x straight line)
   const estMeters = straight * 1.25;
-  const speedMps = mode === 'walking' ? 1.3 : 6.5; // ~4.7 km/h walk, ~23 km/h city traffic
+  const speedMps = mode === 'walking' ? 1.3 : 6.5;
   return {
     distanceMeters: estMeters,
     durationSeconds: estMeters / speedMps,
@@ -102,9 +118,54 @@ export function buildOfflineEstimate(
         [to.lng, to.lat]
       ]
     },
-    steps: [],
+    steps: [
+      {
+        instruction: 'Head toward destination (offline estimate)',
+        distanceMeters: estMeters,
+        lat: to.lat,
+        lng: to.lng,
+        turnKind: 'straight'
+      },
+      {
+        instruction: 'Arrive at destination',
+        distanceMeters: 0,
+        lat: to.lat,
+        lng: to.lng,
+        turnKind: 'arrive'
+      }
+    ],
     isEstimate: true
   };
+}
+
+function cacheKey(from: { lat: number; lng: number }, to: { lat: number; lng: number }, mode: TravelMode): string {
+  return `${mode}:${from.lat.toFixed(3)},${from.lng.toFixed(3)}->${to.lat.toFixed(3)},${to.lng.toFixed(3)}`;
+}
+
+function readCachedRoute(key: string): RouteResult | null {
+  try {
+    const raw = localStorage.getItem(ROUTE_CACHE_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, RouteResult>;
+    return map[key] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedRoute(key: string, route: RouteResult): void {
+  try {
+    const raw = localStorage.getItem(ROUTE_CACHE_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, RouteResult>) : {};
+    const keys = Object.keys(map);
+    if (keys.length > 25) {
+      delete map[keys[0]];
+    }
+    map[key] = route;
+    localStorage.setItem(ROUTE_CACHE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota issues
+  }
 }
 
 export async function fetchDirections(
@@ -113,44 +174,52 @@ export async function fetchDirections(
   mode: TravelMode,
   signal?: AbortSignal
 ): Promise<RouteResult> {
+  const key = cacheKey(from, to, mode);
+
   if (!navigator.onLine) {
-    return buildOfflineEstimate(from, to, mode);
+    return readCachedRoute(key) ?? buildOfflineEstimate(from, to, mode);
   }
 
-  // OSRM public server supports driving & foot profiles (note: public demo server uses 'driving' / 'foot')
   const profile = mode === 'walking' ? 'foot' : 'driving';
   const url = `https://router.project-osrm.org/route/v1/${profile}/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson&steps=true`;
 
   try {
     const res = await fetch(url, { signal });
-    if (!res.ok) return buildOfflineEstimate(from, to, mode);
+    if (!res.ok) return readCachedRoute(key) ?? buildOfflineEstimate(from, to, mode);
     const json = (await res.json()) as OsrmResponse;
     const route = json.routes?.[0];
     if (!route || !route.geometry) {
-      return buildOfflineEstimate(from, to, mode);
+      return readCachedRoute(key) ?? buildOfflineEstimate(from, to, mode);
     }
 
     const rawSteps = route.legs?.[0]?.steps ?? [];
     const steps: RouteStep[] = rawSteps
       .filter((s) => (s.distance ?? 0) > 0 || s.maneuver?.type === 'arrive')
-      .map((s) => ({
-        instruction: buildStepInstruction(s),
-        distanceMeters: s.distance ?? 0
-      }));
+      .map((s) => {
+        const loc = s.maneuver?.location;
+        return {
+          instruction: buildStepInstruction(s),
+          distanceMeters: s.distance ?? 0,
+          lat: loc ? loc[1] : to.lat,
+          lng: loc ? loc[0] : to.lng,
+          turnKind: inferTurnKind(s.maneuver?.type, s.maneuver?.modifier)
+        };
+      });
 
-    // OSRM's public 'foot' endpoint occasionally mirrors driving speed; ensure realistic walking time (~4.8 km/h)
     const durationSeconds =
       mode === 'walking' ? Math.max(route.duration, route.distance / 1.33) : route.duration;
 
-    return {
+    const result: RouteResult = {
       distanceMeters: route.distance,
       durationSeconds,
       geometry: route.geometry,
       steps,
       isEstimate: false
     };
+    writeCachedRoute(key, result);
+    return result;
   } catch (err) {
     if ((err as Error).name === 'AbortError') throw err;
-    return buildOfflineEstimate(from, to, mode);
+    return readCachedRoute(key) ?? buildOfflineEstimate(from, to, mode);
   }
 }
