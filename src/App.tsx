@@ -7,10 +7,12 @@ import {
   FileText,
   LogOut,
   Map as MapIcon,
+  Palette,
   RefreshCw,
   Wifi
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
+import { applyTheme, getSavedTheme, type ThemeId } from './lib/theme';
 import {
   addItineraryItem,
   addShoppingItem,
@@ -36,6 +38,7 @@ import { PlanModal } from './components/PlanModal';
 import { CityMapView } from './components/CityMapView';
 import { StaysFlightsView } from './components/StaysFlightsView';
 import { DocsView } from './components/DocsView';
+import { ThemePickerModal } from './components/ThemePickerModal';
 
 type AppTab = 'itinerary' | 'map' | 'stays' | 'docs';
 
@@ -69,6 +72,8 @@ export default function App() {
 
   const [planModalOpen, setPlanModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<ItineraryItem | null>(null);
+  const [themeModalOpen, setThemeModalOpen] = useState(false);
+  const [themeId, setThemeId] = useState<ThemeId>(() => getSavedTheme());
 
   const useRemote = Boolean(isSupabaseConfigured && session && !previewMode);
 
@@ -352,6 +357,16 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setThemeModalOpen(true)}
+              aria-label="Choose app theme"
+              title="Change theme / Dark Mode"
+              className="p-1.5 rounded-full text-slate-500 hover:text-teal-700 hover:bg-slate-100"
+            >
+              <Palette className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={handleSignOut}
               aria-label="Sign out"
               className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100"
@@ -497,6 +512,17 @@ export default function App() {
             setEditingItem(null);
           }}
           onSave={handleSavePlan}
+        />
+      )}
+      {/* Theme Picker Modal */}
+      {themeModalOpen && (
+        <ThemePickerModal
+          currentTheme={themeId}
+          onSelectTheme={(next) => {
+            setThemeId(next);
+            applyTheme(next);
+          }}
+          onClose={() => setThemeModalOpen(false)}
         />
       )}
     </div>

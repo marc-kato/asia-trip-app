@@ -14,3 +14,121 @@
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   }
 }
+
+/* ============================================================================
+   Theme Overrides (Tailwind v4 CSS Variables)
+   Default theme ("jade") uses Tailwind's native teal + slate palette.
+   ============================================================================ */
+
+/* Bangkok Sunset — Warm Terracotta & Sand */
+html[data-theme="sunset"] {
+  --color-slate-50: #faf7f2;
+  --color-slate-100: #f5efe6;
+  --color-slate-200: #e7ddd0;
+  --color-teal-50: #fff7ed;
+  --color-teal-100: #ffedd5;
+  --color-teal-200: #fed7aa;
+  --color-teal-300: #fdba74;
+  --color-teal-600: #ea580c;
+  --color-teal-700: #c2410c;
+  --color-teal-800: #9a3412;
+  --color-teal-900: #7c2d12;
+  --color-teal-950: #431407;
+}
+
+/* Victoria Harbour — Crisp Airline Navy & Cool Mist */
+html[data-theme="harbour"] {
+  --color-slate-50: #f8fafc;
+  --color-slate-200: #dbeafe;
+  --color-teal-50: #eff6ff;
+  --color-teal-100: #dbeafe;
+  --color-teal-200: #bfdbfe;
+  --color-teal-300: #93c5fd;
+  --color-teal-600: #2563eb;
+  --color-teal-700: #1e40af;
+  --color-teal-800: #1e3a8a;
+  --color-teal-900: #172554;
+  --color-teal-950: #0f172a;
+}
+
+/* Luang Prabang Gold — Forest Emerald & Warm Ivory */
+html[data-theme="luang"] {
+  --color-slate-50: #fbf9f4;
+  --color-slate-100: #f4f0e6;
+  --color-slate-200: #e5e0d5;
+  --color-teal-50: #ecfdf5;
+  --color-teal-100: #d1fae5;
+  --color-teal-200: #a7f3d0;
+  --color-teal-300: #6ee7b7;
+  --color-teal-600: #047857;
+  --color-teal-700: #065f46;
+  --color-teal-800: #064e3b;
+  --color-teal-900: #022c22;
+  --color-teal-950: #022c22;
+}
+
+/* Hong Kong Neon — Full Dark Mode */
+html[data-theme="neon"] {
+  --color-white: #1e293b;
+  --color-slate-50: #0b1120;
+  --color-slate-100: #162032;
+  --color-slate-200: #334155;
+  --color-slate-300: #475569;
+  --color-slate-400: #94a3b8;
+  --color-slate-500: #94a3b8;
+  --color-slate-600: #cbd5e1;
+  --color-slate-700: #e2e8f0;
+  --color-slate-800: #f1f5f9;
+  --color-slate-900: #f8fafc;
+
+  --color-teal-50: #164e63;
+  --color-teal-100: #155e75;
+  --color-teal-200: #0e7490;
+  --color-teal-300: #22d3ee;
+  --color-teal-600: #06b6d4;
+  --color-teal-700: #0891b2;
+  --color-teal-800: #0e7490;
+  --color-teal-900: #cffafe;
+  --color-teal-950: #ecfeff;
+
+  --color-emerald-50: #064e3b;
+  --color-emerald-200: #047857;
+  --color-emerald-600: #34d399;
+  --color-emerald-700: #6ee7b7;
+  --color-emerald-800: #a7f3d0;
+  --color-emerald-900: #d1fae5;
+
+  --color-amber-50: #451a03;
+  --color-amber-100: #78350f;
+  --color-amber-200: #92400e;
+  --color-amber-700: #fcd34d;
+  --color-amber-800: #fde68a;
+  --color-amber-900: #fef3c7;
+
+  --color-indigo-50: #1e1b4b;
+  --color-indigo-200: #3730a3;
+  --color-indigo-600: #6366f1;
+  --color-indigo-700: #a5b4fc;
+  --color-indigo-900: #e0e7ff;
+
+  --color-blue-50: #172554;
+  --color-blue-300: #1d4ed8;
+  --color-blue-600: #60a5fa;
+  --color-blue-700: #93c5fd;
+
+  --color-red-50: #450a0a;
+  --color-red-600: #f87171;
+}
+
+/* Keep explicit white text crisp on colored buttons/banners in Dark Mode */
+html[data-theme="neon"] .text-white {
+  color: #ffffff;
+}
+
+html[data-theme="neon"] .bg-slate-900 {
+  background-color: #0891b2;
+}
+
+html[data-theme="neon"] .border-slate-900 {
+  border-color: #0891b2;
+}
