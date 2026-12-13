@@ -129,6 +129,19 @@ create index if not exists docs_and_lists_city_id_idx on public.docs_and_lists (
 create index if not exists docs_and_lists_kind_idx on public.docs_and_lists (kind);
 create index if not exists docs_and_lists_created_by_idx on public.docs_and_lists (created_by);
 
+create table if not exists public.check_ins (
+  traveler_id bigint primary key references public.travelers (id) on delete cascade,
+  city_id bigint references public.cities (id) on delete set null,
+  place_name text not null,
+  lat double precision not null,
+  lng double precision not null,
+  status text not null default 'here' check (status in ('here', 'left')),
+  note text,
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists check_ins_city_id_idx on public.check_ins (city_id);
+
 -- 3. Automatic updated_at trigger
 create or replace function public.set_updated_at()
 returns trigger
@@ -160,6 +173,11 @@ create trigger flights_set_updated_at
 drop trigger if exists docs_and_lists_set_updated_at on public.docs_and_lists;
 create trigger docs_and_lists_set_updated_at
   before update on public.docs_and_lists
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists check_ins_set_updated_at on public.check_ins;
+create trigger check_ins_set_updated_at
+  before update on public.check_ins
   for each row execute function public.set_updated_at();
 
 -- 4. Private RLS helper functions (avoids infinite recursion on public.travelers)
@@ -251,9 +269,9 @@ grant execute on function private.is_trip_admin() to authenticated;
 grant execute on function private.current_traveler_role() to authenticated;
 
 -- 5. Least-privilege table grants (no anon access at all)
-revoke all on public.travelers, public.cities, public.stays, public.itinerary_items, public.flights, public.docs_and_lists from anon;
+revoke all on public.travelers, public.cities, public.stays, public.itinerary_items, public.flights, public.docs_and_lists, public.check_ins from anon;
 
-grant select, insert, update, delete on public.travelers, public.cities, public.stays, public.itinerary_items, public.flights, public.docs_and_lists to authenticated;
+grant select, insert, update, delete on public.travelers, public.cities, public.stays, public.itinerary_items, public.flights, public.docs_and_lists, public.check_ins to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 
 grant all on all tables in schema public to service_role;
@@ -266,6 +284,7 @@ alter table public.stays enable row level security;
 alter table public.itinerary_items enable row level security;
 alter table public.flights enable row level security;
 alter table public.docs_and_lists enable row level security;
+alter table public.check_ins enable row level security;
 
 -- 7. RLS Policies
 
@@ -446,4 +465,38 @@ create policy "docs_delete_editors" on public.docs_and_lists
         or (select private.is_trip_admin())
       )
     )
+  );
+
+-- check_ins: all trip members can view where everyone checked in; each traveler manages their own row
+drop policy if exists "check_ins_select_members" on public.check_ins;
+create policy "check_ins_select_members" on public.check_ins
+  for select to authenticated
+  using ((select private.is_trip_member()));
+
+drop policy if exists "check_ins_insert_self" on public.check_ins;
+create policy "check_ins_insert_self" on public.check_ins
+  for insert to authenticated
+  with check (
+    traveler_id = (select private.current_traveler_id())
+    or (select private.is_trip_admin())
+  );
+
+drop policy if exists "check_ins_update_self" on public.check_ins;
+create policy "check_ins_update_self" on public.check_ins
+  for update to authenticated
+  using (
+    traveler_id = (select private.current_traveler_id())
+    or (select private.is_trip_admin())
+  )
+  with check (
+    traveler_id = (select private.current_traveler_id())
+    or (select private.is_trip_admin())
+  );
+
+drop policy if exists "check_ins_delete_self" on public.check_ins;
+create policy "check_ins_delete_self" on public.check_ins
+  for delete to authenticated
+  using (
+    traveler_id = (select private.current_traveler_id())
+    or (select private.is_trip_admin())
   );

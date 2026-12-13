@@ -18,6 +18,7 @@ import {
   addCity,
   addItineraryItem,
   addShoppingItem,
+  clearCheckIn,
   deleteItineraryItem,
   deleteShoppingItem,
   fetchTripData,
@@ -26,12 +27,15 @@ import {
   saveStay,
   toggleDocCheck,
   toggleItineraryRsvp,
+  updateCheckInStatus,
   updateItineraryItem,
   updateTravelerRole,
+  upsertCheckIn,
   type NewCityInput,
   type NewFlightInput,
   type NewItineraryInput,
-  type NewStayInput
+  type NewStayInput,
+  type UpsertCheckInInput
 } from './lib/tripService';
 import type { TripData } from './data/fallbackSeed';
 import type { DocItem, ItineraryItem, TravelerRole } from './data/types';
@@ -346,6 +350,36 @@ export default function App() {
     return null;
   }
 
+  async function handleSaveCheckIn(input: UpsertCheckInInput): Promise<string | null> {
+    if (!tripData) return 'Trip data not loaded.';
+    const { nextData, error } = await upsertCheckIn(input, tripData, useRemote);
+    if (error) return error;
+    setTripData(nextData);
+    return null;
+  }
+
+  async function handleMarkCheckInLeft(): Promise<string | null> {
+    if (!tripData || !currentTraveler) return 'Trip data not loaded.';
+    const { nextData, error } = await updateCheckInStatus(
+      currentTraveler.id,
+      'left',
+      null,
+      tripData,
+      useRemote
+    );
+    if (error) return error;
+    setTripData(nextData);
+    return null;
+  }
+
+  async function handleClearCheckIn(): Promise<string | null> {
+    if (!tripData || !currentTraveler) return 'Trip data not loaded.';
+    const { nextData, error } = await clearCheckIn(currentTraveler.id, tripData, useRemote);
+    if (error) return error;
+    setTripData(nextData);
+    return null;
+  }
+
   async function handleSignOut() {
     if (supabase && session) {
       await supabase.auth.signOut();
@@ -553,8 +587,12 @@ export default function App() {
             stays={tripData.stays}
             items={tripData.itineraryItems}
             travelers={tripData.travelers}
+            checkIns={tripData.checkIns ?? []}
             currentTravelerId={currentTraveler.id}
             focusedPinKey={focusedPinKey}
+            onSaveCheckIn={handleSaveCheckIn}
+            onMarkCheckInLeft={handleMarkCheckInLeft}
+            onClearCheckIn={handleClearCheckIn}
           />
         )}
 

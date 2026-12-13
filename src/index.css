@@ -102,16 +102,18 @@ html[data-theme="neon"] {
   --color-teal-950: #ecfeff;
 
   --color-emerald-50: #064e3b;
+  --color-emerald-100: #065f46;
   --color-emerald-200: #047857;
-  --color-emerald-600: #34d399;
-  --color-emerald-700: #6ee7b7;
+  --color-emerald-600: #059669;
+  --color-emerald-700: #047857;
   --color-emerald-800: #a7f3d0;
   --color-emerald-900: #d1fae5;
 
   --color-amber-50: #451a03;
   --color-amber-100: #78350f;
   --color-amber-200: #92400e;
-  --color-amber-700: #fcd34d;
+  --color-amber-600: #d97706;
+  --color-amber-700: #b45309;
   --color-amber-800: #fde68a;
   --color-amber-900: #fef3c7;
 
@@ -140,6 +142,15 @@ html[data-theme="neon"] .text-white {
 html[data-theme="neon"] .text-teal-700,
 html[data-theme="neon"] .text-teal-800 {
   color: #67e8f9;
+}
+
+html[data-theme="neon"] .text-emerald-600,
+html[data-theme="neon"] .text-emerald-700 {
+  color: #6ee7b7;
+}
+
+html[data-theme="neon"] .text-amber-700 {
+  color: #fcd34d;
 }
 
 html[data-theme="neon"] .text-teal-900,

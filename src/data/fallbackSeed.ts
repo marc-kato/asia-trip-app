@@ -1,4 +1,4 @@
-import type { City, DocItem, Flight, ItineraryItem, Stay, Traveler } from './types';
+import type { CheckIn, City, DocItem, Flight, ItineraryItem, Stay, Traveler } from './types';
 
 export interface TripData {
   travelers: Traveler[];
@@ -7,6 +7,7 @@ export interface TripData {
   itineraryItems: ItineraryItem[];
   flights: Flight[];
   docs: DocItem[];
+  checkIns: CheckIn[];
   lastSyncedAt: string | null;
 }
 
@@ -183,6 +184,7 @@ export function createFallbackTripData(): TripData {
     itineraryItems: FALLBACK_ITINERARY,
     flights: FALLBACK_FLIGHTS,
     docs: FALLBACK_DOCS,
+    checkIns: [],
     lastSyncedAt: null
   };
 }

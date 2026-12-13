@@ -17,13 +17,16 @@ import {
   LocateFixed,
   MapPin,
   Navigation,
+  Radio,
   RefreshCw,
   RotateCcw,
   Volume2,
   VolumeX,
   X
 } from 'lucide-react';
-import type { City, ItineraryItem, Stay, Traveler } from '../data/types';
+import type { CheckIn, City, ItineraryItem, Stay, Traveler } from '../data/types';
+import type { UpsertCheckInInput } from '../lib/tripService';
+import { CheckInModal } from './CheckInModal';
 import {
   fetchDirections,
   formatDistance,
@@ -38,13 +41,15 @@ import { cacheCityMapForOffline, loadCachedCityIds, markCityCached } from '../li
 
 export interface MapPinItem {
   key: string;
-  kind: 'hotel' | 'food' | 'sight' | 'transit';
+  kind: 'hotel' | 'food' | 'sight' | 'transit' | 'checkin';
   name: string;
   subtitle: string;
   details: string | null;
   lat: number;
   lng: number;
   isUserHotel?: boolean;
+  checkInStatus?: 'here' | 'left';
+  initials?: string;
 }
 
 interface CityMapViewProps {
@@ -52,16 +57,30 @@ interface CityMapViewProps {
   stays: Stay[];
   items: ItineraryItem[];
   travelers: Traveler[];
+  checkIns: CheckIn[];
   currentTravelerId: number;
   focusedPinKey: string | null;
+  onSaveCheckIn: (input: UpsertCheckInInput) => Promise<string | null>;
+  onMarkCheckInLeft: () => Promise<string | null>;
+  onClearCheckIn: () => Promise<string | null>;
 }
 
 const PIN_COLORS: Record<MapPinItem['kind'], string> = {
   hotel: '#0f766e',
   food: '#ea580c',
   sight: '#7c3aed',
-  transit: '#2563eb'
+  transit: '#2563eb',
+  checkin: '#059669'
 };
+
+function formatTimeAgo(iso: string): string {
+  const diffMin = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (diffMin < 1) return 'just now';
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const hrs = Math.round(diffMin / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.round(hrs / 24)}d ago`;
+}
 
 const ROUTE_SOURCE_ID = 'active-route-source';
 const ROUTE_LAYER_ID = 'active-route-layer';
@@ -79,8 +98,12 @@ export function CityMapView({
   stays,
   items,
   travelers,
+  checkIns,
   currentTravelerId,
-  focusedPinKey
+  focusedPinKey,
+  onSaveCheckIn,
+  onMarkCheckInLeft,
+  onClearCheckIn
 }: CityMapViewProps) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -116,8 +139,23 @@ export function CityMapView({
   const [cachingMap, setCachingMap] = useState(false);
   const [cacheLabel, setCacheLabel] = useState<string | null>(null);
   const [cachedCityIds, setCachedCityIds] = useState<number[]>(() => loadCachedCityIds());
+  const [checkInModalOpen, setCheckInModalOpen] = useState(false);
 
   const travelerById = useMemo(() => new Map(travelers.map((t) => [t.id, t.display_name])), [travelers]);
+  const travelerObjById = useMemo(() => new Map(travelers.map((t) => [t.id, t])), [travelers]);
+
+  const myCheckIn = useMemo(
+    () => checkIns.find((c) => c.traveler_id === currentTravelerId) ?? null,
+    [checkIns, currentTravelerId]
+  );
+
+  // Recent check-ins in this city (within last 24 hours)
+  const cityCheckIns = useMemo(() => {
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    return checkIns.filter(
+      (c) => (c.city_id === null || c.city_id === city.id) && new Date(c.updated_at).getTime() >= cutoff
+    );
+  }, [checkIns, city.id]);
 
   const pins = useMemo<MapPinItem[]>(() => {
     const list: MapPinItem[] = [];
@@ -153,8 +191,23 @@ export function CityMapView({
         lng: it.lng
       });
     }
+    for (const ci of cityCheckIns) {
+      const t = travelerObjById.get(ci.traveler_id);
+      if (!t) continue;
+      list.push({
+        key: `checkin-${ci.traveler_id}`,
+        kind: 'checkin',
+        name: `${t.display_name} (${ci.status === 'here' ? 'Here' : 'Left'})`,
+        subtitle: `${ci.status === 'here' ? 'Checked in at' : 'Left'} ${ci.place_name} · ${formatTimeAgo(ci.updated_at)}`,
+        details: ci.note,
+        lat: ci.lat,
+        lng: ci.lng,
+        checkInStatus: ci.status,
+        initials: t.initials
+      });
+    }
     return list;
-  }, [city.id, stays, items, travelerById, currentTravelerId]);
+  }, [city.id, stays, items, cityCheckIns, travelerById, travelerObjById, currentTravelerId]);
 
   const visiblePins = useMemo(
     () => (filterKind === 'all' ? pins : pins.filter((p) => p.kind === filterKind)),
@@ -517,14 +570,36 @@ export function CityMapView({
       const el = document.createElement('button');
       el.type = 'button';
       el.title = pin.name;
-      el.style.width = isSelected ? '26px' : '18px';
-      el.style.height = isSelected ? '26px' : '18px';
-      el.style.borderRadius = '9999px';
-      el.style.backgroundColor = PIN_COLORS[pin.kind];
-      el.style.border = '3px solid #ffffff';
-      el.style.boxShadow = isSelected
-        ? '0 0 0 4px rgba(15, 118, 110, 0.28), 0 4px 10px rgba(0,0,0,0.28)'
-        : '0 2px 6px rgba(0,0,0,0.25)';
+
+      if (pin.kind === 'checkin') {
+        const isHere = pin.checkInStatus === 'here';
+        const bg = isHere ? '#059669' : '#d97706';
+        el.textContent = pin.initials ?? '?';
+        el.style.width = isSelected ? '34px' : '28px';
+        el.style.height = isSelected ? '34px' : '28px';
+        el.style.borderRadius = '9999px';
+        el.style.backgroundColor = bg;
+        el.style.color = '#ffffff';
+        el.style.fontSize = '11px';
+        el.style.fontWeight = '700';
+        el.style.display = 'flex';
+        el.style.alignItems = 'center';
+        el.style.justifyContent = 'center';
+        el.style.border = isHere ? '3px solid #ffffff' : '2.5px dashed #fef3c7';
+        el.style.boxShadow = isSelected
+          ? `0 0 0 5px ${isHere ? 'rgba(5,150,105,0.35)' : 'rgba(217,119,6,0.35)'}, 0 4px 10px rgba(0,0,0,0.3)`
+          : '0 2px 8px rgba(0,0,0,0.28)';
+      } else {
+        el.style.width = isSelected ? '26px' : '18px';
+        el.style.height = isSelected ? '26px' : '18px';
+        el.style.borderRadius = '9999px';
+        el.style.backgroundColor = PIN_COLORS[pin.kind];
+        el.style.border = '3px solid #ffffff';
+        el.style.boxShadow = isSelected
+          ? '0 0 0 4px rgba(15, 118, 110, 0.28), 0 4px 10px rgba(0,0,0,0.28)'
+          : '0 2px 6px rgba(0,0,0,0.25)';
+      }
+
       el.style.cursor = 'pointer';
       el.addEventListener('click', () => {
         setSelectedKey(pin.key);
@@ -694,6 +769,21 @@ export function CityMapView({
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
+                onClick={() => setCheckInModalOpen(true)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-semibold transition ${
+                  myCheckIn?.status === 'here'
+                    ? 'border-emerald-300 bg-emerald-600 text-white'
+                    : myCheckIn?.status === 'left'
+                      ? 'border-amber-300 bg-amber-600 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-teal-600'
+                }`}
+                title="Check in or mark as left"
+              >
+                <Radio className="w-3.5 h-3.5" />
+                {myCheckIn?.status === 'here' ? 'Here' : myCheckIn?.status === 'left' ? 'Left' : 'Check In'}
+              </button>
+              <button
+                type="button"
                 onClick={handleCacheCityMap}
                 disabled={cachingMap}
                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-medium transition ${
@@ -729,6 +819,43 @@ export function CityMapView({
           </div>
 
           {cacheLabel && <p className="text-[11px] text-teal-700 font-medium px-1">{cacheLabel}</p>}
+
+          {/* Active Group Check-Ins Strip (Green = Here Now, Amber = Left) */}
+          {cityCheckIns.length > 0 && (
+            <div className="flex gap-1.5 overflow-x-auto max-w-full pb-0.5">
+              {cityCheckIns.map((ci) => {
+                const t = travelerObjById.get(ci.traveler_id);
+                if (!t) return null;
+                const isHere = ci.status === 'here';
+                return (
+                  <button
+                    key={ci.traveler_id}
+                    type="button"
+                    onClick={() => {
+                      setFilterKind('all');
+                      setSelectedKey(`checkin-${ci.traveler_id}`);
+                      mapRef.current?.flyTo({ center: [ci.lng, ci.lat], zoom: 14.5, duration: 450 });
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold whitespace-nowrap transition ${
+                      isHere
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                    }`}
+                  >
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        isHere ? 'bg-emerald-600' : 'bg-amber-600'
+                      }`}
+                    />
+                    <span>{t.display_name}</span>
+                    <span className="opacity-75">
+                      {isHere ? `@ ${ci.place_name}` : `left ${ci.place_name}`} · {formatTimeAgo(ci.updated_at)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </>
       )}
 
@@ -798,10 +925,21 @@ export function CityMapView({
               <div className="flex items-center gap-1.5">
                 <span
                   className="w-2.5 h-2.5 rounded-full inline-block shrink-0"
-                  style={{ backgroundColor: PIN_COLORS[selectedPin.kind] }}
+                  style={{
+                    backgroundColor:
+                      selectedPin.kind === 'checkin'
+                        ? selectedPin.checkInStatus === 'left'
+                          ? '#d97706'
+                          : '#059669'
+                        : PIN_COLORS[selectedPin.kind]
+                  }}
                 />
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  {selectedPin.kind}
+                  {selectedPin.kind === 'checkin'
+                    ? selectedPin.checkInStatus === 'left'
+                      ? 'Left'
+                      : 'Here Now'
+                    : selectedPin.kind}
                 </span>
                 {straightMeters !== null && !directionsOpen && (
                   <span className="text-[11px] font-semibold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-full">
@@ -994,7 +1132,17 @@ export function CityMapView({
               }`}
             >
               <span className="flex items-center gap-2 min-w-0">
-                <MapPin className="w-4 h-4 shrink-0" style={{ color: PIN_COLORS[pin.kind] }} />
+                <MapPin
+                  className="w-4 h-4 shrink-0"
+                  style={{
+                    color:
+                      pin.kind === 'checkin'
+                        ? pin.checkInStatus === 'left'
+                          ? '#d97706'
+                          : '#059669'
+                        : PIN_COLORS[pin.kind]
+                  }}
+                />
                 <span className="truncate font-medium text-slate-900">{pin.name}</span>
               </span>
               <span className="text-[11px] text-slate-500 shrink-0 font-medium">
@@ -1004,6 +1152,22 @@ export function CityMapView({
           );
         })}
       </div>
+      {/* Check-In Modal */}
+      {checkInModalOpen && (
+        <CheckInModal
+          city={city}
+          currentTravelerId={currentTravelerId}
+          myCheckIn={myCheckIn}
+          quickPlaces={pins
+            .filter((p) => p.kind !== 'checkin')
+            .slice(0, 12)
+            .map((p) => ({ key: p.key, name: p.name, lat: p.lat, lng: p.lng }))}
+          onClose={() => setCheckInModalOpen(false)}
+          onSave={onSaveCheckIn}
+          onMarkLeft={onMarkCheckInLeft}
+          onClear={onClearCheckIn}
+        />
+      )}
     </div>
   );
 }

@@ -8,13 +8,14 @@ import {
   type PendingMutation
 } from './offlineStore';
 import { createFallbackTripData, type TripData } from '../data/fallbackSeed';
-import type { City, DocItem, Flight, ItineraryItem, Stay, Traveler, TravelerRole } from '../data/types';
+import type { CheckIn, CheckInStatus, City, DocItem, Flight, ItineraryItem, Stay, Traveler, TravelerRole } from '../data/types';
 
 export type NewCityInput = Omit<City, 'id'>;
 export type NewItineraryInput = Omit<ItineraryItem, 'id' | 'updated_at'>;
 export type NewStayInput = Omit<Stay, 'id'>;
 export type NewFlightInput = Omit<Flight, 'id'>;
 export type NewDocInput = Omit<DocItem, 'id'>;
+export type UpsertCheckInInput = Omit<CheckIn, 'updated_at'>;
 
 function makeId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -61,13 +62,14 @@ export async function fetchTripData(useRemote: boolean): Promise<{ data: TripDat
       await flushPendingMutations();
     }
 
-    const [travelersRes, citiesRes, staysRes, itemsRes, flightsRes, docsRes] = await Promise.all([
+    const [travelersRes, citiesRes, staysRes, itemsRes, flightsRes, docsRes, checkInsRes] = await Promise.all([
       supabase.from('travelers').select('*').order('id'),
       supabase.from('cities').select('*').order('start_date').order('sort_order'),
       supabase.from('stays').select('*').order('check_in'),
       supabase.from('itinerary_items').select('*').order('item_date', { ascending: true, nullsFirst: false }).order('sort_order').order('id'),
       supabase.from('flights').select('*').order('sort_order'),
-      supabase.from('docs_and_lists').select('*').order('sort_order').order('id')
+      supabase.from('docs_and_lists').select('*').order('sort_order').order('id'),
+      supabase.from('check_ins').select('*').order('updated_at', { ascending: false })
     ]);
 
     const firstError =
@@ -86,6 +88,8 @@ export async function fetchTripData(useRemote: boolean): Promise<{ data: TripDat
         itineraryItems: itemsRes.data ?? [],
         flights: flightsRes.data ?? [],
         docs: docsRes.data ?? [],
+        // Gracefully default to [] if 007_check_ins.sql hasn't been run yet
+        checkIns: checkInsRes.error ? [] : (checkInsRes.data ?? []),
         lastSyncedAt: new Date().toISOString()
       };
       await saveCachedTrip(data);
@@ -96,7 +100,11 @@ export async function fetchTripData(useRemote: boolean): Promise<{ data: TripDat
 
   const cached = await loadCachedTrip();
   if (cached) {
-    return { data: cached, fromCache: true, pendingCount: pending.length };
+    return {
+      data: { ...cached, checkIns: cached.checkIns ?? [] },
+      fromCache: true,
+      pendingCount: pending.length
+    };
   }
 
   const fallback = createFallbackTripData();
@@ -638,6 +646,96 @@ export async function addCity(
   const nextData: TripData = { ...currentData, cities: nextCities };
   await saveCachedTrip(nextData);
   return { nextData, newCity: created, error: null };
+}
+
+export async function upsertCheckIn(
+  input: UpsertCheckInInput,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; error: string | null }> {
+  const now = new Date().toISOString();
+  if (useRemote && supabase) {
+    if (!navigator.onLine) {
+      return { nextData: currentData, error: 'You need internet to share a check-in with the group.' };
+    }
+    const { data, error } = await supabase
+      .from('check_ins')
+      .upsert({ ...input, updated_at: now }, { onConflict: 'traveler_id' })
+      .select('*')
+      .single();
+    if (error || !data) {
+      const msg = error?.message ?? 'Failed to save check-in.';
+      return {
+        nextData: currentData,
+        error: msg.includes('check_ins')
+          ? 'Run supabase/migrations/007_check_ins.sql in Supabase SQL Editor first.'
+          : msg
+      };
+    }
+    const saved = data as CheckIn;
+    const nextCheckIns = [
+      saved,
+      ...(currentData.checkIns ?? []).filter((c) => c.traveler_id !== saved.traveler_id)
+    ];
+    const nextData: TripData = { ...currentData, checkIns: nextCheckIns, lastSyncedAt: now };
+    await saveCachedTrip(nextData);
+    return { nextData, error: null };
+  }
+
+  const saved: CheckIn = { ...input, updated_at: now };
+  const nextCheckIns = [
+    saved,
+    ...(currentData.checkIns ?? []).filter((c) => c.traveler_id !== saved.traveler_id)
+  ];
+  const nextData: TripData = { ...currentData, checkIns: nextCheckIns };
+  await saveCachedTrip(nextData);
+  return { nextData, error: null };
+}
+
+export async function updateCheckInStatus(
+  travelerId: number,
+  status: CheckInStatus,
+  note: string | null,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; error: string | null }> {
+  const existing = (currentData.checkIns ?? []).find((c) => c.traveler_id === travelerId);
+  if (!existing) return { nextData: currentData, error: 'No active check-in found.' };
+  return upsertCheckIn(
+    {
+      traveler_id: existing.traveler_id,
+      city_id: existing.city_id,
+      place_name: existing.place_name,
+      lat: existing.lat,
+      lng: existing.lng,
+      status,
+      note: note !== null ? note : existing.note
+    },
+    currentData,
+    useRemote
+  );
+}
+
+export async function clearCheckIn(
+  travelerId: number,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; error: string | null }> {
+  if (useRemote && supabase) {
+    if (!navigator.onLine) {
+      return { nextData: currentData, error: 'You need internet to clear your check-in.' };
+    }
+    const { error } = await supabase.from('check_ins').delete().eq('traveler_id', travelerId);
+    if (error) {
+      return { nextData: currentData, error: error.message };
+    }
+  }
+  const nextData: TripData = {
+    ...currentData,
+    checkIns: (currentData.checkIns ?? []).filter((c) => c.traveler_id !== travelerId)
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, error: null };
 }
 
 export async function updateTravelerRole(

@@ -95,3 +95,16 @@ export interface DocItem {
   sort_order: number;
   created_by: number | null;
 }
+
+export type CheckInStatus = 'here' | 'left';
+
+export interface CheckIn {
+  traveler_id: number;
+  city_id: number | null;
+  place_name: string;
+  lat: number;
+  lng: number;
+  status: CheckInStatus;
+  note: string | null;
+  updated_at: string;
+}
