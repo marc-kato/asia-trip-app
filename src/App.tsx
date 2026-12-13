@@ -482,65 +482,67 @@ export default function App() {
           </div>
         </div>
 
-        {/* City Switcher Pills */}
-        <div className="flex gap-1.5 overflow-x-auto max-w-full pb-0.5">
-          {activeTab === 'itinerary' && (
-            <button
-              type="button"
-              onClick={() => setShowOverview(true)}
-              className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border transition ${
-                showOverview
-                  ? 'bg-teal-700 text-white border-teal-700'
-                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300'
-              }`}
-            >
-              All Trip
-            </button>
-          )}
-          {barCities.map((c) => {
-            const active = !(activeTab === 'itinerary' && showOverview) && c.id === activeCity.id;
-            const isSideTrip = c.scope === 'individual';
-            return (
+        {/* City Switcher Pills (hidden on Docs since checklists & admin tools are trip-wide) */}
+        {activeTab !== 'docs' && (
+          <div className="flex gap-1.5 overflow-x-auto max-w-full pb-0.5">
+            {activeTab === 'itinerary' && (
               <button
-                key={c.id}
                 type="button"
-                onClick={() => {
-                  setShowOverview(false);
-                  setActiveCityId(c.id);
-                  setFocusedPinKey(null);
-                }}
-                className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border transition inline-flex items-center gap-1.5 ${
-                  active
+                onClick={() => setShowOverview(true)}
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border transition ${
+                  showOverview
                     ? 'bg-teal-700 text-white border-teal-700'
-                    : isSideTrip
-                      ? 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:border-indigo-300'
-                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300'
                 }`}
               >
-                {c.name}
+                All Trip
               </button>
-            );
-          })}
-          {otherSideCityCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowAllSideCities((v) => !v)}
-              className="px-2.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border border-indigo-200 bg-indigo-50 text-indigo-700 transition"
-            >
-              {showAllSideCities ? 'Hide side trips' : `+${otherSideCityCount} side trip${otherSideCityCount > 1 ? 's' : ''}`}
-            </button>
-          )}
-          {canAddCity && (
-            <button
-              type="button"
-              onClick={() => setAddCityModalOpen(true)}
-              className="px-2.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border border-dashed border-slate-300 bg-white text-slate-600 hover:border-teal-600 hover:text-teal-700 inline-flex items-center gap-1 transition"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              City
-            </button>
-          )}
-        </div>
+            )}
+            {barCities.map((c) => {
+              const active = !(activeTab === 'itinerary' && showOverview) && c.id === activeCity.id;
+              const isSideTrip = c.scope === 'individual';
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => {
+                    setShowOverview(false);
+                    setActiveCityId(c.id);
+                    setFocusedPinKey(null);
+                  }}
+                  className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border transition inline-flex items-center gap-1.5 ${
+                    active
+                      ? 'bg-teal-700 text-white border-teal-700'
+                      : isSideTrip
+                        ? 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:border-indigo-300'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  {c.name}
+                </button>
+              );
+            })}
+            {otherSideCityCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowAllSideCities((v) => !v)}
+                className="px-2.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border border-indigo-200 bg-indigo-50 text-indigo-700 transition"
+              >
+                {showAllSideCities ? 'Hide side trips' : `+${otherSideCityCount} side trip${otherSideCityCount > 1 ? 's' : ''}`}
+              </button>
+            )}
+            {canAddCity && (
+              <button
+                type="button"
+                onClick={() => setAddCityModalOpen(true)}
+                className="px-2.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border border-dashed border-slate-300 bg-white text-slate-600 hover:border-teal-600 hover:text-teal-700 inline-flex items-center gap-1 transition"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                City
+              </button>
+            )}
+          </div>
+        )}
       </header>
 
       {/* Main Content */}
