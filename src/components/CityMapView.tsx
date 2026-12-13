@@ -740,53 +740,73 @@ export function CityMapView({
 
       {/* Filter & GPS bar (hidden while actively navigating for cleaner screen) */}
       {!navigating && (
-        <>
+        <div className="space-y-2 min-w-0">
+          {/* Row 1: Full-width Pin Category Filters (never squished by action buttons) */}
+          <div className="flex gap-1.5 overflow-x-auto max-w-full pb-0.5">
+            {(
+              [
+                ['all', 'All'],
+                ['hotel', 'Hotels'],
+                ['food', 'Food/Bars'],
+                ['sight', 'Sights'],
+                ['transit', 'Transit'],
+                ...(cityCheckIns.length > 0 ? ([['checkin', 'Check-Ins']] as const) : [])
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => setFilterKind(val)}
+                className={`px-3 py-1.5 rounded-full text-xs font-medium border whitespace-nowrap shrink-0 transition ${
+                  filterKind === val
+                    ? 'bg-teal-700 text-white border-teal-700'
+                    : 'bg-white text-slate-600 border-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {/* Row 2: Dedicated Map Actions (Check-In / Mark Left + Cache + GPS) */}
           <div className="flex items-center justify-between gap-2 min-w-0">
-            <div className="flex gap-1.5 overflow-x-auto min-w-0 flex-1 pb-0.5">
-              {(
-                [
-                  ['all', 'All'],
-                  ['hotel', 'Hotels'],
-                  ['food', 'Food/Bars'],
-                  ['sight', 'Sights'],
-                  ['transit', 'Transit']
-                ] as const
-              ).map(([val, label]) => (
-                <button
-                  key={val}
-                  type="button"
-                  onClick={() => setFilterKind(val)}
-                  className={`px-2.5 py-1 rounded-full text-xs font-medium border whitespace-nowrap transition ${
-                    filterKind === val
-                      ? 'bg-teal-700 text-white border-teal-700'
-                      : 'bg-white text-slate-600 border-slate-200'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1.5 min-w-0">
               <button
                 type="button"
                 onClick={() => setCheckInModalOpen(true)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-semibold transition ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs font-semibold whitespace-nowrap transition ${
                   myCheckIn?.status === 'here'
-                    ? 'border-emerald-300 bg-emerald-600 text-white'
+                    ? 'border-emerald-600 bg-emerald-600 text-white'
                     : myCheckIn?.status === 'left'
-                      ? 'border-amber-300 bg-amber-600 text-white'
+                      ? 'border-amber-600 bg-amber-600 text-white'
                       : 'border-slate-200 bg-white text-slate-700 hover:border-teal-600'
                 }`}
-                title="Check in or mark as left"
+                title="Check in or update your status"
               >
-                <Radio className="w-3.5 h-3.5" />
+                <Radio className="w-3.5 h-3.5 shrink-0" />
                 {myCheckIn?.status === 'here' ? 'Here' : myCheckIn?.status === 'left' ? 'Left' : 'Check In'}
               </button>
+
+              {myCheckIn?.status === 'here' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void onMarkCheckInLeft();
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-amber-300 bg-amber-50 text-amber-800 text-xs font-semibold whitespace-nowrap hover:bg-amber-100 transition"
+                  title="Mark your current check-in as left"
+                >
+                  Mark Left
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={handleCacheCityMap}
                 disabled={cachingMap}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-medium transition ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs font-medium whitespace-nowrap transition ${
                   cachedCityIds.includes(city.id)
                     ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
                     : 'border-slate-200 bg-white text-slate-700 hover:border-teal-600'
@@ -805,7 +825,7 @@ export function CityMapView({
               <button
                 type="button"
                 onClick={handleLocateMe}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-medium transition ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs font-medium whitespace-nowrap transition ${
                   gpsCoords
                     ? 'border-blue-300 bg-blue-50 text-blue-700'
                     : 'border-slate-200 bg-white text-slate-700 hover:border-teal-600'
@@ -836,7 +856,7 @@ export function CityMapView({
                       setSelectedKey(`checkin-${ci.traveler_id}`);
                       mapRef.current?.flyTo({ center: [ci.lng, ci.lat], zoom: 14.5, duration: 450 });
                     }}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold whitespace-nowrap transition ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold whitespace-nowrap shrink-0 transition ${
                       isHere
                         ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                         : 'bg-amber-50 text-amber-800 border-amber-200'
@@ -856,7 +876,7 @@ export function CityMapView({
               })}
             </div>
           )}
-        </>
+        </div>
       )}
 
       {gpsStatus && <p className="text-[11px] text-slate-500 px-1">{gpsStatus}</p>}
