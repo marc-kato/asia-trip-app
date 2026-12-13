@@ -8,12 +8,14 @@ import {
   LogOut,
   Map as MapIcon,
   Palette,
+  Plus,
   RefreshCw,
   Wifi
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { applyTheme, getSavedTheme, type ThemeId } from './lib/theme';
 import {
+  addCity,
   addItineraryItem,
   addShoppingItem,
   deleteItineraryItem,
@@ -26,6 +28,7 @@ import {
   toggleItineraryRsvp,
   updateItineraryItem,
   updateTravelerRole,
+  type NewCityInput,
   type NewFlightInput,
   type NewItineraryInput,
   type NewStayInput
@@ -40,6 +43,7 @@ import { StaysFlightsView } from './components/StaysFlightsView';
 import { DocsView } from './components/DocsView';
 import { ThemePickerModal } from './components/ThemePickerModal';
 import { TripOverviewView } from './components/TripOverviewView';
+import { AddCityModal } from './components/AddCityModal';
 
 type AppTab = 'itinerary' | 'map' | 'stays' | 'docs';
 
@@ -74,6 +78,8 @@ export default function App() {
 
   const [planModalOpen, setPlanModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<ItineraryItem | null>(null);
+  const [addCityModalOpen, setAddCityModalOpen] = useState(false);
+  const [showAllSideCities, setShowAllSideCities] = useState(false);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [themeId, setThemeId] = useState<ThemeId>(() => getSavedTheme());
   const lastAutoSyncRef = useRef<number>(0);
@@ -328,6 +334,18 @@ export default function App() {
     return error;
   }
 
+  async function handleAddCity(input: NewCityInput): Promise<string | null> {
+    if (!tripData) return 'Trip data not loaded.';
+    const { nextData, newCity, error } = await addCity(input, tripData, useRemote);
+    if (error) return error;
+    setTripData(nextData);
+    if (newCity) {
+      setActiveCityId(newCity.id);
+      setShowOverview(false);
+    }
+    return null;
+  }
+
   async function handleSignOut() {
     if (supabase && session) {
       await supabase.auth.signOut();
@@ -339,6 +357,16 @@ export default function App() {
 
   const todayIso = getLocalTodayIso();
   const todayCity = tripData.cities.find((c) => todayIso >= c.start_date && todayIso <= c.end_date) ?? null;
+
+  // Show group cities + current traveler's side-trip cities (and allow toggling other travelers' side trips)
+  const myCities = tripData.cities.filter(
+    (c) =>
+      (c.scope ?? 'all') === 'all' ||
+      (currentTraveler ? (c.traveler_ids ?? []).includes(currentTraveler.id) : false)
+  );
+  const otherSideCityCount = tripData.cities.length - myCities.length;
+  const barCities = showAllSideCities ? tripData.cities : myCities;
+  const canAddCity = currentTraveler?.role === 'admin' || currentTraveler?.role === 'editor';
 
   return (
     <div className="min-h-screen w-full bg-slate-50 text-slate-900 flex flex-col max-w-lg mx-auto border-x border-slate-200/70 overflow-x-clip">
@@ -427,8 +455,9 @@ export default function App() {
               All Trip
             </button>
           )}
-          {tripData.cities.map((c) => {
+          {barCities.map((c) => {
             const active = !(activeTab === 'itinerary' && showOverview) && c.id === activeCity.id;
+            const isSideTrip = c.scope === 'individual';
             return (
               <button
                 key={c.id}
@@ -438,16 +467,37 @@ export default function App() {
                   setActiveCityId(c.id);
                   setFocusedPinKey(null);
                 }}
-                className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border transition ${
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border transition inline-flex items-center gap-1.5 ${
                   active
                     ? 'bg-teal-700 text-white border-teal-700'
-                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300'
+                    : isSideTrip
+                      ? 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:border-indigo-300'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300'
                 }`}
               >
                 {c.name}
               </button>
             );
           })}
+          {otherSideCityCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowAllSideCities((v) => !v)}
+              className="px-2.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border border-indigo-200 bg-indigo-50 text-indigo-700 transition"
+            >
+              {showAllSideCities ? 'Hide side trips' : `+${otherSideCityCount} side trip${otherSideCityCount > 1 ? 's' : ''}`}
+            </button>
+          )}
+          {canAddCity && (
+            <button
+              type="button"
+              onClick={() => setAddCityModalOpen(true)}
+              className="px-2.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border border-dashed border-slate-300 bg-white text-slate-600 hover:border-teal-600 hover:text-teal-700 inline-flex items-center gap-1 transition"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              City
+            </button>
+          )}
         </div>
       </header>
 
@@ -580,6 +630,17 @@ export default function App() {
           onSave={handleSavePlan}
         />
       )}
+      {/* Add City / Side Trip Modal */}
+      {addCityModalOpen && currentTraveler && (
+        <AddCityModal
+          existingCities={tripData.cities}
+          travelers={tripData.travelers}
+          currentTravelerId={currentTraveler.id}
+          onClose={() => setAddCityModalOpen(false)}
+          onSave={handleAddCity}
+        />
+      )}
+
       {/* Theme Picker Modal */}
       {themeModalOpen && (
         <ThemePickerModal

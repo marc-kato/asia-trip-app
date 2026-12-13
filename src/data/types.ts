@@ -24,6 +24,8 @@ export interface City {
   end_date: string;
   center_lat: number;
   center_lng: number;
+  scope?: ItemScope;
+  traveler_ids?: number[];
   transit_tips: string | null;
   exchange_tips: string | null;
 }

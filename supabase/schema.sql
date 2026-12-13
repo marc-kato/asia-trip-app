@@ -39,6 +39,8 @@ create table if not exists public.cities (
   end_date date not null,
   center_lat double precision not null,
   center_lng double precision not null,
+  scope text not null default 'all' check (scope in ('all', 'individual')),
+  traveler_ids bigint[] not null default '{}',
   transit_tips text,
   exchange_tips text,
   created_at timestamptz not null default now()

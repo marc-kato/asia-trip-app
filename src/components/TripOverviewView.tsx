@@ -94,17 +94,26 @@ export function TripOverviewView({
   const cityById = useMemo(() => new Map(cities.map((c) => [c.id, c])), [cities]);
   const travelerName = travelers.find((t) => t.id === currentTravelerId)?.display_name ?? 'You';
 
-  // Compute full trip date span (from earliest flight/city/item to latest city/flight/item)
+  const scopedCities = useMemo(() => {
+    if (scopeMode === 'everyone') return cities;
+    return cities.filter(
+      (c) => (c.scope ?? 'all') === 'all' || (c.traveler_ids ?? []).includes(currentTravelerId)
+    );
+  }, [cities, scopeMode, currentTravelerId]);
+
+  // Compute full trip date span for the active scope
   const tripDates = useMemo(() => {
     const allDates: string[] = [];
-    for (const c of cities) {
+    for (const c of scopedCities) {
       allDates.push(c.start_date, c.end_date);
     }
     for (const f of flights) {
       allDates.push(f.flight_date);
     }
     for (const it of items) {
-      if (it.item_date) allDates.push(it.item_date);
+      if (it.item_date && (scopeMode === 'everyone' || matchesCurrentTraveler(it))) {
+        allDates.push(it.item_date);
+      }
     }
     if (allDates.length === 0) return [];
     allDates.sort();
@@ -114,13 +123,14 @@ export function TripOverviewView({
     const list: string[] = [];
     let cur = start;
     let guard = 0;
-    while (cur <= end && guard < 60) {
+    while (cur <= end && guard < 90) {
       list.push(cur);
       cur = addDaysIso(cur, 1);
       guard += 1;
     }
     return list;
-  }, [cities, flights, items]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopedCities, flights, items, scopeMode, currentTravelerId]);
 
   function matchesCurrentTraveler(item: ItineraryItem): boolean {
     if (item.scope === 'all') return true;
@@ -132,7 +142,7 @@ export function TripOverviewView({
   const daySummaries = useMemo(() => {
     return tripDates.map((iso) => {
       // Determine primary city for this day (on transition days where one city ends and next starts, pick the destination city!)
-      const matchingCities = cities.filter((c) => iso >= c.start_date && iso <= c.end_date);
+      const matchingCities = scopedCities.filter((c) => iso >= c.start_date && iso <= c.end_date);
       const city =
         matchingCities.find((c) => c.start_date === iso) ??
         matchingCities[matchingCities.length - 1] ??
@@ -159,7 +169,7 @@ export function TripOverviewView({
       };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tripDates, cities, flights, stays, items, scopeMode, currentTravelerId]);
+  }, [tripDates, scopedCities, flights, stays, items, scopeMode, currentTravelerId]);
 
   const summaryByIso = useMemo(
     () => new Map(daySummaries.map((d) => [d.iso, d])),
@@ -202,7 +212,7 @@ export function TripOverviewView({
           <div>
             <h2 className="text-sm font-bold text-slate-900">Whole Trip at a Glance</h2>
             <p className="text-xs text-slate-500">
-              {tripDates.length} days · {cities.length} cities · Tap any day to open details
+              {tripDates.length} days · {scopedCities.length} cities · Tap any day to open details
             </p>
           </div>
           <button
@@ -217,7 +227,7 @@ export function TripOverviewView({
 
         {/* Route Legend */}
         <div className="flex flex-wrap gap-1.5">
-          {cities.map((c) => {
+          {scopedCities.map((c) => {
             const st = getCityStyle(c.slug);
             return (
               <button
@@ -228,6 +238,9 @@ export function TripOverviewView({
               >
                 <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: st.dot }} />
                 {c.name}
+                {c.scope === 'individual' && (
+                  <span className="text-[9px] text-indigo-700 font-bold">Side</span>
+                )}
               </button>
             );
           })}

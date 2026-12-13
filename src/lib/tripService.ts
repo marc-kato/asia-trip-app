@@ -8,8 +8,9 @@ import {
   type PendingMutation
 } from './offlineStore';
 import { createFallbackTripData, type TripData } from '../data/fallbackSeed';
-import type { DocItem, Flight, ItineraryItem, Stay, Traveler, TravelerRole } from '../data/types';
+import type { City, DocItem, Flight, ItineraryItem, Stay, Traveler, TravelerRole } from '../data/types';
 
+export type NewCityInput = Omit<City, 'id'>;
 export type NewItineraryInput = Omit<ItineraryItem, 'id' | 'updated_at'>;
 export type NewStayInput = Omit<Stay, 'id'>;
 export type NewFlightInput = Omit<Flight, 'id'>;
@@ -62,7 +63,7 @@ export async function fetchTripData(useRemote: boolean): Promise<{ data: TripDat
 
     const [travelersRes, citiesRes, staysRes, itemsRes, flightsRes, docsRes] = await Promise.all([
       supabase.from('travelers').select('*').order('id'),
-      supabase.from('cities').select('*').order('sort_order'),
+      supabase.from('cities').select('*').order('start_date').order('sort_order'),
       supabase.from('stays').select('*').order('check_in'),
       supabase.from('itinerary_items').select('*').order('item_date', { ascending: true, nullsFirst: false }).order('sort_order').order('id'),
       supabase.from('flights').select('*').order('sort_order'),
@@ -595,6 +596,48 @@ export async function saveFlight(
   };
   await saveCachedTrip(nextData);
   return { nextData, queued: useRemote };
+}
+
+export async function addCity(
+  input: NewCityInput,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; newCity: City | null; error: string | null }> {
+  if (useRemote && supabase) {
+    if (!navigator.onLine) {
+      return { nextData: currentData, newCity: null, error: 'Connect to Wi-Fi to add a new city.' };
+    }
+    const { data, error } = await supabase.from('cities').insert(input).select('*').single();
+    if (error || !data) {
+      const msg = error?.message ?? 'Failed to add city.';
+      return {
+        nextData: currentData,
+        newCity: null,
+        error: msg.includes('scope') || msg.includes('traveler_ids')
+          ? 'Run supabase/migrations/006_city_scope.sql in Supabase SQL Editor first.'
+          : msg
+      };
+    }
+    const created = data as City;
+    const nextCities = [...currentData.cities, created].sort(
+      (a, b) => a.start_date.localeCompare(b.start_date) || a.sort_order - b.sort_order
+    );
+    const nextData: TripData = {
+      ...currentData,
+      cities: nextCities,
+      lastSyncedAt: new Date().toISOString()
+    };
+    await saveCachedTrip(nextData);
+    return { nextData, newCity: created, error: null };
+  }
+
+  const created: City = { ...input, id: -Date.now() };
+  const nextCities = [...currentData.cities, created].sort(
+    (a, b) => a.start_date.localeCompare(b.start_date) || a.sort_order - b.sort_order
+  );
+  const nextData: TripData = { ...currentData, cities: nextCities };
+  await saveCachedTrip(nextData);
+  return { nextData, newCity: created, error: null };
 }
 
 export async function updateTravelerRole(
