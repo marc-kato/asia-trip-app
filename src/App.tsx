@@ -39,6 +39,7 @@ import { CityMapView } from './components/CityMapView';
 import { StaysFlightsView } from './components/StaysFlightsView';
 import { DocsView } from './components/DocsView';
 import { ThemePickerModal } from './components/ThemePickerModal';
+import { TripOverviewView } from './components/TripOverviewView';
 
 type AppTab = 'itinerary' | 'map' | 'stays' | 'docs';
 
@@ -62,6 +63,7 @@ export default function App() {
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [activeTab, setActiveTab] = useState<AppTab>('itinerary');
   const [activeCityId, setActiveCityId] = useState<number>(2);
+  const [showOverview, setShowOverview] = useState<boolean>(false);
   const [initialCityResolved, setInitialCityResolved] = useState(false);
   const [previewTravelerId, setPreviewTravelerId] = useState<number>(1);
   const [focusedPinKey, setFocusedPinKey] = useState<string | null>(null);
@@ -142,7 +144,7 @@ export default function App() {
     const maybeRefresh = () => {
       if (document.visibilityState === 'hidden' || !navigator.onLine) return;
       const now = Date.now();
-      if (now - lastAutoSyncRef.current > 10000) {
+      if (now - lastAutoSyncRef.current > 30000) {
         lastAutoSyncRef.current = now;
         refreshData();
       }
@@ -155,11 +157,11 @@ export default function App() {
     };
   }, [useRemote, refreshData]);
 
-  // Also refresh when switching to Docs or Itinerary (throttled to 10s)
+  // Also refresh when switching tabs (throttled to 30s)
   useEffect(() => {
     if (!useRemote || !navigator.onLine) return;
     const now = Date.now();
-    if (now - lastAutoSyncRef.current > 10000) {
+    if (now - lastAutoSyncRef.current > 30000) {
       lastAutoSyncRef.current = now;
       refreshData();
     }
@@ -412,13 +414,27 @@ export default function App() {
 
         {/* City Switcher Pills */}
         <div className="flex gap-1.5 overflow-x-auto max-w-full pb-0.5">
+          {activeTab === 'itinerary' && (
+            <button
+              type="button"
+              onClick={() => setShowOverview(true)}
+              className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border transition ${
+                showOverview
+                  ? 'bg-teal-700 text-white border-teal-700'
+                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300'
+              }`}
+            >
+              All Trip
+            </button>
+          )}
           {tripData.cities.map((c) => {
-            const active = c.id === activeCity.id;
+            const active = !(activeTab === 'itinerary' && showOverview) && c.id === activeCity.id;
             return (
               <button
                 key={c.id}
                 type="button"
                 onClick={() => {
+                  setShowOverview(false);
                   setActiveCityId(c.id);
                   setFocusedPinKey(null);
                 }}
@@ -438,31 +454,47 @@ export default function App() {
       {/* Main Content */}
       <main className="flex-1 w-full min-w-0 px-4 pt-3">
         {activeTab === 'itinerary' && currentTraveler && (
-          <ItineraryView
-            city={activeCity}
-            items={tripData.itineraryItems}
-            travelers={tripData.travelers}
-            currentTravelerId={currentTraveler.id}
-            todayIso={todayIso}
-            todayCityName={todayCity?.name ?? null}
-            onJumpToToday={() => {
-              if (todayCity) setActiveCityId(todayCity.id);
-            }}
-            onAddClick={() => {
-              setEditingItem(null);
-              setPlanModalOpen(true);
-            }}
-            onEditClick={(item) => {
-              setEditingItem(item);
-              setPlanModalOpen(true);
-            }}
-            onDeleteClick={handleDeletePlan}
-            onToggleRsvp={handleToggleRsvp}
-            onOpenOnMap={(item) => {
-              setFocusedPinKey(`item-${item.id}`);
-              setActiveTab('map');
-            }}
-          />
+          showOverview ? (
+            <TripOverviewView
+              cities={tripData.cities}
+              stays={tripData.stays}
+              items={tripData.itineraryItems}
+              flights={tripData.flights}
+              travelers={tripData.travelers}
+              currentTravelerId={currentTraveler.id}
+              todayIso={todayIso}
+              onOpenCity={(cityId) => {
+                setActiveCityId(cityId);
+                setShowOverview(false);
+              }}
+            />
+          ) : (
+            <ItineraryView
+              city={activeCity}
+              items={tripData.itineraryItems}
+              travelers={tripData.travelers}
+              currentTravelerId={currentTraveler.id}
+              todayIso={todayIso}
+              todayCityName={todayCity?.name ?? null}
+              onJumpToToday={() => {
+                if (todayCity) setActiveCityId(todayCity.id);
+              }}
+              onAddClick={() => {
+                setEditingItem(null);
+                setPlanModalOpen(true);
+              }}
+              onEditClick={(item) => {
+                setEditingItem(item);
+                setPlanModalOpen(true);
+              }}
+              onDeleteClick={handleDeletePlan}
+              onToggleRsvp={handleToggleRsvp}
+              onOpenOnMap={(item) => {
+                setFocusedPinKey(`item-${item.id}`);
+                setActiveTab('map');
+              }}
+            />
+          )
         )}
 
         {activeTab === 'map' && currentTraveler && (
