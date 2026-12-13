@@ -775,12 +775,12 @@ export function CityMapView({
           <span className="text-slate-500 font-medium shrink-0">From:</span>
           <select
             aria-label="Starting point for distances and directions"
-            value={originKey}
+            value={activeOrigin.key}
             onChange={(e) => setOriginKey(e.target.value)}
             className="flex-1 min-w-0 bg-transparent font-semibold text-slate-800 text-xs focus:outline-none truncate"
           >
-            <option value="auto">Auto ({defaultOrigin.name})</option>
             {gpsCoords && <option value="gps">My Live GPS Location</option>}
+            {activeOrigin.key === 'center' && <option value="center">{city.name} Center</option>}
             {pins.map((p) => (
               <option key={p.key} value={p.key}>
                 {p.name}
