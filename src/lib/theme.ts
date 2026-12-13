@@ -1,4 +1,4 @@
-export type ThemeId = 'jade' | 'sunset' | 'harbour' | 'luang' | 'neon';
+export type ThemeId = 'jade' | 'ivory' | 'sunset' | 'harbour' | 'luang' | 'neon';
 
 export interface ThemeOption {
   id: ThemeId;
@@ -18,6 +18,15 @@ export const THEME_OPTIONS: ThemeOption[] = [
     swatchPrimary: '#0f766e',
     swatchBg: '#f8fafc',
     themeColorMeta: '#0f766e',
+    isDark: false
+  },
+  {
+    id: 'ivory',
+    name: 'Warm Ivory',
+    subtitle: 'Warm ivory (#F7F5F0) & deep teal',
+    swatchPrimary: '#0f766e',
+    swatchBg: '#f7f5f0',
+    themeColorMeta: '#f7f5f0',
     isDark: false
   },
   {

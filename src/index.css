@@ -20,6 +20,16 @@
    Default theme ("jade") uses Tailwind's native teal + slate palette.
    ============================================================================ */
 
+/* Warm Ivory — Editorial #F7F5F0 Background & Deep Teal */
+html[data-theme="ivory"] {
+  --color-slate-50: #f7f5f0;
+  --color-slate-100: #efece4;
+  --color-slate-200: #e3ded2;
+  --color-slate-300: #d3cdc0;
+  --color-slate-800: #292524;
+  --color-slate-900: #1c1917;
+}
+
 /* Bangkok Sunset — Warm Terracotta & Sand */
 html[data-theme="sunset"] {
   --color-slate-50: #faf7f2;
