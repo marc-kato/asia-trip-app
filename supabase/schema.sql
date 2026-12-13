@@ -65,7 +65,7 @@ create index if not exists stays_created_by_idx on public.stays (created_by);
 create table if not exists public.itinerary_items (
   id bigint generated always as identity primary key,
   city_id bigint not null references public.cities (id) on delete cascade,
-  item_date date not null,
+  item_date date,
   time_label text,
   sort_order integer not null default 0,
   title text not null,

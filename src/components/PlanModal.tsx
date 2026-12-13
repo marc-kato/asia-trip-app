@@ -28,11 +28,15 @@ export function PlanModal({
 
   const [cityId, setCityId] = useState<number>(defaultCity.id);
   const [title, setTitle] = useState(editingItem?.title ?? '');
+  const [isUnscheduled, setIsUnscheduled] = useState<boolean>(
+    editingItem ? editingItem.item_date === null : false
+  );
   const [itemDate, setItemDate] = useState(editingItem?.item_date ?? defaultCity.start_date);
   const [timeLabel, setTimeLabel] = useState(editingItem?.time_label ?? '');
   const [category, setCategory] = useState<ItemCategory>(editingItem?.category ?? 'activity');
   const [categoryTouched, setCategoryTouched] = useState(Boolean(editingItem));
   const [status, setStatus] = useState<ItemStatus>(editingItem?.status ?? 'tentative');
+  const [statusTouched, setStatusTouched] = useState(Boolean(editingItem));
   const [scope, setScope] = useState<ItemScope>(editingItem?.scope ?? 'all');
   const [selectedTravelers, setSelectedTravelers] = useState<number[]>(
     editingItem?.scope === 'individual' && editingItem.traveler_ids.length > 0
@@ -79,7 +83,7 @@ export function PlanModal({
 
     const payload: NewItineraryInput = {
       city_id: cityId,
-      item_date: itemDate,
+      item_date: isUnscheduled ? null : itemDate,
       time_label: timeLabel.trim() || null,
       sort_order: editingItem?.sort_order ?? 10,
       title: title.trim(),
@@ -135,13 +139,31 @@ export function PlanModal({
               </select>
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700">Date</label>
+              <div className="flex items-center justify-between gap-1">
+                <label className="text-xs font-semibold text-slate-700">Date</label>
+                <label className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isUnscheduled}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setIsUnscheduled(next);
+                      if (next && !statusTouched) {
+                        setStatus('idea');
+                      }
+                    }}
+                    className="accent-teal-700 rounded"
+                  />
+                  Anytime
+                </label>
+              </div>
               <input
                 type="date"
-                required
-                value={itemDate}
+                required={!isUnscheduled}
+                disabled={isUnscheduled}
+                value={isUnscheduled ? '' : itemDate}
                 onChange={(e) => setItemDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
+                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-400"
               />
             </div>
           </div>
@@ -259,7 +281,10 @@ export function PlanModal({
               <label className="text-xs font-semibold text-slate-700">Status</label>
               <select
                 value={status}
-                onChange={(e) => setStatus(e.target.value as ItemStatus)}
+                onChange={(e) => {
+                  setStatus(e.target.value as ItemStatus);
+                  setStatusTouched(true);
+                }}
                 className="w-full px-2 py-2 text-xs rounded-xl border border-slate-300 bg-white"
               >
                 <option value="confirmed">Confirmed</option>

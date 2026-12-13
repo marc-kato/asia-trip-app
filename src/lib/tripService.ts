@@ -64,7 +64,7 @@ export async function fetchTripData(useRemote: boolean): Promise<{ data: TripDat
       supabase.from('travelers').select('*').order('id'),
       supabase.from('cities').select('*').order('sort_order'),
       supabase.from('stays').select('*').order('check_in'),
-      supabase.from('itinerary_items').select('*').order('item_date').order('sort_order').order('id'),
+      supabase.from('itinerary_items').select('*').order('item_date', { ascending: true, nullsFirst: false }).order('sort_order').order('id'),
       supabase.from('flights').select('*').order('sort_order'),
       supabase.from('docs_and_lists').select('*').order('sort_order').order('id')
     ]);

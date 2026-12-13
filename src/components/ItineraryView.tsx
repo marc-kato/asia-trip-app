@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Calendar, Clock, ExternalLink, MapPin, Pencil, Plus, ThumbsUp, Trash2, User, Users, X } from 'lucide-react';
+import { Calendar, Clock, ExternalLink, MapPin, Pencil, Plus, Sparkles, ThumbsUp, Trash2, User, Users, X } from 'lucide-react';
 import type { City, ItemStatus, ItineraryItem, Traveler } from '../data/types';
 
 interface ItineraryViewProps {
@@ -53,7 +53,7 @@ export function ItineraryView({
   const [viewMode, setViewMode] = useState<ViewMode>('mine');
   const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
   const [includeGroupForPerson, setIncludeGroupForPerson] = useState<boolean>(true);
-  const [statusFilter, setStatusFilter] = useState<'all' | ItemStatus>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'anytime' | ItemStatus>('all');
 
   const travelerById = new Map(travelers.map((t) => [t.id, t]));
   const selectedPerson = selectedPersonId !== null ? travelerById.get(selectedPersonId) ?? null : null;
@@ -68,7 +68,11 @@ export function ItineraryView({
   const filtered = items
     .filter((item) => item.city_id === city.id)
     .filter((item) => {
-      if (statusFilter !== 'all' && item.status !== statusFilter) return false;
+      if (statusFilter === 'anytime') {
+        if (item.item_date !== null) return false;
+      } else if (statusFilter !== 'all' && item.status !== statusFilter) {
+        return false;
+      }
 
       // If a specific person is selected from the Person dropdown:
       if (selectedPersonId !== null) {
@@ -85,13 +89,20 @@ export function ItineraryView({
       // 'mine': All group plans + plans assigned to current traveler
       return item.scope === 'all' || matchesTraveler(item, currentTravelerId);
     })
-    .sort((a, b) => a.item_date.localeCompare(b.item_date) || a.sort_order - b.sort_order || a.id - b.id);
+    .sort((a, b) => {
+      if (a.item_date === null && b.item_date === null) return a.sort_order - b.sort_order || a.id - b.id;
+      if (a.item_date === null) return 1;
+      if (b.item_date === null) return -1;
+      return a.item_date.localeCompare(b.item_date) || a.sort_order - b.sort_order || a.id - b.id;
+    });
 
+  const UNSCHEDULED_KEY = '__unscheduled__';
   const grouped = new Map<string, ItineraryItem[]>();
   for (const item of filtered) {
-    const list = grouped.get(item.item_date) ?? [];
+    const key = item.item_date ?? UNSCHEDULED_KEY;
+    const list = grouped.get(key) ?? [];
     list.push(item);
-    grouped.set(item.item_date, list);
+    grouped.set(key, list);
   }
 
   return (
@@ -222,7 +233,7 @@ export function ItineraryView({
 
       {/* Status chips */}
       <div className="flex gap-1.5 overflow-x-auto max-w-full pb-0.5">
-        {(['all', 'confirmed', 'tentative', 'idea'] as const).map((st) => (
+        {(['all', 'confirmed', 'tentative', 'idea', 'anytime'] as const).map((st) => (
           <button
             key={st}
             type="button"
@@ -233,7 +244,7 @@ export function ItineraryView({
                 : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
             }`}
           >
-            {st === 'all' ? 'All Statuses' : st}
+            {st === 'all' ? 'All' : st === 'anytime' ? 'Anytime Ideas' : st}
           </button>
         ))}
       </div>
@@ -252,13 +263,21 @@ export function ItineraryView({
         </div>
       ) : (
         Array.from(grouped.entries()).map(([dateKey, dayItems]) => {
-          const isToday = dateKey === todayIso;
+          const isUnscheduledSection = dateKey === UNSCHEDULED_KEY;
+          const isToday = !isUnscheduledSection && dateKey === todayIso;
           return (
           <section key={dateKey} className="space-y-2">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 pt-1 flex items-center gap-2">
-              <span>
-                {formatDateHeading(dateKey)} · {city.name}
-              </span>
+              {isUnscheduledSection ? (
+                <span className="inline-flex items-center gap-1.5 text-teal-700">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Anytime Ideas · {city.name} (No Date Yet)
+                </span>
+              ) : (
+                <span>
+                  {formatDateHeading(dateKey)} · {city.name}
+                </span>
+              )}
               {isToday && (
                 <span className="px-2 py-0.5 rounded-full bg-teal-700 text-white text-[10px] font-bold tracking-wide">
                   TODAY

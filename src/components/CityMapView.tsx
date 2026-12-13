@@ -147,7 +147,7 @@ export function CityMapView({
         key: `item-${it.id}`,
         kind,
         name: it.location_name || it.title,
-        subtitle: `${it.item_date}${it.time_label ? ` · ${it.time_label}` : ''}`,
+        subtitle: `${it.item_date ?? 'Anytime Idea'}${it.time_label ? ` · ${it.time_label}` : ''}`,
         details: it.title + (it.notes ? ` — ${it.notes}` : ''),
         lat: it.lat,
         lng: it.lng

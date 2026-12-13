@@ -44,7 +44,7 @@ export interface Stay {
 export interface ItineraryItem {
   id: number;
   city_id: number;
-  item_date: string;
+  item_date: string | null;
   time_label: string | null;
   sort_order: number;
   title: string;
