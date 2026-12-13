@@ -202,14 +202,14 @@ export function AdminPasswordPanel({
                       value={passwords[t.id] ?? ''}
                       onChange={(e) => setPasswords((prev) => ({ ...prev, [t.id]: e.target.value }))}
                       placeholder="New password (min 6 chars)"
-                      className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                      className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-xl border border-slate-300 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600"
                     />
                   </div>
                   <button
                     type="button"
                     disabled={isSavingPw || (passwords[t.id] ?? '').trim().length < 6}
                     onClick={() => handleSetPassword(t)}
-                    className="px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 disabled:opacity-50"
+                    className="px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 transition disabled:bg-slate-200 disabled:text-slate-600 disabled:cursor-not-allowed"
                   >
                     {isSavingPw ? 'Saving…' : 'Set Password'}
                   </button>

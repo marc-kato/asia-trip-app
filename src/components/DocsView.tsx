@@ -190,7 +190,7 @@ export function DocsView({
               <button
                 type="submit"
                 disabled={adding || !newItem.trim()}
-                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold disabled:opacity-50"
+                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition disabled:bg-slate-200 disabled:text-slate-600 disabled:cursor-not-allowed"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add
