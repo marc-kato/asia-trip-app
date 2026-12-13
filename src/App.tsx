@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
   Building2,
@@ -74,6 +74,7 @@ export default function App() {
   const [editingItem, setEditingItem] = useState<ItineraryItem | null>(null);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [themeId, setThemeId] = useState<ThemeId>(() => getSavedTheme());
+  const lastAutoSyncRef = useRef<number>(0);
 
   const useRemote = Boolean(isSupabaseConfigured && session && !previewMode);
 
@@ -134,6 +135,35 @@ export default function App() {
       refreshData();
     }
   }, [session, hasOfflineCachedAuth, previewMode, refreshData]);
+
+  // Auto-refresh when returning to the app/tab so updates from other travelers appear automatically
+  useEffect(() => {
+    if (!useRemote) return;
+    const maybeRefresh = () => {
+      if (document.visibilityState === 'hidden' || !navigator.onLine) return;
+      const now = Date.now();
+      if (now - lastAutoSyncRef.current > 10000) {
+        lastAutoSyncRef.current = now;
+        refreshData();
+      }
+    };
+    document.addEventListener('visibilitychange', maybeRefresh);
+    window.addEventListener('focus', maybeRefresh);
+    return () => {
+      document.removeEventListener('visibilitychange', maybeRefresh);
+      window.removeEventListener('focus', maybeRefresh);
+    };
+  }, [useRemote, refreshData]);
+
+  // Also refresh when switching to Docs or Itinerary (throttled to 10s)
+  useEffect(() => {
+    if (!useRemote || !navigator.onLine) return;
+    const now = Date.now();
+    if (now - lastAutoSyncRef.current > 10000) {
+      lastAutoSyncRef.current = now;
+      refreshData();
+    }
+  }, [activeTab, useRemote, refreshData]);
 
   // Listen for online/offline events & auto-flush pending writes on reconnect
   useEffect(() => {
@@ -266,7 +296,11 @@ export default function App() {
 
   async function handleToggleDoc(doc: DocItem, targetTravelerId: number) {
     if (!tripData) return;
-    const { nextData, queued } = await toggleDocCheck(doc, targetTravelerId, tripData, useRemote);
+    const { nextData, queued, error } = await toggleDocCheck(doc, targetTravelerId, tripData, useRemote);
+    if (error) {
+      window.alert(error);
+      return;
+    }
     setTripData(nextData);
     if (queued) setPendingCount((c) => c + 1);
   }

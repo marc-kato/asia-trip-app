@@ -45,6 +45,8 @@ export function DocsView({
 
   const visas = docs.filter((d) => d.kind === 'visa');
   const shopping = docs.filter((d) => d.kind === 'shopping' && d.created_by === selectedTraveler.id);
+  const travelerById = new Map(travelers.map((t) => [t.id, t.display_name]));
+  const totalWithEmail = travelers.filter((t) => Boolean(t.email)).length || travelers.length;
 
   async function handleAddShopping(e: FormEvent) {
     e.preventDefault();
@@ -94,6 +96,9 @@ export function DocsView({
         <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden shadow-2xs">
           {visas.map((doc) => {
             const done = doc.checked_by.includes(selectedTraveler.id);
+            const completedNames = doc.checked_by
+              .map((id) => travelerById.get(id))
+              .filter(Boolean) as string[];
             return (
               <div key={doc.id} className="p-3.5 flex items-start gap-3">
                 <input
@@ -104,9 +109,19 @@ export function DocsView({
                   className="mt-1 h-4 w-4 accent-teal-700 rounded cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 />
                 <div className="min-w-0 flex-1 space-y-1">
-                  <div className={`text-sm font-semibold ${done ? 'line-through text-slate-400' : 'text-slate-900'}`}>
-                    {doc.title}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className={`text-sm font-semibold ${done ? 'line-through text-slate-400' : 'text-slate-900'}`}>
+                      {doc.title}
+                    </div>
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold shrink-0">
+                      {completedNames.length}/{totalWithEmail} done
+                    </span>
                   </div>
+                  {completedNames.length > 0 && (
+                    <div className="text-[11px] text-emerald-700 font-medium">
+                      Completed: {completedNames.join(', ')}
+                    </div>
+                  )}
                   {doc.due_date && (
                     <div className="text-xs font-medium text-amber-700">Target date: {doc.due_date}</div>
                   )}

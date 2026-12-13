@@ -302,19 +302,30 @@ export async function toggleDocCheck(
   travelerId: number,
   currentData: TripData,
   useRemote: boolean
-): Promise<{ nextData: TripData; queued: boolean }> {
-  const alreadyChecked = doc.checked_by.includes(travelerId);
-  const nextChecked = alreadyChecked
-    ? doc.checked_by.filter((id) => id !== travelerId)
-    : [...doc.checked_by, travelerId];
-
+): Promise<{ nextData: TripData; queued: boolean; error: string | null }> {
   if (useRemote && supabase && navigator.onLine && doc.id > 0) {
+    // Fetch latest checked_by from Supabase first so concurrent checks by other travelers are never overwritten
+    const { data: latestRow, error: readErr } = await supabase
+      .from('docs_and_lists')
+      .select('checked_by')
+      .eq('id', doc.id)
+      .single();
+
+    const baseChecked: number[] =
+      !readErr && Array.isArray(latestRow?.checked_by) ? (latestRow.checked_by as number[]) : doc.checked_by;
+
+    const alreadyChecked = baseChecked.includes(travelerId);
+    const nextChecked = alreadyChecked
+      ? baseChecked.filter((id) => id !== travelerId)
+      : [...baseChecked, travelerId];
+
     const { data, error } = await supabase
       .from('docs_and_lists')
       .update({ checked_by: nextChecked })
       .eq('id', doc.id)
       .select('*')
       .single();
+
     if (!error && data) {
       const nextData: TripData = {
         ...currentData,
@@ -322,9 +333,23 @@ export async function toggleDocCheck(
         lastSyncedAt: new Date().toISOString()
       };
       await saveCachedTrip(nextData);
-      return { nextData, queued: false };
+      return { nextData, queued: false, error: null };
+    }
+
+    if (error) {
+      // Surface real Supabase/RLS permission errors instead of silently pretending it saved
+      return {
+        nextData: currentData,
+        queued: false,
+        error: `Could not save check: ${error.message}`
+      };
     }
   }
+
+  const alreadyChecked = doc.checked_by.includes(travelerId);
+  const nextChecked = alreadyChecked
+    ? doc.checked_by.filter((id) => id !== travelerId)
+    : [...doc.checked_by, travelerId];
 
   if (useRemote && supabase && doc.id > 0) {
     await enqueueMutation({
@@ -342,7 +367,7 @@ export async function toggleDocCheck(
     docs: currentData.docs.map((d) => (d.id === doc.id ? { ...d, checked_by: nextChecked } : d))
   };
   await saveCachedTrip(nextData);
-  return { nextData, queued: useRemote };
+  return { nextData, queued: useRemote, error: null };
 }
 
 export async function addShoppingItem(
@@ -438,12 +463,20 @@ export async function toggleItineraryRsvp(
   currentData: TripData,
   useRemote: boolean
 ): Promise<{ nextData: TripData; queued: boolean; error: string | null }> {
-  const existing = item.rsvp_ids ?? [];
-  const nextRsvps = existing.includes(travelerId)
-    ? existing.filter((id) => id !== travelerId)
-    : [...existing, travelerId];
-
   if (useRemote && supabase && navigator.onLine && item.id > 0) {
+    const { data: latestRow, error: readErr } = await supabase
+      .from('itinerary_items')
+      .select('rsvp_ids')
+      .eq('id', item.id)
+      .single();
+
+    const baseRsvps: number[] =
+      !readErr && Array.isArray(latestRow?.rsvp_ids) ? (latestRow.rsvp_ids as number[]) : (item.rsvp_ids ?? []);
+
+    const nextRsvps = baseRsvps.includes(travelerId)
+      ? baseRsvps.filter((id) => id !== travelerId)
+      : [...baseRsvps, travelerId];
+
     const { data, error } = await supabase
       .from('itinerary_items')
       .update({ rsvp_ids: nextRsvps })
@@ -459,14 +492,21 @@ export async function toggleItineraryRsvp(
       await saveCachedTrip(nextData);
       return { nextData, queued: false, error: null };
     }
-    if (error && error.message.includes('rsvp_ids')) {
+    if (error) {
       return {
         nextData: currentData,
         queued: false,
-        error: 'Run supabase/migrations/004_itinerary_rsvps.sql in Supabase SQL Editor first to save RSVPs.'
+        error: error.message.includes('rsvp_ids')
+          ? 'Run supabase/migrations/004_itinerary_rsvps.sql in Supabase SQL Editor first to save RSVPs.'
+          : `Could not save RSVP: ${error.message}`
       };
     }
   }
+
+  const existing = item.rsvp_ids ?? [];
+  const nextRsvps = existing.includes(travelerId)
+    ? existing.filter((id) => id !== travelerId)
+    : [...existing, travelerId];
 
   if (useRemote && supabase && item.id > 0) {
     await enqueueMutation({
