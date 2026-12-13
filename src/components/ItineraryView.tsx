@@ -95,7 +95,7 @@ export function ItineraryView({
   }
 
   return (
-    <div className="space-y-3 pb-20">
+    <div className="space-y-3 pb-24 min-w-0 max-w-full">
       {/* Jump to Today Banner (shown during the trip when viewing another city) */}
       {todayCityName && todayCityName !== city.name && (
         <button
@@ -221,7 +221,7 @@ export function ItineraryView({
       )}
 
       {/* Status chips */}
-      <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+      <div className="flex gap-1.5 overflow-x-auto max-w-full pb-0.5">
         {(['all', 'confirmed', 'tentative', 'idea'] as const).map((st) => (
           <button
             key={st}
@@ -321,7 +321,7 @@ export function ItineraryView({
                     )}
                   </div>
 
-                  {item.notes && <p className="text-xs text-slate-600 leading-relaxed">{item.notes}</p>}
+                  {item.notes && <p className="text-xs text-slate-600 leading-relaxed break-words">{item.notes}</p>}
 
                   {/* 1-Tap "I'm In" RSVP Row */}
                   <div className="flex flex-wrap items-center gap-2 pt-0.5">

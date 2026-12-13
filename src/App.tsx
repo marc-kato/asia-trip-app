@@ -300,18 +300,18 @@ export default function App() {
   const todayCity = tripData.cities.find((c) => todayIso >= c.start_date && todayIso <= c.end_date) ?? null;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col max-w-lg mx-auto border-x border-slate-200/70">
+    <div className="min-h-screen w-full bg-slate-50 text-slate-900 flex flex-col max-w-lg mx-auto border-x border-slate-200/70 overflow-x-clip">
       {/* Top Sticky Header */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-4 pt-3 pb-2.5 space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h1 className="text-lg font-bold text-slate-900 leading-tight">Asia 2027</h1>
-            <p className="text-[11px] text-slate-500">
+      <header className="sticky top-0 z-30 w-full min-w-0 bg-white/95 backdrop-blur border-b border-slate-200 px-4 pt-3 pb-2.5 space-y-2.5">
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="min-w-0">
+            <h1 className="text-lg font-bold text-slate-900 leading-tight truncate">Asia 2027</h1>
+            <p className="text-[11px] text-slate-500 truncate">
               {previewMode ? 'Local Preview Mode' : `Signed in as ${currentTraveler?.display_name ?? 'Traveler'}`}
             </p>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             {previewMode && (
               <select
                 aria-label="Acting as traveler"
@@ -362,7 +362,7 @@ export default function App() {
         </div>
 
         {/* City Switcher Pills */}
-        <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+        <div className="flex gap-1.5 overflow-x-auto max-w-full pb-0.5">
           {tripData.cities.map((c) => {
             const active = c.id === activeCity.id;
             return (
@@ -387,7 +387,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 px-4 pt-3">
+      <main className="flex-1 w-full min-w-0 px-4 pt-3">
         {activeTab === 'itinerary' && currentTraveler && (
           <ItineraryView
             city={activeCity}
@@ -455,7 +455,10 @@ export default function App() {
       </main>
 
       {/* Bottom Tab Navigation */}
-      <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-lg bg-white/95 backdrop-blur border-t border-slate-200 px-2 py-2 grid grid-cols-4 z-30">
+      <nav
+        className="fixed bottom-0 inset-x-0 mx-auto w-full max-w-lg bg-white/95 backdrop-blur border-t border-slate-200 px-2 pt-2 grid grid-cols-4 z-30"
+        style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
+      >
         {(
           [
             ['itinerary', 'Itinerary', Calendar],

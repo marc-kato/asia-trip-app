@@ -586,7 +586,7 @@ export function CityMapView({
       : null;
 
   return (
-    <div className="space-y-3 pb-20">
+    <div className="space-y-3 pb-24 min-w-0 max-w-full">
       {/* Live In-App Navigation Banner */}
       {navigating && selectedPin && (
         <div className="bg-teal-800 text-white rounded-2xl p-4 shadow-md space-y-3">
@@ -666,8 +666,8 @@ export function CityMapView({
       {/* Filter & GPS bar (hidden while actively navigating for cleaner screen) */}
       {!navigating && (
         <>
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex gap-1.5 overflow-x-auto min-w-0 flex-1 pb-0.5">
               {(
                 [
                   ['all', 'All'],
