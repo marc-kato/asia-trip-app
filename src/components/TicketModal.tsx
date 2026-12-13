@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { CheckSquare, Ticket, Users, X } from 'lucide-react';
-import type { DocItem } from '../data/types';
+import { CheckSquare, Ticket, UserCheck, Users, X } from 'lucide-react';
+import type { DocItem, Traveler } from '../data/types';
 
 export interface TicketFormInput {
   title: string;
@@ -8,22 +8,35 @@ export interface TicketFormInput {
   url: string | null;
   notes: string | null;
   track_per_person: boolean;
+  traveler_ids: number[];
 }
 
 interface TicketModalProps {
+  travelers: Traveler[];
   editingTicket: DocItem | null;
   onClose: () => void;
   onSave: (input: TicketFormInput, editingId: number | null) => Promise<string | null>;
 }
 
-export function TicketModal({ editingTicket, onClose, onSave }: TicketModalProps) {
+export function TicketModal({ travelers, editingTicket, onClose, onSave }: TicketModalProps) {
+  const initialAssigned = editingTicket?.traveler_ids ?? [];
   const [title, setTitle] = useState(editingTicket?.title ?? '');
   const [dueDate, setDueDate] = useState(editingTicket?.due_date ?? '');
   const [url, setUrl] = useState(editingTicket?.url ?? '');
   const [notes, setNotes] = useState(editingTicket?.notes ?? '');
   const [trackPerPerson, setTrackPerPerson] = useState<boolean>(editingTicket?.track_per_person ?? true);
+  const [appliesTo, setAppliesTo] = useState<'all' | 'selected'>(initialAssigned.length > 0 ? 'selected' : 'all');
+  const [selectedIds, setSelectedIds] = useState<number[]>(
+    initialAssigned.length > 0
+      ? initialAssigned
+      : travelers.filter((t) => Boolean(t.email)).map((t) => t.id)
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  function toggleTraveler(id: number) {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -37,6 +50,11 @@ export function TicketModal({ editingTicket, onClose, onSave }: TicketModalProps
       normalizedUrl = `https://${normalizedUrl}`;
     }
 
+    if (appliesTo === 'selected' && selectedIds.length === 0) {
+      setError('Select at least one traveler, or switch to All Travelers.');
+      return;
+    }
+
     setSaving(true);
     setError(null);
     const err = await onSave(
@@ -45,7 +63,8 @@ export function TicketModal({ editingTicket, onClose, onSave }: TicketModalProps
         due_date: dueDate.trim() || null,
         url: normalizedUrl || null,
         notes: notes.trim() || null,
-        track_per_person: trackPerPerson
+        track_per_person: trackPerPerson,
+        traveler_ids: appliesTo === 'all' ? [] : selectedIds
       },
       editingTicket?.id ?? null
     );
@@ -134,6 +153,84 @@ export function TicketModal({ editingTicket, onClose, onSave }: TicketModalProps
                 ? 'Each traveler can check off when they have bought or downloaded their ticket.'
                 : 'Displays booking info & link for everyone without individual checkboxes.'}
             </p>
+          </div>
+
+          {/* Who Needs This Ticket */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-slate-700">Who Needs This Ticket?</label>
+              {appliesTo === 'selected' && (
+                <div className="flex items-center gap-2 text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds(travelers.map((t) => t.id))}
+                    className="text-teal-700 hover:underline"
+                  >
+                    Select all
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds([])}
+                    className="text-slate-500 hover:underline"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setAppliesTo('all')}
+                className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border text-xs font-semibold transition ${
+                  appliesTo === 'all'
+                    ? 'bg-teal-700 text-white border-teal-700'
+                    : 'bg-white text-slate-700 border-slate-200'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5 shrink-0" />
+                All Travelers
+              </button>
+              <button
+                type="button"
+                onClick={() => setAppliesTo('selected')}
+                className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border text-xs font-semibold transition ${
+                  appliesTo === 'selected'
+                    ? 'bg-indigo-600 text-white border-indigo-600'
+                    : 'bg-white text-slate-700 border-slate-200'
+                }`}
+              >
+                <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                Select Travelers
+              </button>
+            </div>
+
+            {appliesTo === 'selected' && (
+              <div className="space-y-1.5 pt-0.5">
+                <p className="text-[11px] text-slate-500">
+                  Tap to include/exclude travelers (excluded travelers won&apos;t be counted or asked to check off):
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {travelers.map((t) => {
+                    const checked = selectedIds.includes(t.id);
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => toggleTraveler(t.id)}
+                        className={`px-2.5 py-1 rounded-full text-xs font-medium border transition ${
+                          checked
+                            ? 'bg-indigo-600 text-white border-indigo-600'
+                            : 'bg-white text-slate-600 border-slate-200'
+                        }`}
+                      >
+                        {t.display_name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="space-y-1">

@@ -92,6 +92,7 @@ export interface DocItem {
   url: string | null;
   notes: string | null;
   track_per_person?: boolean;
+  traveler_ids?: number[];
   checked_by: number[];
   sort_order: number;
   created_by: number | null;

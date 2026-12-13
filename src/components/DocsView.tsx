@@ -212,13 +212,26 @@ export function DocsView({
           ) : (
             tickets.map((doc) => {
               const tracksPerPerson = doc.track_per_person ?? true;
-              const done = tracksPerPerson && doc.checked_by.includes(selectedTraveler.id);
-              const completedNames = doc.checked_by
+              const assignedIds = doc.traveler_ids ?? [];
+              const appliesToAll = assignedIds.length === 0;
+              const appliesToSelected = appliesToAll || assignedIds.includes(selectedTraveler.id);
+              const assignedNames = assignedIds
+                .map((id) => travelerById.get(id))
+                .filter(Boolean) as string[];
+              const requiredTotal = appliesToAll ? totalWithEmail : assignedIds.length;
+              const relevantCheckedIds = appliesToAll
+                ? doc.checked_by
+                : doc.checked_by.filter((id) => assignedIds.includes(id));
+              const done = tracksPerPerson && appliesToSelected && doc.checked_by.includes(selectedTraveler.id);
+              const completedNames = relevantCheckedIds
                 .map((id) => travelerById.get(id))
                 .filter(Boolean) as string[];
               return (
-                <div key={doc.id} className="p-3.5 flex items-start gap-3">
-                  {tracksPerPerson && (
+                <div
+                  key={doc.id}
+                  className={`p-3.5 flex items-start gap-3 ${!appliesToSelected ? 'bg-slate-50/70' : ''}`}
+                >
+                  {tracksPerPerson && appliesToSelected && (
                     <input
                       type="checkbox"
                       checked={done}
@@ -231,15 +244,23 @@ export function DocsView({
                     <div className="flex items-start justify-between gap-2">
                       <div
                         className={`text-sm font-semibold ${
-                          done ? 'line-through text-slate-400' : 'text-slate-900'
+                          done
+                            ? 'line-through text-slate-400'
+                            : !appliesToSelected
+                              ? 'text-slate-500'
+                              : 'text-slate-900'
                         }`}
                       >
                         {doc.title}
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
-                        {tracksPerPerson ? (
+                        {!appliesToSelected ? (
+                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 font-medium">
+                            Not needed
+                          </span>
+                        ) : tracksPerPerson ? (
                           <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">
-                            {completedNames.length}/{totalWithEmail} done
+                            {completedNames.length}/{requiredTotal} done
                           </span>
                         ) : (
                           <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-semibold">
@@ -271,6 +292,11 @@ export function DocsView({
                         )}
                       </div>
                     </div>
+                    {!appliesToAll && assignedNames.length > 0 && (
+                      <div className="text-[11px] text-indigo-700 font-medium">
+                        For: {assignedNames.join(', ')}
+                      </div>
+                    )}
                     {tracksPerPerson && completedNames.length > 0 && (
                       <div className="text-[11px] text-emerald-700 font-medium">
                         Completed: {completedNames.join(', ')}
@@ -390,6 +416,7 @@ export function DocsView({
 
       {ticketModalOpen && (
         <TicketModal
+          travelers={travelers}
           editingTicket={editingTicket}
           onClose={() => {
             setTicketModalOpen(false);

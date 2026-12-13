@@ -523,6 +523,7 @@ export interface SaveTicketInput {
   url: string | null;
   notes: string | null;
   track_per_person: boolean;
+  traveler_ids: number[];
 }
 
 export async function saveTicketDoc(
@@ -540,7 +541,8 @@ export async function saveTicketDoc(
       due_date: input.due_date,
       url: input.url,
       notes: input.notes,
-      track_per_person: input.track_per_person
+      track_per_person: input.track_per_person,
+      traveler_ids: input.traveler_ids
     };
 
     if (useRemote && supabase && navigator.onLine && editingId > 0) {
@@ -563,7 +565,7 @@ export async function saveTicketDoc(
         return {
           nextData: currentData,
           queued: false,
-          error: `Could not update ticket (${error.message}). Make sure 008_tickets_kind.sql was run in Supabase.`
+          error: `Could not update ticket (${error.message}). Make sure 008 & 009 SQL migrations were run in Supabase.`
         };
       }
     }
@@ -595,6 +597,7 @@ export async function saveTicketDoc(
     url: input.url,
     notes: input.notes,
     track_per_person: input.track_per_person,
+    traveler_ids: input.traveler_ids,
     checked_by: [],
     sort_order: 10 + currentData.docs.filter((d) => d.kind === 'ticket').length,
     created_by: travelerId
@@ -616,7 +619,7 @@ export async function saveTicketDoc(
       return {
         nextData: currentData,
         queued: false,
-        error: `Could not add ticket (${error.message}). Make sure 008_tickets_kind.sql was run in Supabase.`
+        error: `Could not add ticket (${error.message}). Make sure 008 & 009 SQL migrations were run in Supabase.`
       };
     }
   }

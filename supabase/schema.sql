@@ -120,6 +120,7 @@ create table if not exists public.docs_and_lists (
   url text,
   notes text,
   track_per_person boolean not null default true,
+  traveler_ids bigint[] not null default '{}',
   checked_by bigint[] not null default '{}',
   sort_order integer not null default 0,
   created_by bigint references public.travelers (id) on delete set null,
