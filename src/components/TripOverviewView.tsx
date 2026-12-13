@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Building2, CalendarDays, ChevronRight, Plane, Sparkles } from 'lucide-react';
 import type { City, Flight, ItineraryItem, Stay, Traveler } from '../data/types';
+import { compareItineraryItems } from '../lib/itinerarySort';
 
 interface TripOverviewViewProps {
   cities: City[];
@@ -158,7 +159,7 @@ export function TripOverviewView({
       const dayPlans = items
         .filter((it) => it.item_date === iso)
         .filter((it) => (scopeMode === 'everyone' ? true : matchesCurrentTraveler(it)))
-        .sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+        .sort(compareItineraryItems);
 
       return {
         iso,

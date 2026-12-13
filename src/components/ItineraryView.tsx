@@ -1,6 +1,24 @@
 import { useState } from 'react';
-import { Calendar, Clock, ExternalLink, MapPin, Pencil, Plus, Sparkles, ThumbsUp, Trash2, User, Users, X } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Calendar,
+  Clock,
+  ExternalLink,
+  MapPin,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Sparkles,
+  ThumbsUp,
+  Trash2,
+  User,
+  Users,
+  X
+} from 'lucide-react';
 import type { City, ItemStatus, ItineraryItem, Traveler } from '../data/types';
+import { compareItineraryItems, computeReorderedDayUpdates, isCustomSorted } from '../lib/itinerarySort';
 
 interface ItineraryViewProps {
   city: City;
@@ -15,6 +33,7 @@ interface ItineraryViewProps {
   onDeleteClick: (item: ItineraryItem) => void;
   onToggleRsvp: (item: ItineraryItem) => void;
   onOpenOnMap: (item: ItineraryItem) => void;
+  onReorderItems: (updates: Array<{ id: number; sort_order: number }>) => Promise<void>;
 }
 
 type ViewMode = 'mine' | 'individual' | 'everyone';
@@ -48,12 +67,14 @@ export function ItineraryView({
   onEditClick,
   onDeleteClick,
   onToggleRsvp,
-  onOpenOnMap
+  onOpenOnMap,
+  onReorderItems
 }: ItineraryViewProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('mine');
   const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
   const [includeGroupForPerson, setIncludeGroupForPerson] = useState<boolean>(true);
   const [statusFilter, setStatusFilter] = useState<'all' | 'anytime' | ItemStatus>('all');
+  const [reorderMode, setReorderMode] = useState(false);
 
   const travelerById = new Map(travelers.map((t) => [t.id, t]));
   const selectedPerson = selectedPersonId !== null ? travelerById.get(selectedPersonId) ?? null : null;
@@ -89,12 +110,7 @@ export function ItineraryView({
       // 'mine': All group plans + plans assigned to current traveler
       return item.scope === 'all' || matchesTraveler(item, currentTravelerId);
     })
-    .sort((a, b) => {
-      if (a.item_date === null && b.item_date === null) return a.sort_order - b.sort_order || a.id - b.id;
-      if (a.item_date === null) return 1;
-      if (b.item_date === null) return -1;
-      return a.item_date.localeCompare(b.item_date) || a.sort_order - b.sort_order || a.id - b.id;
-    });
+    .sort(compareItineraryItems);
 
   const UNSCHEDULED_KEY = '__unscheduled__';
   const grouped = new Map<string, ItineraryItem[]>();
@@ -130,15 +146,36 @@ export function ItineraryView({
             </span>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onAddClick}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 transition"
-        >
-          <Plus className="w-4 h-4" />
-          Add Plan
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setReorderMode((v) => !v)}
+            className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border text-xs font-semibold transition ${
+              reorderMode
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-white text-slate-700 border-slate-200 hover:border-teal-600'
+            }`}
+            title="Reorder plans within a day"
+          >
+            <ArrowUpDown className="w-3.5 h-3.5" />
+            {reorderMode ? 'Done' : 'Reorder'}
+          </button>
+          <button
+            type="button"
+            onClick={onAddClick}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 transition"
+          >
+            <Plus className="w-4 h-4" />
+            Add Plan
+          </button>
+        </div>
       </div>
+
+      {reorderMode && (
+        <div className="bg-teal-50 border border-teal-200 rounded-xl px-3 py-2 text-xs text-teal-800 flex items-center justify-between gap-2">
+          <span>Tap <strong>↑</strong> or <strong>↓</strong> on any card to adjust its spot in the day. Saves for everyone.</span>
+        </div>
+      )}
 
       {/* View Mode & Person Selector */}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -265,26 +302,45 @@ export function ItineraryView({
         Array.from(grouped.entries()).map(([dateKey, dayItems]) => {
           const isUnscheduledSection = dateKey === UNSCHEDULED_KEY;
           const isToday = !isUnscheduledSection && dateKey === todayIso;
+          const hasCustomOrder = dayItems.some(isCustomSorted);
           return (
           <section key={dateKey} className="space-y-2">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 pt-1 flex items-center gap-2">
-              {isUnscheduledSection ? (
-                <span className="inline-flex items-center gap-1.5 text-teal-700">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  Anytime Ideas · {city.name} (No Date Yet)
-                </span>
-              ) : (
-                <span>
-                  {formatDateHeading(dateKey)} · {city.name}
-                </span>
+            <div className="pt-1 flex items-center justify-between gap-2">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-2">
+                {isUnscheduledSection ? (
+                  <span className="inline-flex items-center gap-1.5 text-teal-700">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Anytime Ideas · {city.name} (No Date Yet)
+                  </span>
+                ) : (
+                  <span>
+                    {formatDateHeading(dateKey)} · {city.name}
+                  </span>
+                )}
+                {isToday && (
+                  <span className="px-2 py-0.5 rounded-full bg-teal-700 text-white text-[10px] font-bold tracking-wide">
+                    TODAY
+                  </span>
+                )}
+              </h2>
+              {reorderMode && !isUnscheduledSection && dayItems.length > 1 && hasCustomOrder && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const resets = dayItems
+                      .filter(isCustomSorted)
+                      .map((it) => ({ id: it.id, sort_order: 0 }));
+                    void onReorderItems(resets);
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-medium text-slate-600 hover:text-teal-700 hover:border-teal-600 transition"
+                  title="Snap this day back to chronological time order"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Sort by Time
+                </button>
               )}
-              {isToday && (
-                <span className="px-2 py-0.5 rounded-full bg-teal-700 text-white text-[10px] font-bold tracking-wide">
-                  TODAY
-                </span>
-              )}
-            </h2>
-            {dayItems.map((item) => {
+            </div>
+            {dayItems.map((item, idx) => {
               const assignedNames = item.traveler_ids
                 .map((id) => travelerById.get(id)?.display_name)
                 .filter(Boolean) as string[];
@@ -302,13 +358,43 @@ export function ItineraryView({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <h3 className="text-sm font-semibold text-slate-900 leading-snug">{item.title}</h3>
-                    <span
-                      className={`text-[11px] px-2 py-0.5 rounded-full font-medium capitalize border shrink-0 ${statusPill(
-                        item.status
-                      )}`}
-                    >
-                      {item.status}
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {reorderMode && dayItems.length > 1 && (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => {
+                              const updates = computeReorderedDayUpdates(dayItems, idx, idx - 1);
+                              void onReorderItems(updates);
+                            }}
+                            aria-label="Move plan up"
+                            className="p-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:border-teal-600 hover:text-teal-700 disabled:opacity-35 transition"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === dayItems.length - 1}
+                            onClick={() => {
+                              const updates = computeReorderedDayUpdates(dayItems, idx, idx + 1);
+                              void onReorderItems(updates);
+                            }}
+                            aria-label="Move plan down"
+                            className="p-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:border-teal-600 hover:text-teal-700 disabled:opacity-35 transition"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                      <span
+                        className={`text-[11px] px-2 py-0.5 rounded-full font-medium capitalize border shrink-0 ${statusPill(
+                          item.status
+                        )}`}
+                      >
+                        {item.status}
+                      </span>
+                    </div>
                   </div>
 
                   {/* Meta badges */}

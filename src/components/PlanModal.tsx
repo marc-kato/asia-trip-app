@@ -81,11 +81,19 @@ export function PlanModal({
     if (!title.trim()) return;
     setSaving(true);
 
+    const nextDate = isUnscheduled ? null : itemDate;
+    const nextTimeLabel = timeLabel.trim() || null;
+    const timingChanged =
+      !editingItem ||
+      editingItem.item_date !== nextDate ||
+      (editingItem.time_label ?? '').trim() !== (nextTimeLabel ?? '');
+
     const payload: NewItineraryInput = {
       city_id: cityId,
-      item_date: isUnscheduled ? null : itemDate,
-      time_label: timeLabel.trim() || null,
-      sort_order: editingItem?.sort_order ?? 10,
+      item_date: nextDate,
+      time_label: nextTimeLabel,
+      // 0 = auto-sort chronologically by time_label; keep custom order if time/date didn't change
+      sort_order: timingChanged ? 0 : editingItem.sort_order,
       title: title.trim(),
       category,
       status,

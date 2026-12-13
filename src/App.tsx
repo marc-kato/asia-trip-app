@@ -18,6 +18,7 @@ import {
   addCity,
   addItineraryItem,
   addShoppingItem,
+  batchUpdateItinerarySortOrder,
   clearCheckIn,
   deleteItineraryItem,
   deleteShoppingItem,
@@ -277,6 +278,13 @@ export default function App() {
     if (!tripData) return;
     if (!window.confirm(`Delete "${item.title}"?`)) return;
     const { nextData, queued } = await deleteItineraryItem(item.id, tripData, useRemote);
+    setTripData(nextData);
+    if (queued) setPendingCount((c) => c + 1);
+  }
+
+  async function handleReorderItinerary(updates: Array<{ id: number; sort_order: number }>) {
+    if (!tripData || updates.length === 0) return;
+    const { nextData, queued } = await batchUpdateItinerarySortOrder(updates, tripData, useRemote);
     setTripData(nextData);
     if (queued) setPendingCount((c) => c + 1);
   }
@@ -577,6 +585,7 @@ export default function App() {
                 setFocusedPinKey(`item-${item.id}`);
                 setActiveTab('map');
               }}
+              onReorderItems={handleReorderItinerary}
             />
           )
         )}

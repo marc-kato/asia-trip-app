@@ -202,6 +202,57 @@ export async function updateItineraryItem(
   return { nextData, queued: useRemote };
 }
 
+export async function batchUpdateItinerarySortOrder(
+  updates: Array<{ id: number; sort_order: number }>,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; queued: boolean }> {
+  if (updates.length === 0) {
+    return { nextData: currentData, queued: false };
+  }
+
+  const updateMap = new Map(updates.map((u) => [u.id, u.sort_order]));
+  const nowIso = new Date().toISOString();
+  const nextData: TripData = {
+    ...currentData,
+    itineraryItems: currentData.itineraryItems.map((it) =>
+      updateMap.has(it.id) ? { ...it, sort_order: updateMap.get(it.id)!, updated_at: nowIso } : it
+    ),
+    lastSyncedAt: nowIso
+  };
+  await saveCachedTrip(nextData);
+
+  if (useRemote && supabase && navigator.onLine) {
+    const results = await Promise.all(
+      updates
+        .filter((u) => u.id > 0)
+        .map((u) => supabase!.from('itinerary_items').update({ sort_order: u.sort_order }).eq('id', u.id))
+    );
+    const failed = results.some((r) => Boolean(r.error));
+    if (!failed) {
+      return { nextData, queued: false };
+    }
+  }
+
+  if (useRemote && supabase) {
+    for (const u of updates) {
+      if (u.id > 0) {
+        await enqueueMutation({
+          id: makeId(),
+          table: 'itinerary_items',
+          action: 'update',
+          rowId: u.id,
+          payload: { sort_order: u.sort_order },
+          createdAt: nowIso
+        });
+      }
+    }
+    return { nextData, queued: true };
+  }
+
+  return { nextData, queued: false };
+}
+
 export async function deleteItineraryItem(
   rowId: number,
   currentData: TripData,
