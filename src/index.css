@@ -116,9 +116,9 @@ html[data-theme="neon"] {
   --color-amber-900: #fef3c7;
 
   --color-indigo-50: #1e1b4b;
-  --color-indigo-200: #3730a3;
+  --color-indigo-200: #4338ca;
   --color-indigo-600: #6366f1;
-  --color-indigo-700: #a5b4fc;
+  --color-indigo-700: #c7d2fe;
   --color-indigo-900: #e0e7ff;
 
   --color-blue-50: #172554;
@@ -130,9 +130,21 @@ html[data-theme="neon"] {
   --color-red-600: #f87171;
 }
 
-/* Keep explicit white text crisp on colored buttons/banners in Dark Mode */
+/* Dark Mode high-contrast text overrides:
+   Keep solid bg-teal-700/800 buttons rich for white text, while making teal text/icons bright cyan
+   so active tabs, "All Travelers" tags, guest bubbles, and links pop cleanly on dark surfaces. */
 html[data-theme="neon"] .text-white {
   color: #ffffff;
+}
+
+html[data-theme="neon"] .text-teal-700,
+html[data-theme="neon"] .text-teal-800 {
+  color: #67e8f9;
+}
+
+html[data-theme="neon"] .text-teal-900,
+html[data-theme="neon"] .text-teal-950 {
+  color: #ecfeff;
 }
 
 html[data-theme="neon"] .bg-slate-900 {
