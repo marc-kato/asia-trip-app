@@ -729,25 +729,6 @@ export function CityMapView({
           </div>
 
           {cacheLabel && <p className="text-[11px] text-teal-700 font-medium px-1">{cacheLabel}</p>}
-
-          {/* Starting Point Selector for Distances & Directions */}
-          <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
-            <span className="text-slate-500 font-medium shrink-0">From:</span>
-            <select
-              aria-label="Starting point for distances and directions"
-              value={originKey}
-              onChange={(e) => setOriginKey(e.target.value)}
-              className="flex-1 min-w-0 bg-transparent font-semibold text-slate-800 text-xs focus:outline-none truncate"
-            >
-              <option value="auto">Auto ({defaultOrigin.name})</option>
-              {gpsCoords && <option value="gps">My Live GPS Location</option>}
-              {pins.map((p) => (
-                <option key={p.key} value={p.key}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
         </>
       )}
 
@@ -787,6 +768,27 @@ export function CityMapView({
           </button>
         )}
       </div>
+
+      {/* Starting Point Selector for Distances & Directions (under the map) */}
+      {!navigating && (
+        <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
+          <span className="text-slate-500 font-medium shrink-0">From:</span>
+          <select
+            aria-label="Starting point for distances and directions"
+            value={originKey}
+            onChange={(e) => setOriginKey(e.target.value)}
+            className="flex-1 min-w-0 bg-transparent font-semibold text-slate-800 text-xs focus:outline-none truncate"
+          >
+            <option value="auto">Auto ({defaultOrigin.name})</option>
+            {gpsCoords && <option value="gps">My Live GPS Location</option>}
+            {pins.map((p) => (
+              <option key={p.key} value={p.key}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {/* Selected Pin Card + In-App Directions & Start Navigation */}
       {selectedPin && (
