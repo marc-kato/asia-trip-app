@@ -50,6 +50,7 @@ export function DocsView({
   const [newItem, setNewItem] = useState('');
   const [adding, setAdding] = useState(false);
   const [ticketModalOpen, setTicketModalOpen] = useState(false);
+  const [modalKind, setModalKind] = useState<'visa' | 'ticket'>('ticket');
   const [editingTicket, setEditingTicket] = useState<DocItem | null>(null);
 
   // Keep default synced if signed-in traveler changes (e.g. Preview Mode switcher)
@@ -120,36 +121,112 @@ export function DocsView({
             <FileCheck2 className="w-4 h-4 text-teal-700" />
             Visas &amp; Entry Cards ({selectedTraveler.display_name})
           </h2>
-          {!canEditSelectedVisas && (
-            <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 font-medium">
-              View only
-            </span>
-          )}
+          <div className="flex items-center gap-1.5">
+            {!canEditSelectedVisas && (
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 font-medium">
+                View only
+              </span>
+            )}
+            {canManageTickets && (
+              <button
+                type="button"
+                onClick={() => {
+                  setModalKind('visa');
+                  setEditingTicket(null);
+                  setTicketModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold transition"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add Visa
+              </button>
+            )}
+          </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden shadow-2xs">
           {visas.map((doc) => {
-            const done = doc.checked_by.includes(selectedTraveler.id);
-            const completedNames = doc.checked_by
+            const assignedIds = doc.traveler_ids ?? [];
+            const appliesToAll = assignedIds.length === 0;
+            const appliesToSelected = appliesToAll || assignedIds.includes(selectedTraveler.id);
+            const assignedNames = assignedIds
+              .map((id) => travelerById.get(id))
+              .filter(Boolean) as string[];
+            const requiredTotal = appliesToAll ? totalWithEmail : assignedIds.length;
+            const relevantCheckedIds = appliesToAll
+              ? doc.checked_by
+              : doc.checked_by.filter((id) => assignedIds.includes(id));
+            const done = appliesToSelected && doc.checked_by.includes(selectedTraveler.id);
+            const completedNames = relevantCheckedIds
               .map((id) => travelerById.get(id))
               .filter(Boolean) as string[];
             return (
-              <div key={doc.id} className="p-3.5 flex items-start gap-3">
-                <input
-                  type="checkbox"
-                  checked={done}
-                  disabled={!canEditSelectedVisas}
-                  onChange={() => onToggleDoc(doc, selectedTraveler.id)}
-                  className="mt-1 h-4 w-4 accent-teal-700 rounded cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-                />
+              <div
+                key={doc.id}
+                className={`p-3.5 flex items-start gap-3 ${!appliesToSelected ? 'bg-slate-50/70' : ''}`}
+              >
+                {appliesToSelected && (
+                  <input
+                    type="checkbox"
+                    checked={done}
+                    disabled={!canEditSelectedVisas}
+                    onChange={() => onToggleDoc(doc, selectedTraveler.id)}
+                    className="mt-1 h-4 w-4 accent-teal-700 rounded cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shrink-0"
+                  />
+                )}
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-start justify-between gap-2">
-                    <div className={`text-sm font-semibold ${done ? 'line-through text-slate-400' : 'text-slate-900'}`}>
+                    <div
+                      className={`text-sm font-semibold ${
+                        done
+                          ? 'line-through text-slate-400'
+                          : !appliesToSelected
+                            ? 'text-slate-500'
+                            : 'text-slate-900'
+                      }`}
+                    >
                       {doc.title}
                     </div>
-                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold shrink-0">
-                      {completedNames.length}/{totalWithEmail} done
-                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {!appliesToSelected ? (
+                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 font-medium">
+                          Not needed
+                        </span>
+                      ) : (
+                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">
+                          {completedNames.length}/{requiredTotal} done
+                        </span>
+                      )}
+                      {canManageTickets && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModalKind('visa');
+                              setEditingTicket(doc);
+                              setTicketModalOpen(true);
+                            }}
+                            aria-label={`Edit ${doc.title}`}
+                            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteTicket(doc)}
+                            aria-label={`Delete ${doc.title}`}
+                            className="p-1 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
+                  {!appliesToAll && assignedNames.length > 0 && (
+                    <div className="text-[11px] text-indigo-700 font-medium">
+                      For: {assignedNames.join(', ')}
+                    </div>
+                  )}
                   {completedNames.length > 0 && (
                     <div className="text-[11px] text-emerald-700 font-medium">
                       Completed: {completedNames.join(', ')}
@@ -188,6 +265,7 @@ export function DocsView({
             <button
               type="button"
               onClick={() => {
+                setModalKind('ticket');
                 setEditingTicket(null);
                 setTicketModalOpen(true);
               }}
@@ -272,6 +350,7 @@ export function DocsView({
                             <button
                               type="button"
                               onClick={() => {
+                                setModalKind('ticket');
                                 setEditingTicket(doc);
                                 setTicketModalOpen(true);
                               }}
@@ -416,6 +495,7 @@ export function DocsView({
 
       {ticketModalOpen && (
         <TicketModal
+          kind={modalKind}
           travelers={travelers}
           editingTicket={editingTicket}
           onClose={() => {

@@ -358,7 +358,7 @@ export default function App() {
 
   async function handleDeleteTicket(doc: DocItem) {
     if (!tripData) return;
-    if (!window.confirm(`Delete ticket "${doc.title}"?`)) return;
+    if (!window.confirm(`Delete "${doc.title}"?`)) return;
     const { nextData, queued } = await deleteShoppingItem(doc.id, tripData, useRemote);
     setTripData(nextData);
     if (queued) setPendingCount((c) => c + 1);

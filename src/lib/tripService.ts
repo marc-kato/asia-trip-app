@@ -518,6 +518,7 @@ export async function deleteShoppingItem(
 }
 
 export interface SaveTicketInput {
+  kind: 'visa' | 'ticket';
   title: string;
   due_date: string | null;
   url: string | null;
@@ -590,7 +591,7 @@ export async function saveTicketDoc(
   }
 
   const newDoc: NewDocInput = {
-    kind: 'ticket',
+    kind: input.kind,
     city_id: null,
     title: input.title,
     due_date: input.due_date,
@@ -599,7 +600,7 @@ export async function saveTicketDoc(
     track_per_person: input.track_per_person,
     traveler_ids: input.traveler_ids,
     checked_by: [],
-    sort_order: 10 + currentData.docs.filter((d) => d.kind === 'ticket').length,
+    sort_order: 10 + currentData.docs.filter((d) => d.kind === input.kind).length,
     created_by: travelerId
   };
   const tempId = -Date.now();
