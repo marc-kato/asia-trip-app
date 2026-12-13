@@ -26,6 +26,7 @@ import {
   flushPendingMutations,
   saveFlight,
   saveStay,
+  saveTicketDoc,
   toggleDocCheck,
   toggleItineraryRsvp,
   updateCheckInStatus,
@@ -36,6 +37,7 @@ import {
   type NewFlightInput,
   type NewItineraryInput,
   type NewStayInput,
+  type SaveTicketInput,
   type UpsertCheckInInput
 } from './lib/tripService';
 import type { TripData } from './data/fallbackSeed';
@@ -339,6 +341,29 @@ export default function App() {
     if (queued) setPendingCount((c) => c + 1);
   }
 
+  async function handleSaveTicket(input: SaveTicketInput, editingId: number | null): Promise<string | null> {
+    if (!tripData || !currentTraveler) return 'Trip data not loaded.';
+    const { nextData, queued, error } = await saveTicketDoc(
+      input,
+      editingId,
+      currentTraveler.id,
+      tripData,
+      useRemote
+    );
+    if (error) return error;
+    setTripData(nextData);
+    if (queued) setPendingCount((c) => c + 1);
+    return null;
+  }
+
+  async function handleDeleteTicket(doc: DocItem) {
+    if (!tripData) return;
+    if (!window.confirm(`Delete ticket "${doc.title}"?`)) return;
+    const { nextData, queued } = await deleteShoppingItem(doc.id, tripData, useRemote);
+    setTripData(nextData);
+    if (queued) setPendingCount((c) => c + 1);
+  }
+
   async function handleChangeTravelerRole(travelerId: number, role: TravelerRole): Promise<string | null> {
     if (!tripData) return 'Trip data not loaded.';
     const { nextData, error } = await updateTravelerRole(travelerId, role, tripData, useRemote);
@@ -627,6 +652,8 @@ export default function App() {
             useRemote={useRemote}
             isOnline={isOnline}
             onToggleDoc={handleToggleDoc}
+            onSaveTicket={handleSaveTicket}
+            onDeleteTicket={handleDeleteTicket}
             onAddShopping={handleAddShopping}
             onDeleteShopping={handleDeleteShopping}
             onChangeTravelerRole={handleChangeTravelerRole}

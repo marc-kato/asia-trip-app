@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ExternalLink, FileCheck2, Plus, ShoppingBag, Trash2, User } from 'lucide-react';
+import { ExternalLink, FileCheck2, Pencil, Plus, ShoppingBag, Ticket, Trash2, User } from 'lucide-react';
 import type { City, DocItem, Traveler, TravelerRole } from '../data/types';
 import { AdminPasswordPanel } from './AdminPasswordPanel';
 import { CurrencyConverter } from './CurrencyConverter';
+import { TicketModal, type TicketFormInput } from './TicketModal';
 
 interface DocsViewProps {
   city: City;
@@ -12,9 +13,23 @@ interface DocsViewProps {
   useRemote: boolean;
   isOnline: boolean;
   onToggleDoc: (doc: DocItem, targetTravelerId: number) => Promise<void>;
+  onSaveTicket: (input: TicketFormInput, editingId: number | null) => Promise<string | null>;
+  onDeleteTicket: (doc: DocItem) => Promise<void>;
   onAddShopping: (title: string, targetTravelerId: number) => Promise<void>;
   onDeleteShopping: (doc: DocItem) => Promise<void>;
   onChangeTravelerRole: (travelerId: number, role: TravelerRole) => Promise<string | null>;
+}
+
+function formatTicketDate(isoDate: string): string {
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDate;
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  return dt.toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC'
+  });
 }
 
 export function DocsView({
@@ -25,6 +40,8 @@ export function DocsView({
   useRemote,
   isOnline,
   onToggleDoc,
+  onSaveTicket,
+  onDeleteTicket,
   onAddShopping,
   onDeleteShopping,
   onChangeTravelerRole
@@ -32,6 +49,8 @@ export function DocsView({
   const [selectedTravelerId, setSelectedTravelerId] = useState<number>(currentTraveler.id);
   const [newItem, setNewItem] = useState('');
   const [adding, setAdding] = useState(false);
+  const [ticketModalOpen, setTicketModalOpen] = useState(false);
+  const [editingTicket, setEditingTicket] = useState<DocItem | null>(null);
 
   // Keep default synced if signed-in traveler changes (e.g. Preview Mode switcher)
   useEffect(() => {
@@ -42,8 +61,22 @@ export function DocsView({
   const isOwnList = selectedTraveler.id === currentTraveler.id;
   const canEditSelectedShopping = isOwnList || currentTraveler.role === 'admin';
   const canEditSelectedVisas = isOwnList || currentTraveler.role === 'admin';
+  const canManageTickets = currentTraveler.role === 'admin' || currentTraveler.role === 'editor';
 
   const visas = docs.filter((d) => d.kind === 'visa');
+  const tickets = docs
+    .filter((d) => d.kind === 'ticket')
+    .sort((a, b) => {
+      if (a.due_date && b.due_date) {
+        const cmp = a.due_date.localeCompare(b.due_date);
+        if (cmp !== 0) return cmp;
+      } else if (a.due_date) {
+        return -1;
+      } else if (b.due_date) {
+        return 1;
+      }
+      return a.sort_order - b.sort_order || a.id - b.id;
+    });
   const shopping = docs.filter((d) => d.kind === 'shopping' && d.created_by === selectedTraveler.id);
   const travelerById = new Map(travelers.map((t) => [t.id, t.display_name]));
   const totalWithEmail = travelers.filter((t) => Boolean(t.email)).length || travelers.length;
@@ -144,6 +177,132 @@ export function DocsView({
         </div>
       </section>
 
+      {/* Tickets & Passes (Bus, Ferry, Train, Attractions) */}
+      <section className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+            <Ticket className="w-4 h-4 text-teal-700" />
+            Tickets &amp; Passes
+          </h2>
+          {canManageTickets && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingTicket(null);
+                setTicketModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold transition"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add Ticket
+            </button>
+          )}
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden shadow-2xs">
+          {tickets.length === 0 ? (
+            <div className="p-4 text-xs text-slate-500 text-center space-y-1">
+              <p>No transit or attraction tickets added yet.</p>
+              {canManageTickets && (
+                <p className="text-[11px] text-slate-400">
+                  Tap <strong>+ Add Ticket</strong> for bus, ferry, train, or attraction passes.
+                </p>
+              )}
+            </div>
+          ) : (
+            tickets.map((doc) => {
+              const tracksPerPerson = doc.track_per_person ?? true;
+              const done = tracksPerPerson && doc.checked_by.includes(selectedTraveler.id);
+              const completedNames = doc.checked_by
+                .map((id) => travelerById.get(id))
+                .filter(Boolean) as string[];
+              return (
+                <div key={doc.id} className="p-3.5 flex items-start gap-3">
+                  {tracksPerPerson && (
+                    <input
+                      type="checkbox"
+                      checked={done}
+                      disabled={!canEditSelectedVisas}
+                      onChange={() => onToggleDoc(doc, selectedTraveler.id)}
+                      className="mt-1 h-4 w-4 accent-teal-700 rounded cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shrink-0"
+                    />
+                  )}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <div
+                        className={`text-sm font-semibold ${
+                          done ? 'line-through text-slate-400' : 'text-slate-900'
+                        }`}
+                      >
+                        {doc.title}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {tracksPerPerson ? (
+                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">
+                            {completedNames.length}/{totalWithEmail} done
+                          </span>
+                        ) : (
+                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-semibold">
+                            Group ticket
+                          </span>
+                        )}
+                        {canManageTickets && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingTicket(doc);
+                                setTicketModalOpen(true);
+                              }}
+                              aria-label={`Edit ${doc.title}`}
+                              className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteTicket(doc)}
+                              aria-label={`Delete ${doc.title}`}
+                              className="p-1 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    {tracksPerPerson && completedNames.length > 0 && (
+                      <div className="text-[11px] text-emerald-700 font-medium">
+                        Completed: {completedNames.join(', ')}
+                      </div>
+                    )}
+                    {doc.due_date && (
+                      <div className="text-xs font-medium text-amber-700">
+                        Date: {formatTicketDate(doc.due_date)}
+                      </div>
+                    )}
+                    {doc.notes && (
+                      <p className="text-xs text-slate-500 leading-relaxed whitespace-pre-line">{doc.notes}</p>
+                    )}
+                    {doc.url && (
+                      <a
+                        href={doc.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline pt-0.5"
+                      >
+                        Open Ticket / Booking Link
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </section>
+
       {/* Personal Shopping List (Switchable by Person) */}
       <section className="space-y-2">
         <div className="flex items-center justify-between gap-2">
@@ -226,6 +385,17 @@ export function DocsView({
           useRemote={useRemote}
           isOnline={isOnline}
           onChangeRole={onChangeTravelerRole}
+        />
+      )}
+
+      {ticketModalOpen && (
+        <TicketModal
+          editingTicket={editingTicket}
+          onClose={() => {
+            setTicketModalOpen(false);
+            setEditingTicket(null);
+          }}
+          onSave={onSaveTicket}
         />
       )}
     </div>

@@ -113,12 +113,13 @@ create index if not exists flights_created_by_idx on public.flights (created_by)
 
 create table if not exists public.docs_and_lists (
   id bigint generated always as identity primary key,
-  kind text not null check (kind in ('visa', 'shopping', 'note')),
+  kind text not null check (kind in ('visa', 'shopping', 'ticket', 'note')),
   city_id bigint references public.cities (id) on delete set null,
   title text not null,
   due_date date,
   url text,
   notes text,
+  track_per_person boolean not null default true,
   checked_by bigint[] not null default '{}',
   sort_order integer not null default 0,
   created_by bigint references public.travelers (id) on delete set null,

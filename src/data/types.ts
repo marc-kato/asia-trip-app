@@ -2,7 +2,7 @@ export type TravelerRole = 'admin' | 'editor' | 'viewer';
 export type ItemCategory = 'transit' | 'food' | 'bars' | 'sight' | 'special' | 'activity';
 export type ItemStatus = 'confirmed' | 'tentative' | 'idea';
 export type ItemScope = 'all' | 'individual';
-export type DocKind = 'visa' | 'shopping' | 'note';
+export type DocKind = 'visa' | 'shopping' | 'ticket' | 'note';
 
 export interface Traveler {
   id: number;
@@ -91,6 +91,7 @@ export interface DocItem {
   due_date: string | null;
   url: string | null;
   notes: string | null;
+  track_per_person?: boolean;
   checked_by: number[];
   sort_order: number;
   created_by: number | null;

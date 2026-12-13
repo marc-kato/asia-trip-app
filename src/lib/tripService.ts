@@ -517,6 +517,129 @@ export async function deleteShoppingItem(
   return { nextData, queued: useRemote };
 }
 
+export interface SaveTicketInput {
+  title: string;
+  due_date: string | null;
+  url: string | null;
+  notes: string | null;
+  track_per_person: boolean;
+}
+
+export async function saveTicketDoc(
+  input: SaveTicketInput,
+  editingId: number | null,
+  travelerId: number,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; queued: boolean; error: string | null }> {
+  const existing = editingId !== null ? currentData.docs.find((d) => d.id === editingId) ?? null : null;
+
+  if (editingId !== null && existing) {
+    const patch = {
+      title: input.title,
+      due_date: input.due_date,
+      url: input.url,
+      notes: input.notes,
+      track_per_person: input.track_per_person
+    };
+
+    if (useRemote && supabase && navigator.onLine && editingId > 0) {
+      const { data, error } = await supabase
+        .from('docs_and_lists')
+        .update(patch)
+        .eq('id', editingId)
+        .select('*')
+        .single();
+      if (!error && data) {
+        const nextData: TripData = {
+          ...currentData,
+          docs: currentData.docs.map((d) => (d.id === editingId ? (data as DocItem) : d)),
+          lastSyncedAt: new Date().toISOString()
+        };
+        await saveCachedTrip(nextData);
+        return { nextData, queued: false, error: null };
+      }
+      if (error) {
+        return {
+          nextData: currentData,
+          queued: false,
+          error: `Could not update ticket (${error.message}). Make sure 008_tickets_kind.sql was run in Supabase.`
+        };
+      }
+    }
+
+    if (useRemote && supabase && editingId > 0) {
+      await enqueueMutation({
+        id: makeId(),
+        table: 'docs_and_lists',
+        action: 'update',
+        rowId: editingId,
+        payload: patch as Record<string, unknown>,
+        createdAt: new Date().toISOString()
+      });
+    }
+
+    const nextData: TripData = {
+      ...currentData,
+      docs: currentData.docs.map((d) => (d.id === editingId ? { ...d, ...patch } : d))
+    };
+    await saveCachedTrip(nextData);
+    return { nextData, queued: useRemote, error: null };
+  }
+
+  const newDoc: NewDocInput = {
+    kind: 'ticket',
+    city_id: null,
+    title: input.title,
+    due_date: input.due_date,
+    url: input.url,
+    notes: input.notes,
+    track_per_person: input.track_per_person,
+    checked_by: [],
+    sort_order: 10 + currentData.docs.filter((d) => d.kind === 'ticket').length,
+    created_by: travelerId
+  };
+  const tempId = -Date.now();
+
+  if (useRemote && supabase && navigator.onLine) {
+    const { data, error } = await supabase.from('docs_and_lists').insert(newDoc).select('*').single();
+    if (!error && data) {
+      const nextData: TripData = {
+        ...currentData,
+        docs: [...currentData.docs, data as DocItem],
+        lastSyncedAt: new Date().toISOString()
+      };
+      await saveCachedTrip(nextData);
+      return { nextData, queued: false, error: null };
+    }
+    if (error) {
+      return {
+        nextData: currentData,
+        queued: false,
+        error: `Could not add ticket (${error.message}). Make sure 008_tickets_kind.sql was run in Supabase.`
+      };
+    }
+  }
+
+  if (useRemote && supabase) {
+    await enqueueMutation({
+      id: makeId(),
+      table: 'docs_and_lists',
+      action: 'insert',
+      payload: newDoc as unknown as Record<string, unknown>,
+      tempId,
+      createdAt: new Date().toISOString()
+    });
+  }
+
+  const nextData: TripData = {
+    ...currentData,
+    docs: [...currentData.docs, { ...newDoc, id: tempId }]
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, queued: useRemote, error: null };
+}
+
 export async function toggleItineraryRsvp(
   item: ItineraryItem,
   travelerId: number,
