@@ -144,7 +144,7 @@ export default function App() {
     const maybeRefresh = () => {
       if (document.visibilityState === 'hidden' || !navigator.onLine) return;
       const now = Date.now();
-      if (now - lastAutoSyncRef.current > 30000) {
+      if (now - lastAutoSyncRef.current > 10000) {
         lastAutoSyncRef.current = now;
         refreshData();
       }
@@ -157,11 +157,11 @@ export default function App() {
     };
   }, [useRemote, refreshData]);
 
-  // Also refresh when switching tabs (throttled to 30s)
+  // Also refresh when switching tabs (throttled to 10s)
   useEffect(() => {
     if (!useRemote || !navigator.onLine) return;
     const now = Date.now();
-    if (now - lastAutoSyncRef.current > 30000) {
+    if (now - lastAutoSyncRef.current > 10000) {
       lastAutoSyncRef.current = now;
       refreshData();
     }
