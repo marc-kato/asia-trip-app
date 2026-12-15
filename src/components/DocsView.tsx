@@ -290,10 +290,18 @@ export function DocsView({
           ) : (
             tickets.map((doc) => {
               const tracksPerPerson = doc.track_per_person ?? true;
+              const responsibleIds = doc.responsible_ids ?? [];
+              const isSharedTask = !tracksPerPerson && responsibleIds.length > 0;
               const assignedIds = doc.traveler_ids ?? [];
               const appliesToAll = assignedIds.length === 0;
-              const appliesToSelected = appliesToAll || assignedIds.includes(selectedTraveler.id);
+              const appliesToSelected =
+                appliesToAll ||
+                assignedIds.includes(selectedTraveler.id) ||
+                responsibleIds.includes(selectedTraveler.id);
               const assignedNames = assignedIds
+                .map((id) => travelerById.get(id))
+                .filter(Boolean) as string[];
+              const responsibleNames = responsibleIds
                 .map((id) => travelerById.get(id))
                 .filter(Boolean) as string[];
               const requiredTotal = appliesToAll ? totalWithEmail : assignedIds.length;
@@ -301,6 +309,13 @@ export function DocsView({
                 ? doc.checked_by
                 : doc.checked_by.filter((id) => assignedIds.includes(id));
               const done = tracksPerPerson && appliesToSelected && doc.checked_by.includes(selectedTraveler.id);
+              const sharedDone = isSharedTask && doc.checked_by.length > 0;
+              const bookedByNames = isSharedTask
+                ? (doc.checked_by.map((id) => travelerById.get(id)).filter(Boolean) as string[])
+                : [];
+              const canToggleShared =
+                isSharedTask &&
+                (responsibleIds.includes(currentTraveler.id) || currentTraveler.role === 'admin');
               const completedNames = relevantCheckedIds
                 .map((id) => travelerById.get(id))
                 .filter(Boolean) as string[];
@@ -309,6 +324,16 @@ export function DocsView({
                   key={doc.id}
                   className={`p-3.5 flex items-start gap-3 ${!appliesToSelected ? 'bg-slate-50/70' : ''}`}
                 >
+                  {isSharedTask && canToggleShared && (
+                    <input
+                      type="checkbox"
+                      checked={sharedDone}
+                      onChange={() => onToggleDoc(doc, currentTraveler.id)}
+                      aria-label={sharedDone ? `Mark ${doc.title} as pending` : `Mark ${doc.title} as booked`}
+                      title={sharedDone ? 'Mark as pending' : 'Mark as booked for everyone'}
+                      className="mt-1 h-4 w-4 accent-emerald-600 rounded cursor-pointer shrink-0"
+                    />
+                  )}
                   {tracksPerPerson && appliesToSelected && (
                     <input
                       type="checkbox"
@@ -336,6 +361,16 @@ export function DocsView({
                           <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 font-medium">
                             Not needed
                           </span>
+                        ) : isSharedTask ? (
+                          sharedDone ? (
+                            <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+                              Booked ✓
+                            </span>
+                          ) : (
+                            <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                              Pending
+                            </span>
+                          )
                         ) : tracksPerPerson ? (
                           <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">
                             {completedNames.length}/{requiredTotal} done
@@ -371,9 +406,20 @@ export function DocsView({
                         )}
                       </div>
                     </div>
+                    {isSharedTask && responsibleNames.length > 0 && (
+                      <div className="text-[11px] text-amber-800 font-medium">
+                        Responsible: {responsibleNames.join(', ')}
+                      </div>
+                    )}
+                    {isSharedTask && sharedDone && bookedByNames.length > 0 && (
+                      <div className="text-[11px] text-emerald-700 font-medium">
+                        Booked by {bookedByNames.join(', ')}
+                      </div>
+                    )}
                     {!appliesToAll && assignedNames.length > 0 && (
                       <div className="text-[11px] text-indigo-700 font-medium">
-                        For: {assignedNames.join(', ')}
+                        {isSharedTask ? `For (${assignedNames.length}): ` : 'For: '}
+                        {assignedNames.join(', ')}
                       </div>
                     )}
                     {tracksPerPerson && completedNames.length > 0 && (
@@ -497,6 +543,7 @@ export function DocsView({
         <TicketModal
           kind={modalKind}
           travelers={travelers}
+          currentTravelerId={currentTraveler.id}
           editingTicket={editingTicket}
           onClose={() => {
             setTicketModalOpen(false);

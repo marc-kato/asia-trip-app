@@ -380,6 +380,8 @@ export async function toggleDocCheck(
   currentData: TripData,
   useRemote: boolean
 ): Promise<{ nextData: TripData; queued: boolean; error: string | null }> {
+  const isSharedBooking = !doc.track_per_person && (doc.responsible_ids?.length ?? 0) > 0;
+
   if (useRemote && supabase && navigator.onLine && doc.id > 0) {
     // Fetch latest checked_by from Supabase first so concurrent checks by other travelers are never overwritten
     const { data: latestRow, error: readErr } = await supabase
@@ -391,10 +393,13 @@ export async function toggleDocCheck(
     const baseChecked: number[] =
       !readErr && Array.isArray(latestRow?.checked_by) ? (latestRow.checked_by as number[]) : doc.checked_by;
 
-    const alreadyChecked = baseChecked.includes(travelerId);
-    const nextChecked = alreadyChecked
-      ? baseChecked.filter((id) => id !== travelerId)
-      : [...baseChecked, travelerId];
+    const nextChecked = isSharedBooking
+      ? baseChecked.length > 0
+        ? []
+        : [travelerId]
+      : baseChecked.includes(travelerId)
+        ? baseChecked.filter((id) => id !== travelerId)
+        : [...baseChecked, travelerId];
 
     const { data, error } = await supabase
       .from('docs_and_lists')
@@ -423,10 +428,13 @@ export async function toggleDocCheck(
     }
   }
 
-  const alreadyChecked = doc.checked_by.includes(travelerId);
-  const nextChecked = alreadyChecked
-    ? doc.checked_by.filter((id) => id !== travelerId)
-    : [...doc.checked_by, travelerId];
+  const nextChecked = isSharedBooking
+    ? doc.checked_by.length > 0
+      ? []
+      : [travelerId]
+    : doc.checked_by.includes(travelerId)
+      ? doc.checked_by.filter((id) => id !== travelerId)
+      : [...doc.checked_by, travelerId];
 
   if (useRemote && supabase && doc.id > 0) {
     await enqueueMutation({
@@ -542,6 +550,7 @@ export interface SaveTicketInput {
   notes: string | null;
   track_per_person: boolean;
   traveler_ids: number[];
+  responsible_ids: number[];
 }
 
 export async function saveTicketDoc(
@@ -552,15 +561,18 @@ export async function saveTicketDoc(
   useRemote: boolean
 ): Promise<{ nextData: TripData; queued: boolean; error: string | null }> {
   const existing = editingId !== null ? currentData.docs.find((d) => d.id === editingId) ?? null : null;
+  const includeResponsible =
+    input.responsible_ids.length > 0 || (existing?.responsible_ids?.length ?? 0) > 0;
 
   if (editingId !== null && existing) {
-    const patch = {
+    const patch: Record<string, unknown> = {
       title: input.title,
       due_date: input.due_date,
       url: input.url,
       notes: input.notes,
       track_per_person: input.track_per_person,
-      traveler_ids: input.traveler_ids
+      traveler_ids: input.traveler_ids,
+      ...(includeResponsible ? { responsible_ids: input.responsible_ids } : {})
     };
 
     if (useRemote && supabase && navigator.onLine && editingId > 0) {
@@ -583,7 +595,9 @@ export async function saveTicketDoc(
         return {
           nextData: currentData,
           queued: false,
-          error: `Could not update ticket (${error.message}). Make sure 008 & 009 SQL migrations were run in Supabase.`
+          error: error.message.includes('responsible_ids')
+            ? 'Run supabase/migrations/013_docs_responsible_ids.sql in Supabase SQL Editor first to use Shared Task responsibility.'
+            : `Could not update booking (${error.message}). Make sure SQL migrations 008, 009 & 013 were run in Supabase.`
         };
       }
     }
@@ -594,14 +608,16 @@ export async function saveTicketDoc(
         table: 'docs_and_lists',
         action: 'update',
         rowId: editingId,
-        payload: patch as Record<string, unknown>,
+        payload: patch,
         createdAt: new Date().toISOString()
       });
     }
 
     const nextData: TripData = {
       ...currentData,
-      docs: currentData.docs.map((d) => (d.id === editingId ? { ...d, ...patch } : d))
+      docs: currentData.docs.map((d) =>
+        d.id === editingId ? { ...d, ...patch, responsible_ids: input.responsible_ids } : d
+      )
     };
     await saveCachedTrip(nextData);
     return { nextData, queued: useRemote, error: null };
@@ -616,6 +632,7 @@ export async function saveTicketDoc(
     notes: input.notes,
     track_per_person: input.track_per_person,
     traveler_ids: input.traveler_ids,
+    ...(includeResponsible ? { responsible_ids: input.responsible_ids } : {}),
     checked_by: [],
     sort_order: 10 + currentData.docs.filter((d) => d.kind === input.kind).length,
     created_by: travelerId
@@ -637,7 +654,9 @@ export async function saveTicketDoc(
       return {
         nextData: currentData,
         queued: false,
-        error: `Could not add ticket (${error.message}). Make sure 008 & 009 SQL migrations were run in Supabase.`
+        error: error.message.includes('responsible_ids')
+          ? 'Run supabase/migrations/013_docs_responsible_ids.sql in Supabase SQL Editor first to use Shared Task responsibility.'
+          : `Could not add booking (${error.message}). Make sure SQL migrations 008, 009 & 013 were run in Supabase.`
       };
     }
   }
@@ -655,7 +674,7 @@ export async function saveTicketDoc(
 
   const nextData: TripData = {
     ...currentData,
-    docs: [...currentData.docs, { ...newDoc, id: tempId }]
+    docs: [...currentData.docs, { ...newDoc, responsible_ids: input.responsible_ids, id: tempId }]
   };
   await saveCachedTrip(nextData);
   return { nextData, queued: useRemote, error: null };

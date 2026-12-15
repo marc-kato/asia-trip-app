@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { CheckSquare, FileCheck2, Ticket, UserCheck, Users, X } from 'lucide-react';
+import { CheckSquare, ClipboardCheck, FileCheck2, Ticket, UserCheck, Users, X } from 'lucide-react';
 import type { DocItem, Traveler } from '../data/types';
 
 export interface TicketFormInput {
@@ -10,25 +10,49 @@ export interface TicketFormInput {
   notes: string | null;
   track_per_person: boolean;
   traveler_ids: number[];
+  responsible_ids: number[];
 }
 
 interface TicketModalProps {
   kind: 'visa' | 'ticket';
   travelers: Traveler[];
+  currentTravelerId: number;
   editingTicket: DocItem | null;
   onClose: () => void;
   onSave: (input: TicketFormInput, editingId: number | null) => Promise<string | null>;
 }
 
-export function TicketModal({ kind, travelers, editingTicket, onClose, onSave }: TicketModalProps) {
+type TrackingMode = 'per_person' | 'shared' | 'info';
+
+export function TicketModal({
+  kind,
+  travelers,
+  currentTravelerId,
+  editingTicket,
+  onClose,
+  onSave
+}: TicketModalProps) {
   const isVisa = kind === 'visa';
   const initialAssigned = editingTicket?.traveler_ids ?? [];
+  const initialResponsible = editingTicket?.responsible_ids ?? [];
+
+  const initialMode: TrackingMode = isVisa
+    ? 'per_person'
+    : editingTicket
+      ? (editingTicket.track_per_person ?? true)
+        ? 'per_person'
+        : initialResponsible.length > 0
+          ? 'shared'
+          : 'info'
+      : 'per_person';
+
   const [title, setTitle] = useState(editingTicket?.title ?? '');
   const [dueDate, setDueDate] = useState(editingTicket?.due_date ?? '');
   const [url, setUrl] = useState(editingTicket?.url ?? '');
   const [notes, setNotes] = useState(editingTicket?.notes ?? '');
-  const [trackPerPerson, setTrackPerPerson] = useState<boolean>(
-    isVisa ? true : (editingTicket?.track_per_person ?? true)
+  const [trackingMode, setTrackingMode] = useState<TrackingMode>(initialMode);
+  const [responsibleIds, setResponsibleIds] = useState<number[]>(
+    initialResponsible.length > 0 ? initialResponsible : [currentTravelerId]
   );
   const [appliesTo, setAppliesTo] = useState<'all' | 'selected'>(initialAssigned.length > 0 ? 'selected' : 'all');
   const [selectedIds, setSelectedIds] = useState<number[]>(
@@ -43,6 +67,10 @@ export function TicketModal({ kind, travelers, editingTicket, onClose, onSave }:
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
+  function toggleResponsible(id: number) {
+    setResponsibleIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!title.trim()) {
@@ -53,6 +81,11 @@ export function TicketModal({ kind, travelers, editingTicket, onClose, onSave }:
     let normalizedUrl = url.trim();
     if (normalizedUrl && !/^https?:\/\//i.test(normalizedUrl)) {
       normalizedUrl = `https://${normalizedUrl}`;
+    }
+
+    if (!isVisa && trackingMode === 'shared' && responsibleIds.length === 0) {
+      setError('Select at least one person responsible for booking this shared task.');
+      return;
     }
 
     if (appliesTo === 'selected' && selectedIds.length === 0) {
@@ -69,8 +102,9 @@ export function TicketModal({ kind, travelers, editingTicket, onClose, onSave }:
         due_date: dueDate.trim() || null,
         url: normalizedUrl || null,
         notes: notes.trim() || null,
-        track_per_person: isVisa ? true : trackPerPerson,
-        traveler_ids: appliesTo === 'all' ? [] : selectedIds
+        track_per_person: isVisa ? true : trackingMode === 'per_person',
+        traveler_ids: appliesTo === 'all' ? [] : selectedIds,
+        responsible_ids: !isVisa && trackingMode === 'shared' ? responsibleIds : []
       },
       editingTicket?.id ?? null
     );
@@ -139,53 +173,113 @@ export function TicketModal({ kind, travelers, editingTicket, onClose, onSave }:
               type="date"
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
-              className="w-full px-3 py-2 text-base rounded-xl border border-slate-300"
+              className="block w-full min-w-0 max-w-full px-3 py-2 text-base rounded-xl border border-slate-300 bg-white"
             />
           </div>
 
-          {/* Per-person check-off vs Group ticket (tickets only; visas are always per-person) */}
+          {/* Tracking Style: Per Person vs Shared Task (1+ owners book once for group) vs Info Only */}
           {!isVisa && (
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-700">Tracking Style</label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setTrackPerPerson(true)}
-                  className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border text-xs font-semibold transition ${
-                    trackPerPerson
+                  onClick={() => setTrackingMode('per_person')}
+                  className={`flex items-center justify-center gap-1 py-2 px-2 rounded-xl border text-[11px] font-semibold transition ${
+                    trackingMode === 'per_person'
                       ? 'bg-teal-700 text-white border-teal-700'
                       : 'bg-white text-slate-700 border-slate-200'
                   }`}
                 >
                   <CheckSquare className="w-3.5 h-3.5 shrink-0" />
-                  Track Per Person
+                  Per Person
                 </button>
                 <button
                   type="button"
-                  onClick={() => setTrackPerPerson(false)}
-                  className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border text-xs font-semibold transition ${
-                    !trackPerPerson
+                  onClick={() => setTrackingMode('shared')}
+                  className={`flex items-center justify-center gap-1 py-2 px-2 rounded-xl border text-[11px] font-semibold transition ${
+                    trackingMode === 'shared'
+                      ? 'bg-amber-600 text-white border-amber-600'
+                      : 'bg-white text-slate-700 border-slate-200'
+                  }`}
+                >
+                  <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                  Shared Task
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTrackingMode('info')}
+                  className={`flex items-center justify-center gap-1 py-2 px-2 rounded-xl border text-[11px] font-semibold transition ${
+                    trackingMode === 'info'
                       ? 'bg-indigo-600 text-white border-indigo-600'
                       : 'bg-white text-slate-700 border-slate-200'
                   }`}
                 >
                   <Users className="w-3.5 h-3.5 shrink-0" />
-                  Group Info Only
+                  Info Only
                 </button>
               </div>
               <p className="text-[11px] text-slate-500">
-                {trackPerPerson
-                  ? 'Each traveler can check off when they have bought or downloaded their ticket.'
-                  : 'Displays booking info & link for everyone without individual checkboxes.'}
+                {trackingMode === 'per_person'
+                  ? 'Each included traveler checks off when they have bought or downloaded their own.'
+                  : trackingMode === 'shared'
+                    ? 'Select 1 or more people responsible to book once. Once any of them checks it off, everyone included sees Booked.'
+                    : 'Displays booking info & link for everyone included without checkboxes.'}
               </p>
             </div>
           )}
 
-          {/* Who Needs This */}
+          {/* Responsible People Picker (Shared Task mode only) */}
+          {!isVisa && trackingMode === 'shared' && (
+            <div className="space-y-2 rounded-xl bg-amber-50/70 border border-amber-200 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-amber-900">
+                  Who Shares Responsibility to Book? ({responsibleIds.length})
+                </label>
+                {responsibleIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setResponsibleIds([])}
+                    className="text-[11px] font-semibold text-amber-700 hover:underline"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-amber-800/90">
+                Any of the selected people can check this off once booked:
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {travelers.map((t) => {
+                  const active = responsibleIds.includes(t.id);
+                  return (
+                    <button
+                      key={`resp-${t.id}`}
+                      type="button"
+                      onClick={() => toggleResponsible(t.id)}
+                      className={`px-2.5 py-1 rounded-full text-xs font-medium border transition ${
+                        active
+                          ? 'bg-amber-600 text-white border-amber-600'
+                          : 'bg-white text-slate-600 border-amber-200 hover:border-amber-400'
+                      }`}
+                    >
+                      {t.display_name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Who Needs This / Who Is Included */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <label className="text-xs font-semibold text-slate-700">
-                {isVisa ? 'Who Needs This Visa / Card?' : 'Who Is Included?'}
+                {isVisa
+                  ? 'Who Needs This Visa / Card?'
+                  : trackingMode === 'shared'
+                    ? 'Who Is Using / Included in This?'
+                    : 'Who Is Included?'}
               </label>
               {appliesTo === 'selected' && (
                 <div className="flex items-center gap-2 text-[11px] font-semibold">
@@ -236,7 +330,9 @@ export function TicketModal({ kind, travelers, editingTicket, onClose, onSave }:
             {appliesTo === 'selected' && (
               <div className="space-y-1.5 pt-0.5">
                 <p className="text-[11px] text-slate-500">
-                  Tap to include/exclude travelers (excluded travelers won&apos;t be counted or asked to check off):
+                  {trackingMode === 'shared'
+                    ? 'Select everyone using this booking (e.g., all 7 riders) so it stays visible for them:'
+                    : "Tap to include/exclude travelers (excluded travelers won't be counted or asked to check off):"}
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {travelers.map((t) => {
