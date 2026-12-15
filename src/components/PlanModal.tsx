@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Car, Plane, Ship, User, Users, X } from 'lucide-react';
+import { Car, Plane, Ship, Trash2, User, Users, X } from 'lucide-react';
 import type { City, ItemCategory, ItemScope, ItemStatus, ItineraryItem, TransitMode, Traveler } from '../data/types';
 import type { NewItineraryInput } from '../lib/tripService';
 import type { PlaceResult } from '../lib/placeSearch';
@@ -8,33 +8,42 @@ import { PlaceSearchBox } from './PlaceSearchBox';
 
 interface PlanModalProps {
   cities: City[];
-  defaultCityId: number;
+  defaultCityId: number | null;
+  defaultDate?: string | null;
   travelers: Traveler[];
   currentTravelerId: number;
   editingItem: ItineraryItem | null;
   onClose: () => void;
-  onSave: (input: NewItineraryInput, editingId: number | null) => Promise<void>;
+  onSave: (input: NewItineraryInput, editingId: number | null) => Promise<string | null>;
+  onDelete?: (item: ItineraryItem) => Promise<boolean>;
 }
 
 export function PlanModal({
   cities,
   defaultCityId,
+  defaultDate = null,
   travelers,
   currentTravelerId,
   editingItem,
   onClose,
-  onSave
+  onSave,
+  onDelete
 }: PlanModalProps) {
-  const defaultCity = cities.find((c) => c.id === (editingItem?.city_id ?? defaultCityId)) ?? cities[0];
+  const initialCityId: number | null = editingItem ? editingItem.city_id : defaultCityId;
+  const initialCity = initialCityId !== null ? (cities.find((c) => c.id === initialCityId) ?? null) : null;
 
-  const [cityId, setCityId] = useState<number>(defaultCity.id);
+  const [cityId, setCityId] = useState<number | null>(initialCity ? initialCity.id : null);
   const [title, setTitle] = useState(editingItem?.title ?? '');
   const [isUnscheduled, setIsUnscheduled] = useState<boolean>(
     editingItem ? editingItem.item_date === null : false
   );
-  const [itemDate, setItemDate] = useState(editingItem?.item_date ?? defaultCity.start_date);
+  const [itemDate, setItemDate] = useState(
+    editingItem?.item_date ?? defaultDate ?? initialCity?.start_date ?? cities[0]?.start_date ?? '2027-01-04'
+  );
   const [timeLabel, setTimeLabel] = useState(editingItem?.time_label ?? '');
-  const [category, setCategory] = useState<ItemCategory>(editingItem?.category ?? 'activity');
+  const [category, setCategory] = useState<ItemCategory>(
+    editingItem?.category ?? (initialCityId === null ? 'transit' : 'activity')
+  );
   const [categoryTouched, setCategoryTouched] = useState(Boolean(editingItem));
   const [transitMode, setTransitMode] = useState<TransitMode>(
     editingItem?.transit_mode ?? inferTransitMode(editingItem?.title ?? '', editingItem?.notes)
@@ -54,18 +63,22 @@ export function PlanModal({
   const [notes, setNotes] = useState(editingItem?.notes ?? '');
   const [url, setUrl] = useState(editingItem?.url ?? '');
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
-  const selectedCity = cities.find((c) => c.id === cityId) ?? defaultCity;
+  const selectedCity = cityId !== null ? (cities.find((c) => c.id === cityId) ?? null) : null;
 
   function toggleTraveler(id: number) {
     setSelectedTravelers((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
-  function handleCityChange(nextCityId: number) {
+  function handleCityChange(nextValue: string) {
+    const nextCityId = nextValue === '' ? null : Number(nextValue);
     setCityId(nextCityId);
-    const found = cities.find((c) => c.id === nextCityId);
-    if (found && !editingItem) {
-      setItemDate(found.start_date);
+    if (nextCityId !== null && !editingItem && !defaultDate) {
+      const found = cities.find((c) => c.id === nextCityId);
+      if (found) {
+        setItemDate(found.start_date);
+      }
     }
   }
 
@@ -85,6 +98,7 @@ export function PlanModal({
     e.preventDefault();
     if (!title.trim()) return;
     setSaving(true);
+    setFormError(null);
 
     const nextDate = isUnscheduled ? null : itemDate;
     const nextTimeLabel = timeLabel.trim() || null;
@@ -113,9 +127,21 @@ export function PlanModal({
       created_by: editingItem?.created_by ?? currentTravelerId
     };
 
-    await onSave(payload, editingItem?.id ?? null);
+    const err = await onSave(payload, editingItem?.id ?? null);
     setSaving(false);
+    if (err) {
+      setFormError(err);
+      return;
+    }
     onClose();
+  }
+
+  async function handleDelete() {
+    if (!editingItem || !onDelete) return;
+    const deleted = await onDelete(editingItem);
+    if (deleted) {
+      onClose();
+    }
   }
 
   return (
@@ -141,10 +167,11 @@ export function PlanModal({
             <div className="space-y-1">
               <label className="text-xs font-semibold text-slate-700">City</label>
               <select
-                value={cityId}
-                onChange={(e) => handleCityChange(Number(e.target.value))}
+                value={cityId === null ? '' : String(cityId)}
+                onChange={(e) => handleCityChange(e.target.value)}
                 className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-white"
               >
+                <option value="">Travel / Transit (No City)</option>
                 {cities.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -185,8 +212,16 @@ export function PlanModal({
           {/* Place & Address Search (Auto-populates Title, Address, Category & Map Pin) */}
           <PlaceSearchBox
             city={selectedCity}
-            label={`Find Place or Address in ${selectedCity.name}`}
-            placeholder={`Search e.g. "Bar Leone" or paste address / Maps link…`}
+            label={
+              selectedCity
+                ? `Find Place or Address in ${selectedCity.name}`
+                : 'Find Place or Address (Optional)'
+            }
+            placeholder={
+              selectedCity
+                ? 'Search e.g. "Bar Leone" or paste address / Maps link…'
+                : 'Search e.g. "SFO Terminal", "Thrifty SMF" or paste Maps link…'
+            }
             locationText={locationName}
             lat={lat}
             lng={lng}
@@ -368,7 +403,24 @@ export function PlanModal({
             />
           </div>
 
+          {formError && (
+            <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2 leading-relaxed">
+              {formError}
+            </p>
+          )}
+
           <div className="flex gap-2 pt-2">
+            {editingItem && onDelete && (
+              <button
+                type="button"
+                onClick={handleDelete}
+                aria-label="Delete plan"
+                title="Delete plan"
+                className="px-3 py-2.5 rounded-xl border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 text-sm font-semibold inline-flex items-center justify-center"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}

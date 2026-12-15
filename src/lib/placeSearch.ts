@@ -79,20 +79,23 @@ export function parseCoordsFromText(text: string): { lat: number; lng: number } 
   return null;
 }
 
-export async function searchPlaces(query: string, city: City, signal?: AbortSignal): Promise<PlaceResult[]> {
+export async function searchPlaces(query: string, city: City | null, signal?: AbortSignal): Promise<PlaceResult[]> {
   const trimmed = query.trim();
   if (trimmed.length < 2) return [];
 
-  // 1. Try Photon (OpenStreetMap POI + address autocomplete) biased to the selected city
-  const cityHintQuery = trimmed.toLowerCase().includes(city.name.toLowerCase())
-    ? trimmed
-    : `${trimmed}, ${city.name}`;
+  // 1. Try Photon (OpenStreetMap POI + address autocomplete), biased to the selected city if one is chosen
+  const cityHintQuery =
+    city && !trimmed.toLowerCase().includes(city.name.toLowerCase())
+      ? `${trimmed}, ${city.name}`
+      : trimmed;
 
   try {
     const photonUrl = new URL('https://photon.komoot.io/api/');
     photonUrl.searchParams.set('q', trimmed);
-    photonUrl.searchParams.set('lat', String(city.center_lat));
-    photonUrl.searchParams.set('lon', String(city.center_lng));
+    if (city) {
+      photonUrl.searchParams.set('lat', String(city.center_lat));
+      photonUrl.searchParams.set('lon', String(city.center_lng));
+    }
     photonUrl.searchParams.set('limit', '6');
 
     const res = await fetch(photonUrl.toString(), { signal });
@@ -112,7 +115,7 @@ export async function searchPlaces(query: string, city: City, signal?: AbortSign
           return {
             id: `photon-${p.osm_id ?? idx}-${lat.toFixed(4)}`,
             name,
-            address: address || city.name,
+            address: address || city?.name || '',
             fullLabel,
             lat,
             lng,
@@ -120,12 +123,16 @@ export async function searchPlaces(query: string, city: City, signal?: AbortSign
           };
         });
 
-      // Prefer matches near the chosen city (within ~1.5 degrees) first
-      const nearCity = mapped.filter(
-        (m) => Math.abs(m.lat - city.center_lat) < 1.5 && Math.abs(m.lng - city.center_lng) < 1.5
-      );
-      if (nearCity.length > 0) {
-        return nearCity;
+      if (!city) {
+        if (mapped.length > 0) return mapped;
+      } else {
+        // Prefer matches near the chosen city (within ~1.5 degrees) first
+        const nearCity = mapped.filter(
+          (m) => Math.abs(m.lat - city.center_lat) < 1.5 && Math.abs(m.lng - city.center_lng) < 1.5
+        );
+        if (nearCity.length > 0) {
+          return nearCity;
+        }
       }
     }
   } catch (err) {

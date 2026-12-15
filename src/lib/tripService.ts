@@ -116,7 +116,7 @@ export async function addItineraryItem(
   input: NewItineraryInput,
   currentData: TripData,
   useRemote: boolean
-): Promise<{ nextData: TripData; queued: boolean }> {
+): Promise<{ nextData: TripData; queued: boolean; error?: string | null }> {
   const tempId = -Date.now();
   const optimisticItem: ItineraryItem = {
     ...input,
@@ -133,7 +133,14 @@ export async function addItineraryItem(
         lastSyncedAt: new Date().toISOString()
       };
       await saveCachedTrip(nextData);
-      return { nextData, queued: false };
+      return { nextData, queued: false, error: null };
+    }
+    if (error && input.city_id === null && (error.code === '23502' || error.message.includes('city_id'))) {
+      return {
+        nextData: currentData,
+        queued: false,
+        error: 'Run supabase/migrations/011_optional_item_city.sql in Supabase SQL Editor first to save Travel / Transit plans without a city.'
+      };
     }
   }
 
@@ -154,7 +161,7 @@ export async function addItineraryItem(
     itineraryItems: [...currentData.itineraryItems, optimisticItem]
   };
   await saveCachedTrip(nextData);
-  return { nextData, queued: useRemote };
+  return { nextData, queued: useRemote, error: null };
 }
 
 export async function updateItineraryItem(
@@ -162,7 +169,7 @@ export async function updateItineraryItem(
   patch: Partial<NewItineraryInput>,
   currentData: TripData,
   useRemote: boolean
-): Promise<{ nextData: TripData; queued: boolean }> {
+): Promise<{ nextData: TripData; queued: boolean; error?: string | null }> {
   if (useRemote && supabase && navigator.onLine && rowId > 0) {
     const { data, error } = await supabase
       .from('itinerary_items')
@@ -177,7 +184,14 @@ export async function updateItineraryItem(
         lastSyncedAt: new Date().toISOString()
       };
       await saveCachedTrip(nextData);
-      return { nextData, queued: false };
+      return { nextData, queued: false, error: null };
+    }
+    if (error && patch.city_id === null && (error.code === '23502' || error.message.includes('city_id'))) {
+      return {
+        nextData: currentData,
+        queued: false,
+        error: 'Run supabase/migrations/011_optional_item_city.sql in Supabase SQL Editor first to save Travel / Transit plans without a city.'
+      };
     }
   }
 
@@ -199,7 +213,7 @@ export async function updateItineraryItem(
     )
   };
   await saveCachedTrip(nextData);
-  return { nextData, queued: useRemote };
+  return { nextData, queued: useRemote, error: null };
 }
 
 export async function batchUpdateItinerarySortOrder(
@@ -824,6 +838,98 @@ export async function addCity(
   const nextData: TripData = { ...currentData, cities: nextCities };
   await saveCachedTrip(nextData);
   return { nextData, newCity: created, error: null };
+}
+
+export async function updateCity(
+  cityId: number,
+  patch: Partial<NewCityInput>,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; updatedCity: City | null; error: string | null }> {
+  if (useRemote && supabase && cityId > 0) {
+    if (!navigator.onLine) {
+      return { nextData: currentData, updatedCity: null, error: 'Connect to Wi-Fi to edit a city.' };
+    }
+    const { data, error } = await supabase
+      .from('cities')
+      .update(patch)
+      .eq('id', cityId)
+      .select('*')
+      .single();
+    if (error || !data) {
+      const msg = error?.message ?? 'Failed to update city.';
+      return {
+        nextData: currentData,
+        updatedCity: null,
+        error: msg.includes('scope') || msg.includes('traveler_ids')
+          ? 'Run supabase/migrations/006_city_scope.sql in Supabase SQL Editor first.'
+          : msg
+      };
+    }
+    const updated = data as City;
+    const nextCities = currentData.cities
+      .map((c) => (c.id === cityId ? updated : c))
+      .sort((a, b) => a.start_date.localeCompare(b.start_date) || a.sort_order - b.sort_order);
+    const nextData: TripData = {
+      ...currentData,
+      cities: nextCities,
+      lastSyncedAt: new Date().toISOString()
+    };
+    await saveCachedTrip(nextData);
+    return { nextData, updatedCity: updated, error: null };
+  }
+
+  const existing = currentData.cities.find((c) => c.id === cityId);
+  if (!existing) {
+    return { nextData: currentData, updatedCity: null, error: 'City not found.' };
+  }
+  const updated: City = { ...existing, ...patch };
+  const nextCities = currentData.cities
+    .map((c) => (c.id === cityId ? updated : c))
+    .sort((a, b) => a.start_date.localeCompare(b.start_date) || a.sort_order - b.sort_order);
+  const nextData: TripData = { ...currentData, cities: nextCities };
+  await saveCachedTrip(nextData);
+  return { nextData, updatedCity: updated, error: null };
+}
+
+export async function deleteCity(
+  cityId: number,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; error: string | null }> {
+  if (currentData.cities.length <= 1) {
+    return { nextData: currentData, error: 'You must keep at least one city in the trip.' };
+  }
+
+  if (useRemote && supabase && cityId > 0) {
+    if (!navigator.onLine) {
+      return { nextData: currentData, error: 'Connect to Wi-Fi to remove a city.' };
+    }
+    const { data, error } = await supabase.from('cities').delete().eq('id', cityId).select('id');
+    if (error) {
+      return { nextData: currentData, error: error.message };
+    }
+    if (!data || data.length === 0) {
+      return {
+        nextData: currentData,
+        error: 'Unable to remove this city. Only admins can remove cities until migration 011 is run in Supabase.'
+      };
+    }
+  }
+
+  const nextData: TripData = {
+    ...currentData,
+    cities: currentData.cities.filter((c) => c.id !== cityId),
+    stays: currentData.stays.filter((s) => s.city_id !== cityId),
+    itineraryItems: currentData.itineraryItems.filter((it) => it.city_id !== cityId),
+    docs: currentData.docs.map((d) => (d.city_id === cityId ? { ...d, city_id: null } : d)),
+    checkIns: (currentData.checkIns ?? []).map((ci) =>
+      ci.city_id === cityId ? { ...ci, city_id: null } : ci
+    ),
+    lastSyncedAt: useRemote ? new Date().toISOString() : currentData.lastSyncedAt
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, error: null };
 }
 
 export async function upsertCheckIn(

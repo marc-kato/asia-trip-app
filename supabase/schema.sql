@@ -66,7 +66,7 @@ create index if not exists stays_created_by_idx on public.stays (created_by);
 
 create table if not exists public.itinerary_items (
   id bigint generated always as identity primary key,
-  city_id bigint not null references public.cities (id) on delete cascade,
+  city_id bigint references public.cities (id) on delete cascade,
   item_date date,
   time_label text,
   sort_order integer not null default 0,
@@ -341,9 +341,10 @@ create policy "cities_update_editors" on public.cities
   with check ((select private.is_trip_editor()));
 
 drop policy if exists "cities_delete_admin" on public.cities;
-create policy "cities_delete_admin" on public.cities
+drop policy if exists "cities_delete_editors" on public.cities;
+create policy "cities_delete_editors" on public.cities
   for delete to authenticated
-  using ((select private.is_trip_admin()));
+  using ((select private.is_trip_editor()));
 
 -- stays: members read, editors insert/update/delete
 drop policy if exists "stays_select_members" on public.stays;

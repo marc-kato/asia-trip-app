@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { CheckCircle2, Loader2, MapPin, Search, User, Users, X } from 'lucide-react';
+import { CheckCircle2, Loader2, MapPin, Search, Trash2, User, Users, X } from 'lucide-react';
 import type { City, ItemScope, Traveler } from '../data/types';
 import type { NewCityInput } from '../lib/tripService';
 
@@ -7,8 +7,13 @@ interface AddCityModalProps {
   existingCities: City[];
   travelers: Traveler[];
   currentTravelerId: number;
+  editingCity?: City | null;
+  canDelete?: boolean;
+  cityStayCount?: number;
+  cityPlanCount?: number;
   onClose: () => void;
-  onSave: (input: NewCityInput) => Promise<string | null>;
+  onSave: (input: NewCityInput, editingCityId: number | null) => Promise<string | null>;
+  onDelete?: (city: City) => Promise<string | null>;
 }
 
 interface CityLookupHit {
@@ -32,23 +37,38 @@ export function AddCityModal({
   existingCities,
   travelers,
   currentTravelerId,
+  editingCity = null,
+  canDelete = false,
+  cityStayCount = 0,
+  cityPlanCount = 0,
   onClose,
-  onSave
+  onSave,
+  onDelete
 }: AddCityModalProps) {
+  const isEditing = Boolean(editingCity);
+
   const [searchText, setSearchText] = useState('');
   const [searching, setSearching] = useState(false);
   const [hits, setHits] = useState<CityLookupHit[]>([]);
   const [searchError, setSearchError] = useState<string | null>(null);
 
-  const [name, setName] = useState('');
-  const [country, setCountry] = useState('');
-  const [startDate, setStartDate] = useState('2027-01-01');
-  const [endDate, setEndDate] = useState('2027-01-05');
-  const [lat, setLat] = useState<number | null>(null);
-  const [lng, setLng] = useState<number | null>(null);
-  const [scope, setScope] = useState<ItemScope>('individual');
-  const [selectedTravelers, setSelectedTravelers] = useState<number[]>([currentTravelerId]);
+  const [name, setName] = useState(editingCity?.name ?? '');
+  const [country, setCountry] = useState(editingCity?.country ?? '');
+  const [startDate, setStartDate] = useState(editingCity?.start_date ?? '2027-01-01');
+  const [endDate, setEndDate] = useState(editingCity?.end_date ?? '2027-01-05');
+  const [lat, setLat] = useState<number | null>(editingCity?.center_lat ?? null);
+  const [lng, setLng] = useState<number | null>(editingCity?.center_lng ?? null);
+  const [scope, setScope] = useState<ItemScope>(editingCity ? (editingCity.scope ?? 'all') : 'individual');
+  const [selectedTravelers, setSelectedTravelers] = useState<number[]>(
+    editingCity?.scope === 'individual' && (editingCity.traveler_ids?.length ?? 0) > 0
+      ? editingCity.traveler_ids!
+      : [currentTravelerId]
+  );
+  const [transitTips, setTransitTips] = useState(editingCity?.transit_tips ?? '');
+  const [exchangeTips, setExchangeTips] = useState(editingCity?.exchange_tips ?? '');
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   function toggleTraveler(id: number) {
@@ -135,9 +155,11 @@ export function AddCityModal({
       return;
     }
 
-    const slug = slugify(trimmedName);
+    const nextSlug = editingCity ? editingCity.slug : slugify(trimmedName);
     const duplicate = existingCities.find(
-      (c) => c.slug === slug || c.name.toLowerCase() === trimmedName.toLowerCase()
+      (c) =>
+        c.id !== editingCity?.id &&
+        (c.slug === nextSlug || c.name.toLowerCase() === trimmedName.toLowerCase())
     );
     if (duplicate) {
       setFormError(
@@ -157,21 +179,24 @@ export function AddCityModal({
     }
 
     setSaving(true);
-    const err = await onSave({
-      slug,
-      name: trimmedName,
-      country: country.trim() || 'Asia',
-      sort_order: existingCities.length + 1,
-      start_date: startDate,
-      end_date: endDate,
-      center_lat: lat,
-      center_lng: lng,
-      scope,
-      traveler_ids:
-        scope === 'all' ? [] : selectedTravelers.length > 0 ? selectedTravelers : [currentTravelerId],
-      transit_tips: null,
-      exchange_tips: null
-    });
+    const err = await onSave(
+      {
+        slug: nextSlug,
+        name: trimmedName,
+        country: country.trim() || 'Asia',
+        sort_order: editingCity ? editingCity.sort_order : existingCities.length + 1,
+        start_date: startDate,
+        end_date: endDate,
+        center_lat: lat,
+        center_lng: lng,
+        scope,
+        traveler_ids:
+          scope === 'all' ? [] : selectedTravelers.length > 0 ? selectedTravelers : [currentTravelerId],
+        transit_tips: transitTips.trim() || null,
+        exchange_tips: exchangeTips.trim() || null
+      },
+      editingCity?.id ?? null
+    );
     setSaving(false);
 
     if (err) {
@@ -181,15 +206,33 @@ export function AddCityModal({
     }
   }
 
+  async function handleConfirmDelete() {
+    if (!editingCity || !onDelete) return;
+    setFormError(null);
+    setDeleting(true);
+    const err = await onDelete(editingCity);
+    setDeleting(false);
+    if (err) {
+      setFormError(err);
+      setConfirmDelete(false);
+    } else {
+      onClose();
+    }
+  }
+
+  const canRemoveThisCity = isEditing && canDelete && Boolean(onDelete) && existingCities.length > 1;
+
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl max-h-[90vh] flex flex-col overflow-hidden shadow-xl">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="text-base font-bold text-slate-900">Add City / Side Trip</h2>
+          <h2 className="text-base font-bold text-slate-900">
+            {isEditing ? `Edit ${editingCity?.name}` : 'Add City / Side Trip'}
+          </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close add city modal"
+            aria-label="Close city modal"
             className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
           >
             <X className="w-5 h-5" />
@@ -199,7 +242,9 @@ export function AddCityModal({
         <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-4">
           {/* City Search */}
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-700">Find City (Auto-sets Map Center)</label>
+            <label className="text-xs font-semibold text-slate-700">
+              {isEditing ? 'Re-center Map Location (Optional)' : 'Find City (Auto-sets Map Center)'}
+            </label>
             <div className="flex gap-1.5">
               <div className="relative flex-1">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -355,7 +400,37 @@ export function AddCityModal({
             )}
           </div>
 
-          {formError && <p className="text-xs text-red-600 leading-relaxed">{formError}</p>}
+          {/* Optional Local Tips (shown in Edit mode or for anyone who wants to add tips) */}
+          {isEditing && (
+            <div className="space-y-3 pt-1 border-t border-slate-100">
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-700">Transit Tips (optional)</label>
+                <input
+                  type="text"
+                  value={transitTips}
+                  onChange={(e) => setTransitTips(e.target.value)}
+                  placeholder="MTR, taxis, ride apps..."
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-700">Currency / Exchange Tips (optional)</label>
+                <input
+                  type="text"
+                  value={exchangeTips}
+                  onChange={(e) => setExchangeTips(e.target.value)}
+                  placeholder="Best exchange booths, cash tips..."
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                />
+              </div>
+            </div>
+          )}
+
+          {formError && (
+            <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2 leading-relaxed">
+              {formError}
+            </p>
+          )}
 
           <div className="flex gap-2 pt-2">
             <button
@@ -367,12 +442,73 @@ export function AddCityModal({
             </button>
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || deleting}
               className="flex-1 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold disabled:opacity-60"
             >
-              {saving ? 'Adding…' : 'Add City'}
+              {saving ? 'Saving…' : isEditing ? 'Save Changes' : 'Add City'}
             </button>
           </div>
+
+          {/* Remove City Danger Zone */}
+          {isEditing && canDelete && onDelete && (
+            <div className="pt-3 border-t border-slate-100">
+              {!canRemoveThisCity ? (
+                <p className="text-[11px] text-slate-400 text-center">
+                  At least one city must remain in the trip.
+                </p>
+              ) : !confirmDelete ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  className="w-full py-2 rounded-xl border border-red-200 bg-red-50/70 hover:bg-red-50 text-red-600 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Remove {editingCity?.name}
+                </button>
+              ) : (
+                <div className="rounded-xl border border-red-200 bg-red-50 p-3 space-y-2.5">
+                  <p className="text-xs text-red-800 leading-relaxed">
+                    <strong>Remove {editingCity?.name}?</strong>
+                    {cityPlanCount > 0 || cityStayCount > 0 ? (
+                      <>
+                        {' '}
+                        This will also delete{' '}
+                        <strong>
+                          {[
+                            cityPlanCount > 0 ? `${cityPlanCount} plan${cityPlanCount === 1 ? '' : 's'}` : null,
+                            cityStayCount > 0 ? `${cityStayCount} stay${cityStayCount === 1 ? '' : 's'}` : null
+                          ]
+                            .filter(Boolean)
+                            .join(' and ')}
+                        </strong>{' '}
+                        in {editingCity?.name}. This cannot be undone.
+                      </>
+                    ) : (
+                      ' This cannot be undone.'
+                    )}
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={deleting}
+                      onClick={() => setConfirmDelete(false)}
+                      className="flex-1 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-600"
+                    >
+                      Keep City
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deleting}
+                      onClick={handleConfirmDelete}
+                      className="flex-1 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-60"
+                    >
+                      {deleting ? 'Removing…' : 'Yes, Remove'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </form>
       </div>
     </div>

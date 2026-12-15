@@ -4,7 +4,7 @@ import type { City } from '../data/types';
 import { parseCoordsFromText, searchPlaces, type PlaceResult } from '../lib/placeSearch';
 
 interface PlaceSearchBoxProps {
-  city: City;
+  city: City | null;
   label?: string;
   placeholder?: string;
   locationText: string;
@@ -78,7 +78,11 @@ export function PlaceSearchBox({
       setResults(found);
       setShowDropdown(true);
       if (found.length === 0) {
-        setSearchMessage(`No matches found in ${city.name}. Try adding a street name or paste a Google Maps link.`);
+        setSearchMessage(
+          city
+            ? `No matches found in ${city.name}. Try adding a street name or paste a Google Maps link.`
+            : 'No matches found. Try adding a city or airport name, or paste a Google Maps link.'
+        );
       }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
@@ -105,7 +109,7 @@ export function PlaceSearchBox({
     }, 450);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [locationText, city.id]);
+  }, [locationText, city?.id]);
 
   function handlePick(place: PlaceResult) {
     skipNextAutoSearch.current = true;
@@ -241,13 +245,15 @@ export function PlaceSearchBox({
               className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-200"
             />
           </div>
-          <button
-            type="button"
-            onClick={() => onCoordsChange(city.center_lat, city.center_lng)}
-            className="text-[11px] font-medium text-teal-700 hover:underline"
-          >
-            Use {city.name} center coordinates
-          </button>
+          {city && (
+            <button
+              type="button"
+              onClick={() => onCoordsChange(city.center_lat, city.center_lng)}
+              className="text-[11px] font-medium text-teal-700 hover:underline"
+            >
+              Use {city.name} center coordinates
+            </button>
+          )}
         </div>
       )}
     </div>

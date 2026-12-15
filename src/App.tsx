@@ -20,6 +20,7 @@ import {
   addShoppingItem,
   batchUpdateItinerarySortOrder,
   clearCheckIn,
+  deleteCity,
   deleteItineraryItem,
   deleteShoppingItem,
   fetchTripData,
@@ -30,6 +31,7 @@ import {
   toggleDocCheck,
   toggleItineraryRsvp,
   updateCheckInStatus,
+  updateCity,
   updateItineraryItem,
   updateTravelerRole,
   upsertCheckIn,
@@ -41,7 +43,7 @@ import {
   type UpsertCheckInInput
 } from './lib/tripService';
 import type { TripData } from './data/fallbackSeed';
-import type { DocItem, ItineraryItem, TravelerRole } from './data/types';
+import type { City, DocItem, ItineraryItem, TravelerRole } from './data/types';
 import { AuthGate } from './components/AuthGate';
 import { ItineraryView } from './components/ItineraryView';
 import { PlanModal } from './components/PlanModal';
@@ -87,7 +89,10 @@ export default function App() {
 
   const [planModalOpen, setPlanModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<ItineraryItem | null>(null);
+  const [planDefaultCityId, setPlanDefaultCityId] = useState<number | null>(null);
+  const [planDefaultDate, setPlanDefaultDate] = useState<string | null>(null);
   const [addCityModalOpen, setAddCityModalOpen] = useState(false);
+  const [editingCity, setEditingCity] = useState<City | null>(null);
   const [showAllSideCities, setShowAllSideCities] = useState(false);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [themeId, setThemeId] = useState<ThemeId>(() => getSavedTheme());
@@ -283,25 +288,29 @@ export default function App() {
 
   const activeCity = tripData.cities.find((c) => c.id === activeCityId) ?? tripData.cities[0];
 
-  async function handleSavePlan(input: NewItineraryInput, editId: number | null) {
-    if (!tripData) return;
+  async function handleSavePlan(input: NewItineraryInput, editId: number | null): Promise<string | null> {
+    if (!tripData) return 'Trip data not loaded.';
     if (editId !== null) {
-      const { nextData, queued } = await updateItineraryItem(editId, input, tripData, useRemote);
+      const { nextData, queued, error } = await updateItineraryItem(editId, input, tripData, useRemote);
+      if (error) return error;
       setTripData(nextData);
       if (queued) setPendingCount((c) => c + 1);
-    } else {
-      const { nextData, queued } = await addItineraryItem(input, tripData, useRemote);
-      setTripData(nextData);
-      if (queued) setPendingCount((c) => c + 1);
+      return null;
     }
+    const { nextData, queued, error } = await addItineraryItem(input, tripData, useRemote);
+    if (error) return error;
+    setTripData(nextData);
+    if (queued) setPendingCount((c) => c + 1);
+    return null;
   }
 
-  async function handleDeletePlan(item: ItineraryItem) {
-    if (!tripData) return;
-    if (!window.confirm(`Delete "${item.title}"?`)) return;
+  async function handleDeletePlan(item: ItineraryItem): Promise<boolean> {
+    if (!tripData) return false;
+    if (!window.confirm(`Delete "${item.title}"?`)) return false;
     const { nextData, queued } = await deleteItineraryItem(item.id, tripData, useRemote);
     setTripData(nextData);
     if (queued) setPendingCount((c) => c + 1);
+    return true;
   }
 
   async function handleReorderItinerary(updates: Array<{ id: number; sort_order: number }>) {
@@ -391,14 +400,31 @@ export default function App() {
     return error;
   }
 
-  async function handleAddCity(input: NewCityInput): Promise<string | null> {
+  async function handleSaveCity(input: NewCityInput, editingCityId: number | null): Promise<string | null> {
     if (!tripData) return 'Trip data not loaded.';
+    if (editingCityId !== null) {
+      const { nextData, error } = await updateCity(editingCityId, input, tripData, useRemote);
+      if (error) return error;
+      setTripData(nextData);
+      return null;
+    }
     const { nextData, newCity, error } = await addCity(input, tripData, useRemote);
     if (error) return error;
     setTripData(nextData);
     if (newCity) {
       setActiveCityId(newCity.id);
       setShowOverview(false);
+    }
+    return null;
+  }
+
+  async function handleDeleteCity(city: City): Promise<string | null> {
+    if (!tripData) return 'Trip data not loaded.';
+    const { nextData, error } = await deleteCity(city.id, tripData, useRemote);
+    if (error) return error;
+    setTripData(nextData);
+    if (activeCityId === city.id && nextData.cities.length > 0) {
+      setActiveCityId(nextData.cities[0].id);
     }
     return null;
   }
@@ -586,7 +612,10 @@ export default function App() {
             {canAddCity && (
               <button
                 type="button"
-                onClick={() => setAddCityModalOpen(true)}
+                onClick={() => {
+                  setEditingCity(null);
+                  setAddCityModalOpen(true);
+                }}
                 className="px-2.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border border-dashed border-slate-300 bg-white text-slate-600 hover:border-teal-600 hover:text-teal-700 inline-flex items-center gap-1 transition"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -609,9 +638,25 @@ export default function App() {
               travelers={tripData.travelers}
               currentTravelerId={currentTraveler.id}
               todayIso={todayIso}
+              canEdit={canAddCity}
               onOpenCity={(cityId) => {
                 setActiveCityId(cityId);
                 setShowOverview(false);
+              }}
+              onAddPlan={(cityId, dateIso) => {
+                setEditingItem(null);
+                setPlanDefaultCityId(cityId);
+                setPlanDefaultDate(dateIso);
+                setPlanModalOpen(true);
+              }}
+              onEditPlan={(item) => {
+                setEditingItem(item);
+                setPlanDefaultCityId(item.city_id);
+                setPlanDefaultDate(item.item_date);
+                setPlanModalOpen(true);
+              }}
+              onOpenFlights={() => {
+                setActiveTab('stays');
               }}
             />
           ) : (
@@ -623,6 +668,7 @@ export default function App() {
               currentTravelerId={currentTraveler.id}
               todayIso={todayIso}
               todayCityName={todayCity?.name ?? null}
+              canEditCity={canAddCity}
               onJumpToToday={() => {
                 if (todayCity) setActiveCityId(todayCity.id);
               }}
@@ -631,15 +677,25 @@ export default function App() {
                 setShowOverview(false);
                 setFocusedPinKey(null);
               }}
+              onEditCity={(cityToEdit) => {
+                setEditingCity(cityToEdit);
+                setAddCityModalOpen(true);
+              }}
               onAddClick={() => {
                 setEditingItem(null);
+                setPlanDefaultCityId(activeCity.id);
+                setPlanDefaultDate(null);
                 setPlanModalOpen(true);
               }}
               onEditClick={(item) => {
                 setEditingItem(item);
+                setPlanDefaultCityId(item.city_id);
+                setPlanDefaultDate(item.item_date);
                 setPlanModalOpen(true);
               }}
-              onDeleteClick={handleDeletePlan}
+              onDeleteClick={(item) => {
+                void handleDeletePlan(item);
+              }}
               onToggleRsvp={handleToggleRsvp}
               onOpenOnMap={(item) => {
                 setFocusedPinKey(`item-${item.id}`);
@@ -728,25 +784,42 @@ export default function App() {
       {planModalOpen && currentTraveler && (
         <PlanModal
           cities={tripData.cities}
-          defaultCityId={activeCity.id}
+          defaultCityId={planDefaultCityId}
+          defaultDate={planDefaultDate}
           travelers={tripData.travelers}
           currentTravelerId={currentTraveler.id}
           editingItem={editingItem}
           onClose={() => {
             setPlanModalOpen(false);
             setEditingItem(null);
+            setPlanDefaultDate(null);
           }}
           onSave={handleSavePlan}
+          onDelete={handleDeletePlan}
         />
       )}
-      {/* Add City / Side Trip Modal */}
+      {/* Add / Edit City Modal */}
       {addCityModalOpen && currentTraveler && (
         <AddCityModal
           existingCities={tripData.cities}
           travelers={tripData.travelers}
           currentTravelerId={currentTraveler.id}
-          onClose={() => setAddCityModalOpen(false)}
-          onSave={handleAddCity}
+          editingCity={editingCity}
+          canDelete={canAddCity}
+          cityStayCount={
+            editingCity ? tripData.stays.filter((s) => s.city_id === editingCity.id).length : 0
+          }
+          cityPlanCount={
+            editingCity
+              ? tripData.itineraryItems.filter((it) => it.city_id === editingCity.id).length
+              : 0
+          }
+          onClose={() => {
+            setAddCityModalOpen(false);
+            setEditingCity(null);
+          }}
+          onSave={handleSaveCity}
+          onDelete={handleDeleteCity}
         />
       )}
 

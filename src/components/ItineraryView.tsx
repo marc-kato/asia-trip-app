@@ -38,8 +38,10 @@ interface ItineraryViewProps {
   currentTravelerId: number;
   todayIso: string;
   todayCityName: string | null;
+  canEditCity: boolean;
   onJumpToToday: () => void;
   onSwitchCity: (cityId: number) => void;
+  onEditCity: (city: City) => void;
   onAddClick: () => void;
   onEditClick: (item: ItineraryItem) => void;
   onDeleteClick: (item: ItineraryItem) => void;
@@ -75,8 +77,10 @@ export function ItineraryView({
   currentTravelerId,
   todayIso,
   todayCityName,
+  canEditCity,
   onJumpToToday,
   onSwitchCity,
+  onEditCity,
   onAddClick,
   onEditClick,
   onDeleteClick,
@@ -168,7 +172,20 @@ export function ItineraryView({
       {/* City Summary Banner */}
       <div className="bg-white border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-sm font-bold text-slate-900">{city.name}</div>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <div className="text-sm font-bold text-slate-900 truncate">{city.name}</div>
+            {canEditCity && (
+              <button
+                type="button"
+                onClick={() => onEditCity(city)}
+                aria-label={`Edit or remove ${city.name}`}
+                title={`Edit or remove ${city.name}`}
+                className="p-1 rounded-lg text-slate-400 hover:text-teal-700 hover:bg-slate-100 shrink-0 transition"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
           <div className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
             <Calendar className="w-3.5 h-3.5 shrink-0 text-teal-700" />
             <span>
@@ -339,6 +356,7 @@ export function ItineraryView({
           const firstLocalSlot = dayItems.length > 0 ? getEffectiveSortSlot(dayItems[0]) : 7200;
           const groupedOtherByCity = new Map<number, ItineraryItem[]>();
           for (const oc of otherCityItems) {
+            if (oc.city_id === null) continue;
             const arr = groupedOtherByCity.get(oc.city_id) ?? [];
             arr.push(oc);
             groupedOtherByCity.set(oc.city_id, arr);
