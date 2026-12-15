@@ -378,11 +378,11 @@ export function TripOverviewView({
                     )}
                     {transitModes.map((m) =>
                       m === 'plane' ? (
-                        <Plane key={m} className="w-2.5 h-2.5 text-indigo-600 shrink-0" />
+                        <Plane key={m} className="w-2.5 h-2.5 text-slate-500 shrink-0" />
                       ) : m === 'car' ? (
-                        <Car key={m} className="w-2.5 h-2.5 text-teal-700 shrink-0" />
+                        <Car key={m} className="w-2.5 h-2.5 text-slate-500 shrink-0" />
                       ) : (
-                        <Ship key={m} className="w-2.5 h-2.5 text-sky-600 shrink-0" />
+                        <Ship key={m} className="w-2.5 h-2.5 text-slate-500 shrink-0" />
                       )
                     )}
                     {transitModes.length === 0 && planCount > 0 && (
