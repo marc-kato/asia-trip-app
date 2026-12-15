@@ -321,13 +321,11 @@ export function TripOverviewView({
               const sum = summaryByIso.get(iso);
               const { dayNum } = formatDayParts(iso);
               const dayCities = sum?.dayCities ?? [];
-              const dotColors =
-                dayCities.length >= 2
-                  ? [
-                      getCityStyle(dayCities[0].slug).dot,
-                      getCityStyle(dayCities[dayCities.length - 1].slug).dot
-                    ]
-                  : [getCityStyle(sum?.city?.slug).dot];
+              const isMultiCity = dayCities.length >= 2;
+              const dotBg = isMultiCity
+                ? `linear-gradient(90deg, ${getCityStyle(dayCities[0].slug).dot} 0%, ${getCityStyle(dayCities[0].slug).dot} 44%, #ffffff 45%, #ffffff 55%, ${getCityStyle(dayCities[dayCities.length - 1].slug).dot} 56%, ${getCityStyle(dayCities[dayCities.length - 1].slug).dot} 100%)`
+                : getCityStyle(sum?.city?.slug).dot;
+              const dotSize = isMultiCity ? '10px' : '7px';
               const isToday = iso === todayIso;
               const hasFlight = (sum?.dayFlights.length ?? 0) > 0;
               const planCount = sum?.dayPlans.length ?? 0;
@@ -344,14 +342,11 @@ export function TripOverviewView({
                   }`}
                 >
                   <span className="leading-none">{dayNum}</span>
-                  <span className="flex items-center gap-0.5">
-                    {dotColors.map((color, dIdx) => (
-                      <span
-                        key={dIdx}
-                        className="w-1.5 h-1.5 rounded-full shrink-0"
-                        style={{ backgroundColor: color }}
-                      />
-                    ))}
+                  <span className="flex items-center gap-1 h-2.5">
+                    <span
+                      className="rounded-full shrink-0"
+                      style={{ width: dotSize, height: dotSize, background: dotBg }}
+                    />
                     {hasFlight && <Plane className="w-2.5 h-2.5 text-slate-500 shrink-0" />}
                     {!hasFlight && planCount > 0 && (
                       <span className="text-[9px] font-semibold text-slate-400 leading-none">
@@ -370,13 +365,11 @@ export function TripOverviewView({
       <div className="space-y-2">
         {daySummaries.map(({ iso, city, dayCities, dayFlights, shownStays, dayPlans }) => {
           const { weekday, monthDay } = formatDayParts(iso);
-          const cardDotColors =
-            dayCities.length >= 2
-              ? [
-                  getCityStyle(dayCities[0].slug).dot,
-                  getCityStyle(dayCities[dayCities.length - 1].slug).dot
-                ]
-              : [getCityStyle(city?.slug).dot];
+          const isMultiCityCard = dayCities.length >= 2;
+          const cardDotBg = isMultiCityCard
+            ? `linear-gradient(90deg, ${getCityStyle(dayCities[0].slug).dot} 0%, ${getCityStyle(dayCities[0].slug).dot} 44%, #ffffff 45%, #ffffff 55%, ${getCityStyle(dayCities[dayCities.length - 1].slug).dot} 56%, ${getCityStyle(dayCities[dayCities.length - 1].slug).dot} 100%)`
+            : getCityStyle(city?.slug).dot;
+          const cardDotSize = isMultiCityCard ? '10px' : '8px';
           const isToday = iso === todayIso;
           const targetCityId =
             city?.id ?? dayPlans[0]?.city_id ?? shownStays[0]?.city_id ?? cities[0]?.id;
@@ -403,16 +396,11 @@ export function TripOverviewView({
             >
               {/* Left Date + City Color Bar */}
               <div className="w-16 shrink-0 flex flex-col items-start gap-1">
-                <div className="flex items-center gap-1">
-                  <span className="inline-flex items-center gap-0.5 shrink-0">
-                    {cardDotColors.map((color, dIdx) => (
-                      <span
-                        key={dIdx}
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: color }}
-                      />
-                    ))}
-                  </span>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className="rounded-full shrink-0"
+                    style={{ width: cardDotSize, height: cardDotSize, background: cardDotBg }}
+                  />
                   <span className="text-[11px] font-bold uppercase text-slate-500">{weekday}</span>
                 </div>
                 <div className="text-xs font-bold text-slate-900 leading-tight">{monthDay}</div>
