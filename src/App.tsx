@@ -643,12 +643,6 @@ export default function App() {
                 setActiveCityId(cityId);
                 setShowOverview(false);
               }}
-              onAddPlan={(cityId, dateIso) => {
-                setEditingItem(null);
-                setPlanDefaultCityId(cityId);
-                setPlanDefaultDate(dateIso);
-                setPlanModalOpen(true);
-              }}
               onEditPlan={(item) => {
                 setEditingItem(item);
                 setPlanDefaultCityId(item.city_id);

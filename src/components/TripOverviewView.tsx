@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Building2, CalendarDays, Car, ChevronRight, Plane, Plus, Ship, Sparkles } from 'lucide-react';
+import { Building2, CalendarDays, Car, ChevronRight, Plane, Ship, Sparkles } from 'lucide-react';
 import type { City, Flight, ItineraryItem, Stay, TransitMode, Traveler } from '../data/types';
 import { compareItineraryItems } from '../lib/itinerarySort';
 import { resolveTransitMode } from '../lib/transitMode';
@@ -14,7 +14,6 @@ interface TripOverviewViewProps {
   todayIso: string;
   canEdit: boolean;
   onOpenCity: (cityId: number) => void;
-  onAddPlan: (cityId: number | null, dateIso: string) => void;
   onEditPlan: (item: ItineraryItem) => void;
   onOpenFlights: () => void;
 }
@@ -89,7 +88,6 @@ export function TripOverviewView({
   todayIso,
   canEdit,
   onOpenCity,
-  onAddPlan,
   onEditPlan,
   onOpenFlights
 }: TripOverviewViewProps) {
@@ -272,7 +270,7 @@ export function TripOverviewView({
             <h2 className="text-sm font-bold text-slate-900">Whole Trip at a Glance</h2>
             <p className="text-xs text-slate-500">
               {tripDates.length} days · {scopedCities.length} cities ·{' '}
-              {canEdit ? 'Tap any plan to edit or + Plan to add' : 'Tap any city to open details'}
+              {canEdit ? 'Tap any city to open or plan to edit' : 'Tap any city to open details'}
             </p>
           </div>
           <button
@@ -489,7 +487,7 @@ export function TripOverviewView({
                     <button
                       type="button"
                       onClick={() => onOpenCity(targetCityId)}
-                      className="inline-flex items-center gap-0.5 min-w-0 text-xs font-bold text-slate-900 hover:text-teal-700 transition"
+                      className="w-full flex items-center justify-between gap-2 min-w-0 text-xs font-bold text-slate-900 hover:text-teal-700 transition"
                     >
                       <span className="truncate">{headerCityLabel}</span>
                       <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -498,19 +496,6 @@ export function TripOverviewView({
                     <span className="text-xs font-bold text-slate-700 truncate">
                       {headerCityLabel}
                     </span>
-                  )}
-
-                  {canEdit && (
-                    <button
-                      type="button"
-                      onClick={() => onAddPlan(city?.id ?? null, iso)}
-                      aria-label={`Add plan on ${monthDay}`}
-                      title={`Add plan on ${monthDay}`}
-                      className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg border border-slate-200 bg-slate-50 hover:border-teal-600 hover:bg-teal-50 text-[11px] font-semibold text-teal-700 shrink-0 transition"
-                    >
-                      <Plus className="w-3 h-3" />
-                      Plan
-                    </button>
                   )}
                 </div>
 
@@ -594,18 +579,9 @@ export function TripOverviewView({
                     })}
                   </div>
                 ) : (
-                  dayFlights.length === 0 &&
-                  (canEdit ? (
-                    <button
-                      type="button"
-                      onClick={() => onAddPlan(city?.id ?? null, iso)}
-                      className="text-[11px] text-slate-400 hover:text-teal-700 italic transition text-left"
-                    >
-                      Open / travel day · Tap to add a plan
-                    </button>
-                  ) : (
+                  dayFlights.length === 0 && (
                     <div className="text-[11px] text-slate-400 italic">Open / travel day</div>
-                  ))
+                  )
                 )}
               </div>
             </div>
