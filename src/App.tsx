@@ -23,11 +23,13 @@ import {
   deleteCity,
   deleteItineraryItem,
   deleteShoppingItem,
+  deleteTravelDay,
   fetchTripData,
   flushPendingMutations,
   saveFlight,
   saveStay,
   saveTicketDoc,
+  saveTravelDay,
   toggleDocCheck,
   toggleItineraryRsvp,
   updateCheckInStatus,
@@ -39,11 +41,12 @@ import {
   type NewFlightInput,
   type NewItineraryInput,
   type NewStayInput,
+  type NewTravelDayInput,
   type SaveTicketInput,
   type UpsertCheckInInput
 } from './lib/tripService';
 import type { TripData } from './data/fallbackSeed';
-import type { City, DocItem, ItineraryItem, TravelerRole } from './data/types';
+import type { City, DocItem, ItineraryItem, TransitMode, TravelDay, TravelerRole } from './data/types';
 import { AuthGate } from './components/AuthGate';
 import { ItineraryView } from './components/ItineraryView';
 import { PlanModal } from './components/PlanModal';
@@ -51,8 +54,9 @@ import { CityMapView } from './components/CityMapView';
 import { StaysFlightsView } from './components/StaysFlightsView';
 import { DocsView } from './components/DocsView';
 import { ThemePickerModal } from './components/ThemePickerModal';
-import { TripOverviewView } from './components/TripOverviewView';
+import { TripOverviewView, type OpenTravelDayRequest } from './components/TripOverviewView';
 import { AddCityModal } from './components/AddCityModal';
+import { TravelDayModal } from './components/TravelDayModal';
 import { UpdateBanner } from './components/UpdateBanner';
 import { useAppUpdate } from './lib/useAppUpdate';
 
@@ -93,6 +97,11 @@ export default function App() {
   const [planDefaultDate, setPlanDefaultDate] = useState<string | null>(null);
   const [addCityModalOpen, setAddCityModalOpen] = useState(false);
   const [editingCity, setEditingCity] = useState<City | null>(null);
+  const [travelDayModalOpen, setTravelDayModalOpen] = useState(false);
+  const [editingTravelDay, setEditingTravelDay] = useState<TravelDay | null>(null);
+  const [travelDayInitialDate, setTravelDayInitialDate] = useState<string | null>(null);
+  const [travelDaySuggestedTitle, setTravelDaySuggestedTitle] = useState('');
+  const [travelDaySuggestedIcon, setTravelDaySuggestedIcon] = useState<TransitMode | null>(null);
   const [showAllSideCities, setShowAllSideCities] = useState(false);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [themeId, setThemeId] = useState<ThemeId>(() => getSavedTheme());
@@ -429,6 +438,33 @@ export default function App() {
     return null;
   }
 
+  async function handleSaveTravelDay(
+    input: NewTravelDayInput,
+    editingId: number | null
+  ): Promise<string | null> {
+    if (!tripData) return 'Trip data not loaded.';
+    const { nextData, error } = await saveTravelDay(input, editingId, tripData, useRemote);
+    if (error) return error;
+    setTripData(nextData);
+    return null;
+  }
+
+  async function handleDeleteTravelDay(day: TravelDay): Promise<string | null> {
+    if (!tripData) return 'Trip data not loaded.';
+    const { nextData, error } = await deleteTravelDay(day.id, tripData, useRemote);
+    if (error) return error;
+    setTripData(nextData);
+    return null;
+  }
+
+  function handleOpenTravelDay(req: OpenTravelDayRequest) {
+    setEditingTravelDay(req.travelDay);
+    setTravelDayInitialDate(req.dateIso);
+    setTravelDaySuggestedTitle(req.suggestedTitle);
+    setTravelDaySuggestedIcon(req.suggestedIcon);
+    setTravelDayModalOpen(true);
+  }
+
   async function handleSaveCheckIn(input: UpsertCheckInInput): Promise<string | null> {
     if (!tripData) return 'Trip data not loaded.';
     const { nextData, error } = await upsertCheckIn(input, tripData, useRemote);
@@ -635,6 +671,7 @@ export default function App() {
               stays={tripData.stays}
               items={tripData.itineraryItems}
               flights={tripData.flights}
+              travelDays={tripData.travelDays ?? []}
               travelers={tripData.travelers}
               currentTravelerId={currentTraveler.id}
               todayIso={todayIso}
@@ -652,6 +689,14 @@ export default function App() {
               onOpenFlights={() => {
                 setActiveTab('stays');
               }}
+              onAddTravelDay={(suggestedDate) => {
+                setEditingTravelDay(null);
+                setTravelDayInitialDate(suggestedDate);
+                setTravelDaySuggestedTitle('');
+                setTravelDaySuggestedIcon(null);
+                setTravelDayModalOpen(true);
+              }}
+              onOpenTravelDay={handleOpenTravelDay}
             />
           ) : (
             <ItineraryView
@@ -814,6 +859,44 @@ export default function App() {
           }}
           onSave={handleSaveCity}
           onDelete={handleDeleteCity}
+        />
+      )}
+
+      {/* Add / Edit Travel Day Card Modal */}
+      {travelDayModalOpen && currentTraveler && (
+        <TravelDayModal
+          cities={tripData.cities}
+          existingTravelDays={tripData.travelDays ?? []}
+          travelers={tripData.travelers}
+          currentTravelerId={currentTraveler.id}
+          editingTravelDay={editingTravelDay}
+          initialDate={travelDayInitialDate}
+          suggestedTitle={travelDaySuggestedTitle}
+          suggestedIcon={travelDaySuggestedIcon}
+          items={tripData.itineraryItems}
+          onClose={() => {
+            setTravelDayModalOpen(false);
+            setEditingTravelDay(null);
+            setTravelDayInitialDate(null);
+            setTravelDaySuggestedTitle('');
+            setTravelDaySuggestedIcon(null);
+          }}
+          onSave={handleSaveTravelDay}
+          onDelete={handleDeleteTravelDay}
+          onAddPlanForDate={(dateIso) => {
+            setTravelDayModalOpen(false);
+            setEditingItem(null);
+            setPlanDefaultCityId(null);
+            setPlanDefaultDate(dateIso);
+            setPlanModalOpen(true);
+          }}
+          onEditPlan={(item) => {
+            setTravelDayModalOpen(false);
+            setEditingItem(item);
+            setPlanDefaultCityId(item.city_id);
+            setPlanDefaultDate(item.item_date);
+            setPlanModalOpen(true);
+          }}
         />
       )}
 

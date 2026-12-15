@@ -146,6 +146,21 @@ create table if not exists public.check_ins (
 
 create index if not exists check_ins_city_id_idx on public.check_ins (city_id);
 
+create table if not exists public.travel_days (
+  id bigint generated always as identity primary key,
+  day_date date not null unique,
+  title text not null,
+  notes text,
+  icon text check (icon is null or icon in ('plane', 'car', 'boat')),
+  scope text not null default 'all' check (scope in ('all', 'individual')),
+  traveler_ids bigint[] not null default '{}',
+  created_by bigint references public.travelers (id) on delete set null,
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists travel_days_created_by_idx on public.travel_days (created_by);
+create index if not exists travel_days_scope_idx on public.travel_days (scope);
+
 -- 3. Automatic updated_at trigger
 create or replace function public.set_updated_at()
 returns trigger
@@ -182,6 +197,11 @@ create trigger docs_and_lists_set_updated_at
 drop trigger if exists check_ins_set_updated_at on public.check_ins;
 create trigger check_ins_set_updated_at
   before update on public.check_ins
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists travel_days_set_updated_at on public.travel_days;
+create trigger travel_days_set_updated_at
+  before update on public.travel_days
   for each row execute function public.set_updated_at();
 
 -- 4. Private RLS helper functions (avoids infinite recursion on public.travelers)
@@ -273,9 +293,9 @@ grant execute on function private.is_trip_admin() to authenticated;
 grant execute on function private.current_traveler_role() to authenticated;
 
 -- 5. Least-privilege table grants (no anon access at all)
-revoke all on public.travelers, public.cities, public.stays, public.itinerary_items, public.flights, public.docs_and_lists, public.check_ins from anon;
+revoke all on public.travelers, public.cities, public.stays, public.itinerary_items, public.flights, public.docs_and_lists, public.check_ins, public.travel_days from anon;
 
-grant select, insert, update, delete on public.travelers, public.cities, public.stays, public.itinerary_items, public.flights, public.docs_and_lists, public.check_ins to authenticated;
+grant select, insert, update, delete on public.travelers, public.cities, public.stays, public.itinerary_items, public.flights, public.docs_and_lists, public.check_ins, public.travel_days to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 
 grant all on all tables in schema public to service_role;
@@ -289,6 +309,7 @@ alter table public.itinerary_items enable row level security;
 alter table public.flights enable row level security;
 alter table public.docs_and_lists enable row level security;
 alter table public.check_ins enable row level security;
+alter table public.travel_days enable row level security;
 
 -- 7. RLS Policies
 
@@ -505,3 +526,25 @@ create policy "check_ins_delete_self" on public.check_ins
     traveler_id = (select private.current_traveler_id())
     or (select private.is_trip_admin())
   );
+
+-- travel_days: members read, editors insert/update/delete custom non-city day cards
+drop policy if exists "travel_days_select_members" on public.travel_days;
+create policy "travel_days_select_members" on public.travel_days
+  for select to authenticated
+  using ((select private.is_trip_member()));
+
+drop policy if exists "travel_days_insert_editors" on public.travel_days;
+create policy "travel_days_insert_editors" on public.travel_days
+  for insert to authenticated
+  with check ((select private.is_trip_editor()));
+
+drop policy if exists "travel_days_update_editors" on public.travel_days;
+create policy "travel_days_update_editors" on public.travel_days
+  for update to authenticated
+  using ((select private.is_trip_editor()))
+  with check ((select private.is_trip_editor()));
+
+drop policy if exists "travel_days_delete_editors" on public.travel_days;
+create policy "travel_days_delete_editors" on public.travel_days
+  for delete to authenticated
+  using ((select private.is_trip_editor()));

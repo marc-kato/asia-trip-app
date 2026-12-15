@@ -112,3 +112,15 @@ export interface CheckIn {
   note: string | null;
   updated_at: string;
 }
+
+export interface TravelDay {
+  id: number;
+  day_date: string;
+  title: string;
+  notes: string | null;
+  icon: TransitMode | null;
+  scope: ItemScope;
+  traveler_ids: number[];
+  created_by: number | null;
+  updated_at: string;
+}

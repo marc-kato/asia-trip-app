@@ -8,7 +8,7 @@ import {
   type PendingMutation
 } from './offlineStore';
 import { createFallbackTripData, type TripData } from '../data/fallbackSeed';
-import type { CheckIn, CheckInStatus, City, DocItem, Flight, ItineraryItem, Stay, Traveler, TravelerRole } from '../data/types';
+import type { CheckIn, CheckInStatus, City, DocItem, Flight, ItineraryItem, Stay, TravelDay, Traveler, TravelerRole } from '../data/types';
 
 export type NewCityInput = Omit<City, 'id'>;
 export type NewItineraryInput = Omit<ItineraryItem, 'id' | 'updated_at'>;
@@ -16,6 +16,7 @@ export type NewStayInput = Omit<Stay, 'id'>;
 export type NewFlightInput = Omit<Flight, 'id'>;
 export type NewDocInput = Omit<DocItem, 'id'>;
 export type UpsertCheckInInput = Omit<CheckIn, 'updated_at'>;
+export type NewTravelDayInput = Omit<TravelDay, 'id' | 'updated_at'>;
 
 function makeId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -62,14 +63,15 @@ export async function fetchTripData(useRemote: boolean): Promise<{ data: TripDat
       await flushPendingMutations();
     }
 
-    const [travelersRes, citiesRes, staysRes, itemsRes, flightsRes, docsRes, checkInsRes] = await Promise.all([
+    const [travelersRes, citiesRes, staysRes, itemsRes, flightsRes, docsRes, checkInsRes, travelDaysRes] = await Promise.all([
       supabase.from('travelers').select('*').order('id'),
       supabase.from('cities').select('*').order('start_date').order('sort_order'),
       supabase.from('stays').select('*').order('check_in'),
       supabase.from('itinerary_items').select('*').order('item_date', { ascending: true, nullsFirst: false }).order('sort_order').order('id'),
       supabase.from('flights').select('*').order('sort_order'),
       supabase.from('docs_and_lists').select('*').order('sort_order').order('id'),
-      supabase.from('check_ins').select('*').order('updated_at', { ascending: false })
+      supabase.from('check_ins').select('*').order('updated_at', { ascending: false }),
+      supabase.from('travel_days').select('*').order('day_date')
     ]);
 
     const firstError =
@@ -88,8 +90,9 @@ export async function fetchTripData(useRemote: boolean): Promise<{ data: TripDat
         itineraryItems: itemsRes.data ?? [],
         flights: flightsRes.data ?? [],
         docs: docsRes.data ?? [],
-        // Gracefully default to [] if 007_check_ins.sql hasn't been run yet
+        // Gracefully default to [] if optional migrations haven't been run yet
         checkIns: checkInsRes.error ? [] : (checkInsRes.data ?? []),
+        travelDays: travelDaysRes.error ? [] : (travelDaysRes.data ?? []),
         lastSyncedAt: new Date().toISOString()
       };
       await saveCachedTrip(data);
@@ -101,7 +104,7 @@ export async function fetchTripData(useRemote: boolean): Promise<{ data: TripDat
   const cached = await loadCachedTrip();
   if (cached) {
     return {
-      data: { ...cached, checkIns: cached.checkIns ?? [] },
+      data: { ...cached, checkIns: cached.checkIns ?? [], travelDays: cached.travelDays ?? [] },
       fromCache: true,
       pendingCount: pending.length
     };
@@ -1053,6 +1056,112 @@ export async function updateTravelerRole(
   const nextData: TripData = {
     ...currentData,
     travelers: currentData.travelers.map((t) => (t.id === travelerId ? { ...t, role } : t))
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, error: null };
+}
+
+export async function saveTravelDay(
+  input: NewTravelDayInput,
+  editingId: number | null,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; savedDay: TravelDay | null; error: string | null }> {
+  const existingDays = currentData.travelDays ?? [];
+  const now = new Date().toISOString();
+
+  if (useRemote && supabase) {
+    if (!navigator.onLine) {
+      return { nextData: currentData, savedDay: null, error: 'Connect to Wi-Fi to save a custom travel day.' };
+    }
+    const query =
+      editingId !== null && editingId > 0
+        ? supabase.from('travel_days').update(input).eq('id', editingId).select('*').single()
+        : supabase.from('travel_days').insert(input).select('*').single();
+
+    const { data, error } = await query;
+    if (error || !data) {
+      const msg = error?.message ?? 'Failed to save travel day.';
+      if (msg.includes('travel_days')) {
+        return {
+          nextData: currentData,
+          savedDay: null,
+          error: 'Run supabase/migrations/012_travel_days.sql in Supabase SQL Editor first.'
+        };
+      }
+      if (error?.code === '23505' || msg.includes('day_date')) {
+        return {
+          nextData: currentData,
+          savedDay: null,
+          error: 'A custom travel day card already exists for that date.'
+        };
+      }
+      return { nextData: currentData, savedDay: null, error: msg };
+    }
+
+    const saved = data as TravelDay;
+    const nextTravelDays = [
+      ...existingDays.filter((d) => d.id !== saved.id && d.id !== editingId),
+      saved
+    ].sort((a, b) => a.day_date.localeCompare(b.day_date));
+
+    const nextData: TripData = {
+      ...currentData,
+      travelDays: nextTravelDays,
+      lastSyncedAt: now
+    };
+    await saveCachedTrip(nextData);
+    return { nextData, savedDay: saved, error: null };
+  }
+
+  const duplicate = existingDays.find(
+    (d) => d.day_date === input.day_date && d.id !== editingId
+  );
+  if (duplicate) {
+    return {
+      nextData: currentData,
+      savedDay: null,
+      error: 'A custom travel day card already exists for that date.'
+    };
+  }
+
+  const saved: TravelDay = {
+    ...input,
+    id: editingId ?? -Date.now(),
+    updated_at: now
+  };
+  const nextTravelDays = [
+    ...existingDays.filter((d) => d.id !== editingId),
+    saved
+  ].sort((a, b) => a.day_date.localeCompare(b.day_date));
+
+  const nextData: TripData = {
+    ...currentData,
+    travelDays: nextTravelDays
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, savedDay: saved, error: null };
+}
+
+export async function deleteTravelDay(
+  rowId: number,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; error: string | null }> {
+  if (useRemote && supabase && rowId > 0) {
+    if (!navigator.onLine) {
+      return { nextData: currentData, error: 'Connect to Wi-Fi to remove a custom travel day.' };
+    }
+    const { error } = await supabase.from('travel_days').delete().eq('id', rowId);
+    if (error) {
+      return { nextData: currentData, error: error.message };
+    }
+  }
+
+  const nextData: TripData = {
+    ...currentData,
+    travelDays: (currentData.travelDays ?? []).filter((d) => d.id !== rowId),
+    lastSyncedAt: useRemote ? new Date().toISOString() : currentData.lastSyncedAt
   };
   await saveCachedTrip(nextData);
   return { nextData, error: null };
