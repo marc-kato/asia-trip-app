@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Building2, CalendarDays, ChevronRight, Plane, Sparkles } from 'lucide-react';
-import type { City, Flight, ItineraryItem, Stay, Traveler } from '../data/types';
+import { Building2, CalendarDays, Car, ChevronRight, Plane, Ship, Sparkles } from 'lucide-react';
+import type { City, Flight, ItineraryItem, Stay, TransitMode, Traveler } from '../data/types';
 import { compareItineraryItems } from '../lib/itinerarySort';
+import { resolveTransitMode } from '../lib/transitMode';
 
 interface TripOverviewViewProps {
   cities: City[];
@@ -189,11 +190,24 @@ export function TripOverviewView({
       // 3. Destination / overnight city at the end if not already added
       pushCity(city);
 
+      // Collect unique transport modes for this day (flights + transit plans, max 2 for calendar clarity)
+      const transitModes: TransitMode[] = [];
+      const pushMode = (m: TransitMode | null) => {
+        if (m && !transitModes.includes(m)) {
+          transitModes.push(m);
+        }
+      };
+      if (dayFlights.length > 0) pushMode('plane');
+      for (const p of dayPlans) {
+        pushMode(resolveTransitMode(p));
+      }
+
       return {
         iso,
         city,
         dayCities: orderedCities,
         dayFlights,
+        transitModes: transitModes.slice(0, 2),
         shownStays,
         dayPlans
       };
@@ -327,7 +341,7 @@ export function TripOverviewView({
                 : getCityStyle(sum?.city?.slug).dot;
               const dotSize = isMultiCity ? '10px' : '7px';
               const isToday = iso === todayIso;
-              const hasFlight = (sum?.dayFlights.length ?? 0) > 0;
+              const transitModes = sum?.transitModes ?? [];
               const planCount = sum?.dayPlans.length ?? 0;
 
               return (
@@ -342,13 +356,21 @@ export function TripOverviewView({
                   }`}
                 >
                   <span className="leading-none">{dayNum}</span>
-                  <span className="flex items-center gap-1 h-2.5">
+                  <span className="flex items-center gap-0.5 h-2.5">
                     <span
                       className="rounded-full shrink-0"
                       style={{ width: dotSize, height: dotSize, background: dotBg }}
                     />
-                    {hasFlight && <Plane className="w-2.5 h-2.5 text-slate-500 shrink-0" />}
-                    {!hasFlight && planCount > 0 && (
+                    {transitModes.map((m) =>
+                      m === 'plane' ? (
+                        <Plane key={m} className="w-2.5 h-2.5 text-indigo-600 shrink-0" />
+                      ) : m === 'car' ? (
+                        <Car key={m} className="w-2.5 h-2.5 text-teal-700 shrink-0" />
+                      ) : (
+                        <Ship key={m} className="w-2.5 h-2.5 text-sky-600 shrink-0" />
+                      )
+                    )}
+                    {transitModes.length === 0 && planCount > 0 && (
                       <span className="text-[9px] font-semibold text-slate-400 leading-none">
                         {planCount}
                       </span>

@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { User, Users, X } from 'lucide-react';
-import type { City, ItemCategory, ItemScope, ItemStatus, ItineraryItem, Traveler } from '../data/types';
+import { Car, Plane, Ship, User, Users, X } from 'lucide-react';
+import type { City, ItemCategory, ItemScope, ItemStatus, ItineraryItem, TransitMode, Traveler } from '../data/types';
 import type { NewItineraryInput } from '../lib/tripService';
 import type { PlaceResult } from '../lib/placeSearch';
+import { inferTransitMode } from '../lib/transitMode';
 import { PlaceSearchBox } from './PlaceSearchBox';
 
 interface PlanModalProps {
@@ -35,6 +36,10 @@ export function PlanModal({
   const [timeLabel, setTimeLabel] = useState(editingItem?.time_label ?? '');
   const [category, setCategory] = useState<ItemCategory>(editingItem?.category ?? 'activity');
   const [categoryTouched, setCategoryTouched] = useState(Boolean(editingItem));
+  const [transitMode, setTransitMode] = useState<TransitMode>(
+    editingItem?.transit_mode ?? inferTransitMode(editingItem?.title ?? '', editingItem?.notes)
+  );
+  const [transitModeTouched, setTransitModeTouched] = useState(Boolean(editingItem?.transit_mode));
   const [status, setStatus] = useState<ItemStatus>(editingItem?.status ?? 'tentative');
   const [statusTouched, setStatusTouched] = useState(Boolean(editingItem));
   const [scope, setScope] = useState<ItemScope>(editingItem?.scope ?? 'all');
@@ -96,6 +101,7 @@ export function PlanModal({
       sort_order: timingChanged ? 0 : editingItem.sort_order,
       title: title.trim(),
       category,
+      transit_mode: category === 'transit' ? transitMode : null,
       status,
       scope,
       traveler_ids: scope === 'all' ? [] : selectedTravelers.length > 0 ? selectedTravelers : [currentTravelerId],
@@ -198,7 +204,13 @@ export function PlanModal({
               type="text"
               required
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                const nextTitle = e.target.value;
+                setTitle(nextTitle);
+                if (!transitModeTouched) {
+                  setTransitMode(inferTransitMode(nextTitle, notes));
+                }
+              }}
               placeholder="Auto-filled from place search, or type a title"
               className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-600"
             />
@@ -301,6 +313,38 @@ export function PlanModal({
               </select>
             </div>
           </div>
+
+          {category === 'transit' && (
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-700">Transport Icon (Calendar &amp; Badge)</label>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    ['plane', 'Plane', Plane],
+                    ['car', 'Car / Bus', Car],
+                    ['boat', 'Boat', Ship]
+                  ] as const
+                ).map(([val, label, Icon]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => {
+                      setTransitMode(val);
+                      setTransitModeTouched(true);
+                    }}
+                    className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl border text-xs font-semibold transition ${
+                      transitMode === val
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : 'bg-white text-slate-700 border-slate-200 hover:border-teal-600'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="space-y-1">
             <label className="text-xs font-semibold text-slate-700">Notes</label>

@@ -153,6 +153,10 @@ html[data-theme="neon"] .text-amber-700 {
   color: #fcd34d;
 }
 
+html[data-theme="neon"] .text-sky-600 {
+  color: #38bdf8;
+}
+
 html[data-theme="neon"] .text-teal-900,
 html[data-theme="neon"] .text-teal-950 {
   color: #ecfeff;

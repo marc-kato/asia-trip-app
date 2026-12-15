@@ -5,12 +5,15 @@ import {
   ArrowUp,
   ArrowUpDown,
   Calendar,
+  Car,
   Clock,
   ExternalLink,
   MapPin,
   Pencil,
+  Plane,
   Plus,
   RotateCcw,
+  Ship,
   Sparkles,
   ThumbsUp,
   Trash2,
@@ -25,6 +28,7 @@ import {
   getEffectiveSortSlot,
   isCustomSorted
 } from '../lib/itinerarySort';
+import { resolveTransitMode } from '../lib/transitMode';
 
 interface ItineraryViewProps {
   city: City;
@@ -472,7 +476,14 @@ export function ItineraryView({
                         {item.time_label}
                       </span>
                     )}
-                    <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 capitalize text-[11px]">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 capitalize text-[11px]">
+                      {(() => {
+                        const mode = resolveTransitMode(item);
+                        if (mode === 'plane') return <Plane className="w-3 h-3 text-indigo-600" />;
+                        if (mode === 'car') return <Car className="w-3 h-3 text-teal-700" />;
+                        if (mode === 'boat') return <Ship className="w-3 h-3 text-sky-600" />;
+                        return null;
+                      })()}
                       {item.category}
                     </span>
                     {item.scope === 'all' ? (

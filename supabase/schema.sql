@@ -73,6 +73,8 @@ create table if not exists public.itinerary_items (
   title text not null,
   category text not null default 'activity'
     check (category in ('transit', 'food', 'bars', 'sight', 'special', 'activity')),
+  transit_mode text
+    check (transit_mode is null or transit_mode in ('plane', 'car', 'boat')),
   status text not null default 'tentative'
     check (status in ('confirmed', 'tentative', 'idea')),
   scope text not null default 'all'
