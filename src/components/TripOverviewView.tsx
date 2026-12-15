@@ -273,7 +273,6 @@ export function TripOverviewView({
                 key={c.id}
                 type="button"
                 onClick={() => onOpenCity(c.id)}
-                style={{ backgroundImage: `linear-gradient(${st.dot}14, ${st.dot}14)` }}
                 className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-700 hover:border-teal-600"
               >
                 <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: st.dot }} />
@@ -342,13 +341,6 @@ export function TripOverviewView({
               const transitModes = sum?.transitModes ?? [];
               const planCount = sum?.dayPlans.length ?? 0;
 
-              const cellTint =
-                !isToday && hasCity
-                  ? isMultiCity && fromDot && toDot
-                    ? `linear-gradient(90deg, ${fromDot}1c 0%, ${fromDot}1c 50%, ${toDot}1c 50%, ${toDot}1c 100%)`
-                    : `linear-gradient(${singleDot}18, ${singleDot}18)`
-                  : undefined;
-
               const accentBarBg =
                 isMultiCity && fromDot && toDot
                   ? `linear-gradient(90deg, ${fromDot} 0%, ${fromDot} 50%, ${toDot} 50%, ${toDot} 100%)`
@@ -365,7 +357,6 @@ export function TripOverviewView({
                   type="button"
                   title={cellTitle}
                   onClick={() => scrollToDay(iso)}
-                  style={cellTint ? { backgroundImage: cellTint } : undefined}
                   className={`h-11 pb-0.5 rounded-xl border flex flex-col items-center justify-center gap-0.5 transition text-xs font-bold relative overflow-hidden ${
                     isToday
                       ? 'ring-2 ring-teal-700 bg-teal-50 border-teal-600 text-teal-900'
