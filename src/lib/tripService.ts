@@ -380,7 +380,7 @@ export async function toggleDocCheck(
   currentData: TripData,
   useRemote: boolean
 ): Promise<{ nextData: TripData; queued: boolean; error: string | null }> {
-  const isSharedBooking = !doc.track_per_person && (doc.responsible_ids?.length ?? 0) > 0;
+  const isSingleGroupCheck = doc.kind === 'ticket' && doc.track_per_person === false;
 
   if (useRemote && supabase && navigator.onLine && doc.id > 0) {
     // Fetch latest checked_by from Supabase first so concurrent checks by other travelers are never overwritten
@@ -393,7 +393,7 @@ export async function toggleDocCheck(
     const baseChecked: number[] =
       !readErr && Array.isArray(latestRow?.checked_by) ? (latestRow.checked_by as number[]) : doc.checked_by;
 
-    const nextChecked = isSharedBooking
+    const nextChecked = isSingleGroupCheck
       ? baseChecked.length > 0
         ? []
         : [travelerId]
@@ -428,7 +428,7 @@ export async function toggleDocCheck(
     }
   }
 
-  const nextChecked = isSharedBooking
+  const nextChecked = isSingleGroupCheck
     ? doc.checked_by.length > 0
       ? []
       : [travelerId]

@@ -216,15 +216,15 @@ export function TicketModal({
                   }`}
                 >
                   <Users className="w-3.5 h-3.5 shrink-0" />
-                  Info Only
+                  Group
                 </button>
               </div>
               <p className="text-[11px] text-slate-500">
                 {trackingMode === 'per_person'
                   ? 'Each included traveler checks off when they have bought or downloaded their own.'
                   : trackingMode === 'shared'
-                    ? 'Select 1 or more people responsible to book once. Once any of them checks it off, everyone included sees Booked.'
-                    : 'Displays booking info & link for everyone included without checkboxes.'}
+                    ? 'Assign 1 or more people responsible to book once. Once any of them marks it done, everyone included sees Done ✓.'
+                    : 'One shared checkbox for the whole group — any editor can mark it done once booked.'}
               </p>
             </div>
           )}
