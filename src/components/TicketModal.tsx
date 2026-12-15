@@ -46,7 +46,7 @@ export function TicketModal({ kind, travelers, editingTicket, onClose, onSave }:
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!title.trim()) {
-      setError('Enter a ticket or pass name.');
+      setError(isVisa ? 'Enter a visa or entry card name.' : 'Enter a ticket, pass, or rental name.');
       return;
     }
 
@@ -96,10 +96,10 @@ export function TicketModal({ kind, travelers, editingTicket, onClose, onSave }:
               {editingTicket
                 ? isVisa
                   ? 'Edit Visa / Entry Card'
-                  : 'Edit Ticket / Pass'
+                  : 'Edit Ticket, Pass or Rental'
                 : isVisa
                   ? 'Add Visa / Entry Card'
-                  : 'Add Ticket / Pass'}
+                  : 'Add Ticket, Pass or Rental'}
             </h2>
           </div>
           <button
@@ -115,7 +115,7 @@ export function TicketModal({ kind, travelers, editingTicket, onClose, onSave }:
         <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-4">
           <div className="space-y-1">
             <label className="text-xs font-semibold text-slate-700">
-              {isVisa ? 'Visa or Entry Card Name *' : 'Ticket or Pass Name *'}
+              {isVisa ? 'Visa or Entry Card Name *' : 'Ticket, Pass or Rental Name *'}
             </label>
             <input
               type="text"
@@ -125,7 +125,7 @@ export function TicketModal({ kind, travelers, editingTicket, onClose, onSave }:
               placeholder={
                 isVisa
                   ? 'e.g., Laos Tourist eVisa ($50)'
-                  : 'e.g., Hong Kong → Macau Bus Ticket (HZMB)'
+                  : 'e.g., Thrifty SMF Van or HK → Macau Bus'
               }
               className="w-full px-3 py-2 text-base rounded-xl border border-slate-300"
             />
@@ -133,7 +133,7 @@ export function TicketModal({ kind, travelers, editingTicket, onClose, onSave }:
 
           <div className="space-y-1">
             <label className="text-xs font-semibold text-slate-700">
-              {isVisa ? 'Target / Due Date (optional)' : 'Travel / Ticket Date (optional)'}
+              {isVisa ? 'Target / Due Date (optional)' : 'Travel / Pickup Date (optional)'}
             </label>
             <input
               type="date"
@@ -185,7 +185,7 @@ export function TicketModal({ kind, travelers, editingTicket, onClose, onSave }:
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <label className="text-xs font-semibold text-slate-700">
-                {isVisa ? 'Who Needs This Visa / Card?' : 'Who Needs This Ticket?'}
+                {isVisa ? 'Who Needs This Visa / Card?' : 'Who Is Included?'}
               </label>
               {appliesTo === 'selected' && (
                 <div className="flex items-center gap-2 text-[11px] font-semibold">
@@ -304,7 +304,7 @@ export function TicketModal({ kind, travelers, editingTicket, onClose, onSave }:
               disabled={saving}
               className="flex-1 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold disabled:opacity-60"
             >
-              {saving ? 'Saving…' : editingTicket ? 'Save Changes' : isVisa ? 'Add Visa / Card' : 'Add Ticket'}
+              {saving ? 'Saving…' : editingTicket ? 'Save Changes' : isVisa ? 'Add Visa / Card' : 'Add Booking'}
             </button>
           </div>
         </form>

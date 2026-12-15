@@ -254,12 +254,12 @@ export function DocsView({
         </div>
       </section>
 
-      {/* Tickets & Passes (Bus, Ferry, Train, Attractions) */}
+      {/* Tickets, Passes & Rentals (Bus, Ferry, Train, Attractions, Car Rentals) */}
       <section className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-            <Ticket className="w-4 h-4 text-teal-700" />
-            Tickets &amp; Passes
+            <Ticket className="w-4 h-4 text-teal-700 shrink-0" />
+            Tickets, Passes &amp; Rentals
           </h2>
           {canManageTickets && (
             <button
@@ -269,10 +269,10 @@ export function DocsView({
                 setEditingTicket(null);
                 setTicketModalOpen(true);
               }}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold transition"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold shrink-0 transition"
             >
               <Plus className="w-3.5 h-3.5" />
-              Add Ticket
+              Add
             </button>
           )}
         </div>
@@ -280,10 +280,10 @@ export function DocsView({
         <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden shadow-2xs">
           {tickets.length === 0 ? (
             <div className="p-4 text-xs text-slate-500 text-center space-y-1">
-              <p>No transit or attraction tickets added yet.</p>
+              <p>No tickets, passes, or rentals added yet.</p>
               {canManageTickets && (
                 <p className="text-[11px] text-slate-400">
-                  Tap <strong>+ Add Ticket</strong> for bus, ferry, train, or attraction passes.
+                  Tap <strong>+ Add</strong> for bus, ferry, train, attraction passes, or car rentals.
                 </p>
               )}
             </div>
@@ -342,7 +342,7 @@ export function DocsView({
                           </span>
                         ) : (
                           <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-semibold">
-                            Group ticket
+                            Group booking
                           </span>
                         )}
                         {canManageTickets && (
@@ -396,7 +396,7 @@ export function DocsView({
                         rel="noreferrer"
                         className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline pt-0.5"
                       >
-                        Open Ticket / Booking Link
+                        Open Booking / Ticket Link
                         <ExternalLink className="w-3 h-3" />
                       </a>
                     )}
