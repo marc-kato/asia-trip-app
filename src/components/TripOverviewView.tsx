@@ -15,49 +15,44 @@ interface TripOverviewViewProps {
   onOpenCity: (cityId: number) => void;
 }
 
-const CITY_ACCENTS: Record<string, { dot: string; badge: string; cell: string }> = {
-  macau: {
-    dot: '#d97706',
-    badge: 'bg-amber-50 text-amber-800 border-amber-200',
-    cell: 'bg-amber-50 border-amber-200 text-amber-900'
-  },
-  'hong-kong': {
-    dot: '#e11d48',
-    badge: 'bg-rose-50 text-rose-700 border-rose-200',
-    cell: 'bg-rose-50 border-rose-200 text-rose-900'
-  },
-  vientiane: {
-    dot: '#0f766e',
-    badge: 'bg-teal-50 text-teal-800 border-teal-200',
-    cell: 'bg-teal-50 border-teal-200 text-teal-900'
-  },
-  'luang-prabang': {
-    dot: '#059669',
-    badge: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-    cell: 'bg-emerald-50 border-emerald-200 text-emerald-900'
-  },
-  bangkok: {
-    dot: '#4f46e5',
-    badge: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-    cell: 'bg-indigo-50 border-indigo-200 text-indigo-900'
-  }
+interface CityAccent {
+  dot: string;
+}
+
+const CITY_ACCENTS: Record<string, CityAccent> = {
+  macau: { dot: '#d97706' }, // Amber
+  'hong-kong': { dot: '#e11d48' }, // Rose
+  vientiane: { dot: '#0ea5e9' }, // Sky Blue
+  'luang-prabang': { dot: '#16a34a' }, // True Green
+  bangkok: { dot: '#7c3aed' } // Violet
 };
 
-function getCityStyle(slug: string | undefined) {
-  if (!slug) {
-    return {
-      dot: '#64748b',
-      badge: 'bg-slate-100 text-slate-600 border-slate-200',
-      cell: 'bg-slate-100 border-slate-200 text-slate-700'
-    };
+// Distinct secondary hues for custom / side-trip cities so added stops never collide with the main route
+const FALLBACK_CITY_ACCENTS: CityAccent[] = [
+  { dot: '#c026d3' }, // Fuchsia
+  { dot: '#ea580c' }, // Orange
+  { dot: '#06b6d4' }, // Cyan
+  { dot: '#65a30d' }, // Lime
+  { dot: '#ec4899' }, // Pink
+  { dot: '#ca8a04' } // Yellow-Gold
+];
+
+const NEUTRAL_CITY_ACCENT: CityAccent = { dot: '#64748b' };
+
+function hashSlug(slug: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < slug.length; i++) {
+    hash ^= slug.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
   }
-  return (
-    CITY_ACCENTS[slug] ?? {
-      dot: '#0f766e',
-      badge: 'bg-teal-50 text-teal-800 border-teal-200',
-      cell: 'bg-teal-50 border-teal-200 text-teal-900'
-    }
-  );
+  return hash >>> 0;
+}
+
+function getCityStyle(slug: string | undefined): CityAccent {
+  if (!slug) return NEUTRAL_CITY_ACCENT;
+  const preset = CITY_ACCENTS[slug];
+  if (preset) return preset;
+  return FALLBACK_CITY_ACCENTS[hashSlug(slug) % FALLBACK_CITY_ACCENTS.length];
 }
 
 function addDaysIso(iso: string, days: number): string {
@@ -278,9 +273,10 @@ export function TripOverviewView({
                 key={c.id}
                 type="button"
                 onClick={() => onOpenCity(c.id)}
-                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-700 hover:border-teal-600"
+                style={{ backgroundImage: `linear-gradient(${st.dot}14, ${st.dot}14)` }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-700 hover:border-teal-600"
               >
-                <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: st.dot }} />
+                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: st.dot }} />
                 {c.name}
                 {c.scope === 'individual' && (
                   <span className="text-[9px] text-indigo-700 font-bold">Side</span>
@@ -331,25 +327,46 @@ export function TripOverviewView({
           </div>
           <div className="grid grid-cols-7 gap-1">
             {calendarCells.map((iso, idx) => {
-              if (!iso) return <div key={`blank-${idx}`} className="h-10" />;
+              if (!iso) return <div key={`blank-${idx}`} className="h-11" />;
               const sum = summaryByIso.get(iso);
-              const { dayNum } = formatDayParts(iso);
+              const { dayNum, monthDay } = formatDayParts(iso);
               const dayCities = sum?.dayCities ?? [];
               const isMultiCity = dayCities.length >= 2;
-              const dotBg = isMultiCity
-                ? `linear-gradient(90deg, ${getCityStyle(dayCities[0].slug).dot} 0%, ${getCityStyle(dayCities[0].slug).dot} 44%, #ffffff 45%, #ffffff 55%, ${getCityStyle(dayCities[dayCities.length - 1].slug).dot} 56%, ${getCityStyle(dayCities[dayCities.length - 1].slug).dot} 100%)`
-                : getCityStyle(sum?.city?.slug).dot;
-              const dotSize = isMultiCity ? '10px' : '7px';
+              const fromDot = isMultiCity ? getCityStyle(dayCities[0].slug).dot : null;
+              const toDot = isMultiCity
+                ? getCityStyle(dayCities[dayCities.length - 1].slug).dot
+                : null;
+              const singleDot = getCityStyle(sum?.city?.slug).dot;
+              const hasCity = isMultiCity || Boolean(sum?.city);
               const isToday = iso === todayIso;
               const transitModes = sum?.transitModes ?? [];
               const planCount = sum?.dayPlans.length ?? 0;
+
+              const cellTint =
+                !isToday && hasCity
+                  ? isMultiCity && fromDot && toDot
+                    ? `linear-gradient(90deg, ${fromDot}1c 0%, ${fromDot}1c 50%, ${toDot}1c 50%, ${toDot}1c 100%)`
+                    : `linear-gradient(${singleDot}18, ${singleDot}18)`
+                  : undefined;
+
+              const accentBarBg =
+                isMultiCity && fromDot && toDot
+                  ? `linear-gradient(90deg, ${fromDot} 0%, ${fromDot} 50%, ${toDot} 50%, ${toDot} 100%)`
+                  : singleDot;
+
+              const cellTitle =
+                dayCities.length > 0
+                  ? `${monthDay}: ${dayCities.map((c) => c.name).join(' → ')}`
+                  : monthDay;
 
               return (
                 <button
                   key={iso}
                   type="button"
+                  title={cellTitle}
                   onClick={() => scrollToDay(iso)}
-                  className={`h-10 rounded-xl border flex flex-col items-center justify-center gap-0.5 transition text-xs font-bold relative ${
+                  style={cellTint ? { backgroundImage: cellTint } : undefined}
+                  className={`h-11 pb-0.5 rounded-xl border flex flex-col items-center justify-center gap-0.5 transition text-xs font-bold relative overflow-hidden ${
                     isToday
                       ? 'ring-2 ring-teal-700 bg-teal-50 border-teal-600 text-teal-900'
                       : 'bg-slate-50 border-slate-200 hover:border-teal-600 text-slate-800'
@@ -357,10 +374,23 @@ export function TripOverviewView({
                 >
                   <span className="leading-none">{dayNum}</span>
                   <span className="flex items-center gap-0.5 h-2.5">
-                    <span
-                      className="rounded-full shrink-0"
-                      style={{ width: dotSize, height: dotSize, background: dotBg }}
-                    />
+                    {isMultiCity && fromDot && toDot ? (
+                      <span className="inline-flex items-center gap-[2px] shrink-0">
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: fromDot }}
+                        />
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: toDot }}
+                        />
+                      </span>
+                    ) : (
+                      <span
+                        className="w-[7px] h-[7px] rounded-full shrink-0"
+                        style={{ backgroundColor: singleDot }}
+                      />
+                    )}
                     {transitModes.map((m) =>
                       m === 'plane' ? (
                         <Plane key={m} className="w-2.5 h-2.5 text-indigo-600 shrink-0" />
@@ -376,6 +406,13 @@ export function TripOverviewView({
                       </span>
                     )}
                   </span>
+                  {hasCity && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 bottom-0 h-[3px]"
+                      style={{ background: accentBarBg }}
+                    />
+                  )}
                 </button>
               );
             })}
@@ -388,10 +425,11 @@ export function TripOverviewView({
         {daySummaries.map(({ iso, city, dayCities, dayFlights, shownStays, dayPlans }) => {
           const { weekday, monthDay } = formatDayParts(iso);
           const isMultiCityCard = dayCities.length >= 2;
-          const cardDotBg = isMultiCityCard
-            ? `linear-gradient(90deg, ${getCityStyle(dayCities[0].slug).dot} 0%, ${getCityStyle(dayCities[0].slug).dot} 44%, #ffffff 45%, #ffffff 55%, ${getCityStyle(dayCities[dayCities.length - 1].slug).dot} 56%, ${getCityStyle(dayCities[dayCities.length - 1].slug).dot} 100%)`
-            : getCityStyle(city?.slug).dot;
-          const cardDotSize = isMultiCityCard ? '10px' : '8px';
+          const cardFromDot = isMultiCityCard ? getCityStyle(dayCities[0].slug).dot : null;
+          const cardToDot = isMultiCityCard
+            ? getCityStyle(dayCities[dayCities.length - 1].slug).dot
+            : null;
+          const cardSingleDot = getCityStyle(city?.slug).dot;
           const isToday = iso === todayIso;
           const targetCityId =
             city?.id ?? dayPlans[0]?.city_id ?? shownStays[0]?.city_id ?? cities[0]?.id;
@@ -419,10 +457,23 @@ export function TripOverviewView({
               {/* Left Date + City Color Bar */}
               <div className="w-16 shrink-0 flex flex-col items-start gap-1">
                 <div className="flex items-center gap-1.5">
-                  <span
-                    className="rounded-full shrink-0"
-                    style={{ width: cardDotSize, height: cardDotSize, background: cardDotBg }}
-                  />
+                  {isMultiCityCard && cardFromDot && cardToDot ? (
+                    <span className="inline-flex items-center gap-[3px] shrink-0">
+                      <span
+                        className="w-[7px] h-[7px] rounded-full shrink-0"
+                        style={{ backgroundColor: cardFromDot }}
+                      />
+                      <span
+                        className="w-[7px] h-[7px] rounded-full shrink-0"
+                        style={{ backgroundColor: cardToDot }}
+                      />
+                    </span>
+                  ) : (
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: cardSingleDot }}
+                    />
+                  )}
                   <span className="text-[11px] font-bold uppercase text-slate-500">{weekday}</span>
                 </div>
                 <div className="text-xs font-bold text-slate-900 leading-tight">{monthDay}</div>
