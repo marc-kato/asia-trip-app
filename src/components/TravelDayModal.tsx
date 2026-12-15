@@ -141,28 +141,27 @@ export function TravelDayModal({
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-4">
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700">Date *</label>
-              <input
-                type="date"
-                required
-                value={dayDate}
-                onChange={(e) => setDayDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700">Card Title *</label>
-              <input
-                type="text"
-                required
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g., SFO Departure"
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-600"
-              />
-            </div>
+          <div className="space-y-1">
+            <label className="text-xs font-semibold text-slate-700">Card Title *</label>
+            <input
+              type="text"
+              required
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="e.g., SFO Departure"
+              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-semibold text-slate-700">Date *</label>
+            <input
+              type="date"
+              required
+              value={dayDate}
+              onChange={(e) => setDayDate(e.target.value)}
+              className="block w-full min-w-0 max-w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-white"
+            />
           </div>
 
           {overlappingCity && (
