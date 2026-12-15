@@ -51,6 +51,8 @@ import { DocsView } from './components/DocsView';
 import { ThemePickerModal } from './components/ThemePickerModal';
 import { TripOverviewView } from './components/TripOverviewView';
 import { AddCityModal } from './components/AddCityModal';
+import { UpdateBanner } from './components/UpdateBanner';
+import { useAppUpdate } from './lib/useAppUpdate';
 
 type AppTab = 'itinerary' | 'map' | 'stays' | 'docs';
 
@@ -90,6 +92,7 @@ export default function App() {
   const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [themeId, setThemeId] = useState<ThemeId>(() => getSavedTheme());
   const lastAutoSyncRef = useRef<number>(0);
+  const appUpdate = useAppUpdate();
 
   const useRemote = Boolean(isSupabaseConfigured && session && !previewMode);
 
@@ -199,6 +202,11 @@ export default function App() {
     };
   }, [useRemote, refreshData]);
 
+  const handleManualSync = useCallback(() => {
+    void refreshData();
+    void appUpdate.checkForUpdate({ force: true });
+  }, [refreshData, appUpdate]);
+
   if (!authChecked) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-500">
@@ -208,7 +216,19 @@ export default function App() {
   }
 
   if (!session && !hasOfflineCachedAuth && !previewMode) {
-    return <AuthGate onEnterPreview={() => setPreviewMode(true)} />;
+    return (
+      <>
+        {appUpdate.updateAvailable && (
+          <UpdateBanner
+            floating
+            updating={appUpdate.updating}
+            onUpdate={appUpdate.applyUpdate}
+            onDismiss={appUpdate.dismissUpdate}
+          />
+        )}
+        <AuthGate onEnterPreview={() => setPreviewMode(true)} />
+      </>
+    );
   }
 
   if (!tripData || !loadedOnce) {
@@ -439,6 +459,13 @@ export default function App() {
     <div className="min-h-screen w-full bg-slate-50 text-slate-900 flex flex-col max-w-lg mx-auto border-x border-slate-200/70 overflow-x-clip">
       {/* Top Sticky Header */}
       <header className="sticky top-0 z-30 w-full min-w-0 bg-white/95 backdrop-blur border-b border-slate-200 px-4 pt-3 pb-2.5 space-y-2.5">
+        {appUpdate.updateAvailable && (
+          <UpdateBanner
+            updating={appUpdate.updating}
+            onUpdate={appUpdate.applyUpdate}
+            onDismiss={appUpdate.dismissUpdate}
+          />
+        )}
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="min-w-0">
             <h1 className="text-lg font-bold text-slate-900 leading-tight truncate">Asia 2027</h1>
@@ -465,7 +492,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={refreshData}
+              onClick={handleManualSync}
               disabled={syncing}
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${
                 !isOnline
@@ -474,7 +501,7 @@ export default function App() {
                     ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
                     : 'bg-emerald-50 text-emerald-700 border-emerald-200'
               }`}
-              title="Tap to sync latest trip data"
+              title="Tap to sync latest trip data and check for app updates"
             >
               {syncing ? (
                 <RefreshCw className="w-3 h-3 animate-spin" />
