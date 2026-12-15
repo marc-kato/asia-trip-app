@@ -326,7 +326,7 @@ export function TripOverviewView({
           </div>
           <div className="grid grid-cols-7 gap-1">
             {calendarCells.map((iso, idx) => {
-              if (!iso) return <div key={`blank-${idx}`} className="h-11" />;
+              if (!iso) return <div key={`blank-${idx}`} className="h-10" />;
               const sum = summaryByIso.get(iso);
               const { dayNum, monthDay } = formatDayParts(iso);
               const dayCities = sum?.dayCities ?? [];
@@ -336,15 +336,9 @@ export function TripOverviewView({
                 ? getCityStyle(dayCities[dayCities.length - 1].slug).dot
                 : null;
               const singleDot = getCityStyle(sum?.city?.slug).dot;
-              const hasCity = isMultiCity || Boolean(sum?.city);
               const isToday = iso === todayIso;
               const transitModes = sum?.transitModes ?? [];
               const planCount = sum?.dayPlans.length ?? 0;
-
-              const accentBarBg =
-                isMultiCity && fromDot && toDot
-                  ? `linear-gradient(90deg, ${fromDot} 0%, ${fromDot} 50%, ${toDot} 50%, ${toDot} 100%)`
-                  : singleDot;
 
               const cellTitle =
                 dayCities.length > 0
@@ -357,7 +351,7 @@ export function TripOverviewView({
                   type="button"
                   title={cellTitle}
                   onClick={() => scrollToDay(iso)}
-                  className={`h-11 pb-0.5 rounded-xl border flex flex-col items-center justify-center gap-0.5 transition text-xs font-bold relative overflow-hidden ${
+                  className={`h-10 rounded-xl border flex flex-col items-center justify-center gap-0.5 transition text-xs font-bold relative ${
                     isToday
                       ? 'ring-2 ring-teal-700 bg-teal-50 border-teal-600 text-teal-900'
                       : 'bg-slate-50 border-slate-200 hover:border-teal-600 text-slate-800'
@@ -397,13 +391,6 @@ export function TripOverviewView({
                       </span>
                     )}
                   </span>
-                  {hasCity && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute inset-x-0 bottom-0 h-[3px]"
-                      style={{ background: accentBarBg }}
-                    />
-                  )}
                 </button>
               );
             })}
