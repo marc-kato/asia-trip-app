@@ -320,7 +320,14 @@ export function TripOverviewView({
               if (!iso) return <div key={`blank-${idx}`} className="h-10" />;
               const sum = summaryByIso.get(iso);
               const { dayNum } = formatDayParts(iso);
-              const cityStyle = getCityStyle(sum?.city?.slug);
+              const dayCities = sum?.dayCities ?? [];
+              const dotColors =
+                dayCities.length >= 2
+                  ? [
+                      getCityStyle(dayCities[0].slug).dot,
+                      getCityStyle(dayCities[dayCities.length - 1].slug).dot
+                    ]
+                  : [getCityStyle(sum?.city?.slug).dot];
               const isToday = iso === todayIso;
               const hasFlight = (sum?.dayFlights.length ?? 0) > 0;
               const planCount = sum?.dayPlans.length ?? 0;
@@ -338,11 +345,14 @@ export function TripOverviewView({
                 >
                   <span className="leading-none">{dayNum}</span>
                   <span className="flex items-center gap-0.5">
-                    <span
-                      className="w-1.5 h-1.5 rounded-full"
-                      style={{ backgroundColor: cityStyle.dot }}
-                    />
-                    {hasFlight && <Plane className="w-2.5 h-2.5 text-slate-500" />}
+                    {dotColors.map((color, dIdx) => (
+                      <span
+                        key={dIdx}
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: color }}
+                      />
+                    ))}
+                    {hasFlight && <Plane className="w-2.5 h-2.5 text-slate-500 shrink-0" />}
                     {!hasFlight && planCount > 0 && (
                       <span className="text-[9px] font-semibold text-slate-400 leading-none">
                         {planCount}
@@ -360,7 +370,13 @@ export function TripOverviewView({
       <div className="space-y-2">
         {daySummaries.map(({ iso, city, dayCities, dayFlights, shownStays, dayPlans }) => {
           const { weekday, monthDay } = formatDayParts(iso);
-          const style = getCityStyle(city?.slug);
+          const cardDotColors =
+            dayCities.length >= 2
+              ? [
+                  getCityStyle(dayCities[0].slug).dot,
+                  getCityStyle(dayCities[dayCities.length - 1].slug).dot
+                ]
+              : [getCityStyle(city?.slug).dot];
           const isToday = iso === todayIso;
           const targetCityId =
             city?.id ?? dayPlans[0]?.city_id ?? shownStays[0]?.city_id ?? cities[0]?.id;
@@ -387,11 +403,16 @@ export function TripOverviewView({
             >
               {/* Left Date + City Color Bar */}
               <div className="w-16 shrink-0 flex flex-col items-start gap-1">
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: style.dot }}
-                  />
+                <div className="flex items-center gap-1">
+                  <span className="inline-flex items-center gap-0.5 shrink-0">
+                    {cardDotColors.map((color, dIdx) => (
+                      <span
+                        key={dIdx}
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: color }}
+                      />
+                    ))}
+                  </span>
                   <span className="text-[11px] font-bold uppercase text-slate-500">{weekday}</span>
                 </div>
                 <div className="text-xs font-bold text-slate-900 leading-tight">{monthDay}</div>
