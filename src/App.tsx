@@ -590,6 +590,7 @@ export default function App() {
           ) : (
             <ItineraryView
               city={activeCity}
+              cities={tripData.cities}
               items={tripData.itineraryItems}
               travelers={tripData.travelers}
               currentTravelerId={currentTraveler.id}
@@ -597,6 +598,11 @@ export default function App() {
               todayCityName={todayCity?.name ?? null}
               onJumpToToday={() => {
                 if (todayCity) setActiveCityId(todayCity.id);
+              }}
+              onSwitchCity={(cityId) => {
+                setActiveCityId(cityId);
+                setShowOverview(false);
+                setFocusedPinKey(null);
               }}
               onAddClick={() => {
                 setEditingItem(null);

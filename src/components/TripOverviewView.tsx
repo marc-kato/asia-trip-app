@@ -161,9 +161,38 @@ export function TripOverviewView({
         .filter((it) => (scopeMode === 'everyone' ? true : matchesCurrentTraveler(it)))
         .sort(compareItineraryItems);
 
+      // Build ordered city transition chain for multi-city days (e.g., "Macau → Hong Kong")
+      const orderedCities: City[] = [];
+      const seenCityIds = new Set<number>();
+      const pushCity = (c: City | undefined | null) => {
+        if (c && !seenCityIds.has(c.id)) {
+          seenCityIds.add(c.id);
+          orderedCities.push(c);
+        }
+      };
+
+      // 1. Departing city first if two city date ranges overlap on this day
+      const sortedMatching = [...matchingCities].sort(
+        (a, b) => a.start_date.localeCompare(b.start_date) || a.sort_order - b.sort_order
+      );
+      if (sortedMatching.length > 1) {
+        for (const c of sortedMatching) {
+          if (c.id !== city?.id) pushCity(c);
+        }
+      }
+
+      // 2. Any cities with chronological plans on this day (e.g. Breakfast in Macau before Dinner in HK)
+      for (const p of dayPlans) {
+        pushCity(cityById.get(p.city_id));
+      }
+
+      // 3. Destination / overnight city at the end if not already added
+      pushCity(city);
+
       return {
         iso,
         city,
+        dayCities: orderedCities,
         dayFlights,
         shownStays,
         dayPlans
@@ -329,12 +358,20 @@ export function TripOverviewView({
 
       {/* Compact Day-by-Day Full Trip Timeline */}
       <div className="space-y-2">
-        {daySummaries.map(({ iso, city, dayFlights, shownStays, dayPlans }) => {
+        {daySummaries.map(({ iso, city, dayCities, dayFlights, shownStays, dayPlans }) => {
           const { weekday, monthDay } = formatDayParts(iso);
           const style = getCityStyle(city?.slug);
           const isToday = iso === todayIso;
           const targetCityId =
             city?.id ?? dayPlans[0]?.city_id ?? shownStays[0]?.city_id ?? cities[0]?.id;
+          const headerCityLabel =
+            dayCities.length > 1
+              ? dayCities.map((c) => c.name).join(' → ')
+              : city
+                ? city.name
+                : dayFlights.length > 0
+                  ? 'Travel Day'
+                  : 'Transit';
 
           return (
             <button
@@ -369,7 +406,7 @@ export function TripOverviewView({
               <div className="flex-1 min-w-0 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-900 truncate">
-                    {city ? city.name : dayFlights.length > 0 ? 'Travel Day' : 'Transit'}
+                    {headerCityLabel}
                   </span>
                   <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 </div>

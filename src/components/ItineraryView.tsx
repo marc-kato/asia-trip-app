@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   ArrowDown,
+  ArrowRight,
   ArrowUp,
   ArrowUpDown,
   Calendar,
@@ -18,16 +19,23 @@ import {
   X
 } from 'lucide-react';
 import type { City, ItemStatus, ItineraryItem, Traveler } from '../data/types';
-import { compareItineraryItems, computeReorderedDayUpdates, isCustomSorted } from '../lib/itinerarySort';
+import {
+  compareItineraryItems,
+  computeReorderedDayUpdates,
+  getEffectiveSortSlot,
+  isCustomSorted
+} from '../lib/itinerarySort';
 
 interface ItineraryViewProps {
   city: City;
+  cities: City[];
   items: ItineraryItem[];
   travelers: Traveler[];
   currentTravelerId: number;
   todayIso: string;
   todayCityName: string | null;
   onJumpToToday: () => void;
+  onSwitchCity: (cityId: number) => void;
   onAddClick: () => void;
   onEditClick: (item: ItineraryItem) => void;
   onDeleteClick: (item: ItineraryItem) => void;
@@ -57,12 +65,14 @@ function statusPill(status: ItemStatus): string {
 
 export function ItineraryView({
   city,
+  cities,
   items,
   travelers,
   currentTravelerId,
   todayIso,
   todayCityName,
   onJumpToToday,
+  onSwitchCity,
   onAddClick,
   onEditClick,
   onDeleteClick,
@@ -77,6 +87,7 @@ export function ItineraryView({
   const [reorderMode, setReorderMode] = useState(false);
 
   const travelerById = new Map(travelers.map((t) => [t.id, t]));
+  const cityById = new Map(cities.map((c) => [c.id, c]));
   const selectedPerson = selectedPersonId !== null ? travelerById.get(selectedPersonId) ?? null : null;
 
   function matchesTraveler(item: ItineraryItem, travelerId: number): boolean {
@@ -86,31 +97,46 @@ export function ItineraryView({
     return item.created_by === travelerId;
   }
 
+  function matchesActiveFilters(item: ItineraryItem): boolean {
+    if (statusFilter === 'anytime') {
+      if (item.item_date !== null) return false;
+    } else if (statusFilter !== 'all' && item.status !== statusFilter) {
+      return false;
+    }
+
+    // If a specific person is selected from the Person dropdown:
+    if (selectedPersonId !== null) {
+      if (item.scope === 'all') {
+        return viewMode !== 'individual' && includeGroupForPerson;
+      }
+      return matchesTraveler(item, selectedPersonId);
+    }
+
+    if (viewMode === 'everyone') return true;
+    if (viewMode === 'individual') {
+      return item.scope === 'individual';
+    }
+    // 'mine': All group plans + plans assigned to current traveler
+    return item.scope === 'all' || matchesTraveler(item, currentTravelerId);
+  }
+
   const filtered = items
     .filter((item) => item.city_id === city.id)
-    .filter((item) => {
-      if (statusFilter === 'anytime') {
-        if (item.item_date !== null) return false;
-      } else if (statusFilter !== 'all' && item.status !== statusFilter) {
-        return false;
-      }
-
-      // If a specific person is selected from the Person dropdown:
-      if (selectedPersonId !== null) {
-        if (item.scope === 'all') {
-          return viewMode !== 'individual' && includeGroupForPerson;
-        }
-        return matchesTraveler(item, selectedPersonId);
-      }
-
-      if (viewMode === 'everyone') return true;
-      if (viewMode === 'individual') {
-        return item.scope === 'individual';
-      }
-      // 'mine': All group plans + plans assigned to current traveler
-      return item.scope === 'all' || matchesTraveler(item, currentTravelerId);
-    })
+    .filter(matchesActiveFilters)
     .sort(compareItineraryItems);
+
+  // Cross-city plans on the same date (for transition days like Breakfast in Macau + Dinner in HK)
+  const crossCityByDate = new Map<string, ItineraryItem[]>();
+  for (const item of items) {
+    if (item.city_id === city.id || item.item_date === null) continue;
+    if (!matchesActiveFilters(item)) continue;
+    const list = crossCityByDate.get(item.item_date) ?? [];
+    list.push(item);
+    crossCityByDate.set(item.item_date, list);
+  }
+  for (const list of crossCityByDate.values()) {
+    list.sort(compareItineraryItems);
+  }
 
   const UNSCHEDULED_KEY = '__unscheduled__';
   const grouped = new Map<string, ItineraryItem[]>();
@@ -303,6 +329,29 @@ export function ItineraryView({
           const isUnscheduledSection = dateKey === UNSCHEDULED_KEY;
           const isToday = !isUnscheduledSection && dateKey === todayIso;
           const hasCustomOrder = dayItems.some(isCustomSorted);
+
+          // Cross-city same-day hints (split into Earlier vs Later relative to this city's plans)
+          const otherCityItems = !isUnscheduledSection ? (crossCityByDate.get(dateKey) ?? []) : [];
+          const firstLocalSlot = dayItems.length > 0 ? getEffectiveSortSlot(dayItems[0]) : 7200;
+          const groupedOtherByCity = new Map<number, ItineraryItem[]>();
+          for (const oc of otherCityItems) {
+            const arr = groupedOtherByCity.get(oc.city_id) ?? [];
+            arr.push(oc);
+            groupedOtherByCity.set(oc.city_id, arr);
+          }
+          const earlierCityGroups: Array<{ otherCity: City; plans: ItineraryItem[] }> = [];
+          const laterCityGroups: Array<{ otherCity: City; plans: ItineraryItem[] }> = [];
+          for (const [otherCityId, plans] of groupedOtherByCity.entries()) {
+            const otherCity = cityById.get(otherCityId);
+            if (!otherCity) continue;
+            const otherFirstSlot = getEffectiveSortSlot(plans[0]);
+            if (otherFirstSlot < firstLocalSlot) {
+              earlierCityGroups.push({ otherCity, plans });
+            } else {
+              laterCityGroups.push({ otherCity, plans });
+            }
+          }
+
           return (
           <section key={dateKey} className="space-y-2">
             <div className="pt-1 flex items-center justify-between gap-2">
@@ -340,6 +389,24 @@ export function ItineraryView({
                 </button>
               )}
             </div>
+
+            {/* Earlier same-day plans in another city */}
+            {earlierCityGroups.map(({ otherCity, plans }) => (
+              <button
+                key={`earlier-${otherCity.id}`}
+                type="button"
+                onClick={() => onSwitchCity(otherCity.id)}
+                className="w-full text-left px-3 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-900 flex items-center justify-between gap-2 hover:bg-indigo-100/70 transition"
+              >
+                <span className="min-w-0 truncate">
+                  <strong className="font-semibold">Earlier in {otherCity.name}:</strong>{' '}
+                  {plans
+                    .map((p) => (p.time_label ? `${p.time_label} ${p.title}` : p.title))
+                    .join(' · ')}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 shrink-0 text-indigo-700" />
+              </button>
+            ))}
             {dayItems.map((item, idx) => {
               const assignedNames = item.traveler_ids
                 .map((id) => travelerById.get(id)?.display_name)
@@ -505,6 +572,24 @@ export function ItineraryView({
                 </article>
               );
             })}
+
+            {/* Later same-day plans in another city */}
+            {laterCityGroups.map(({ otherCity, plans }) => (
+              <button
+                key={`later-${otherCity.id}`}
+                type="button"
+                onClick={() => onSwitchCity(otherCity.id)}
+                className="w-full text-left px-3 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-900 flex items-center justify-between gap-2 hover:bg-indigo-100/70 transition"
+              >
+                <span className="min-w-0 truncate">
+                  <strong className="font-semibold">Later in {otherCity.name}:</strong>{' '}
+                  {plans
+                    .map((p) => (p.time_label ? `${p.time_label} ${p.title}` : p.title))
+                    .join(' · ')}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 shrink-0 text-indigo-700" />
+              </button>
+            ))}
           </section>
           );
         })
