@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { CheckSquare, ClipboardCheck, FileCheck2, Ticket, UserCheck, Users, X } from 'lucide-react';
+import { CheckSquare, FileCheck2, Ticket, UserCheck, Users, X } from 'lucide-react';
 import type { DocItem, Traveler } from '../data/types';
 
 export interface TicketFormInput {
@@ -16,18 +16,16 @@ export interface TicketFormInput {
 interface TicketModalProps {
   kind: 'visa' | 'ticket';
   travelers: Traveler[];
-  currentTravelerId: number;
   editingTicket: DocItem | null;
   onClose: () => void;
   onSave: (input: TicketFormInput, editingId: number | null) => Promise<string | null>;
 }
 
-type TrackingMode = 'per_person' | 'shared' | 'info';
+type TrackingMode = 'per_person' | 'group';
 
 export function TicketModal({
   kind,
   travelers,
-  currentTravelerId,
   editingTicket,
   onClose,
   onSave
@@ -38,12 +36,8 @@ export function TicketModal({
 
   const initialMode: TrackingMode = isVisa
     ? 'per_person'
-    : editingTicket
-      ? (editingTicket.track_per_person ?? true)
-        ? 'per_person'
-        : initialResponsible.length > 0
-          ? 'shared'
-          : 'info'
+    : editingTicket && editingTicket.track_per_person === false
+      ? 'group'
       : 'per_person';
 
   const [title, setTitle] = useState(editingTicket?.title ?? '');
@@ -51,9 +45,7 @@ export function TicketModal({
   const [url, setUrl] = useState(editingTicket?.url ?? '');
   const [notes, setNotes] = useState(editingTicket?.notes ?? '');
   const [trackingMode, setTrackingMode] = useState<TrackingMode>(initialMode);
-  const [responsibleIds, setResponsibleIds] = useState<number[]>(
-    initialResponsible.length > 0 ? initialResponsible : [currentTravelerId]
-  );
+  const [responsibleIds, setResponsibleIds] = useState<number[]>(initialResponsible);
   const [appliesTo, setAppliesTo] = useState<'all' | 'selected'>(initialAssigned.length > 0 ? 'selected' : 'all');
   const [selectedIds, setSelectedIds] = useState<number[]>(
     initialAssigned.length > 0
@@ -83,11 +75,6 @@ export function TicketModal({
       normalizedUrl = `https://${normalizedUrl}`;
     }
 
-    if (!isVisa && trackingMode === 'shared' && responsibleIds.length === 0) {
-      setError('Select at least one person responsible for booking this shared task.');
-      return;
-    }
-
     if (appliesTo === 'selected' && selectedIds.length === 0) {
       setError('Select at least one traveler, or switch to All Travelers.');
       return;
@@ -104,7 +91,7 @@ export function TicketModal({
         notes: notes.trim() || null,
         track_per_person: isVisa ? true : trackingMode === 'per_person',
         traveler_ids: appliesTo === 'all' ? [] : selectedIds,
-        responsible_ids: !isVisa && trackingMode === 'shared' ? responsibleIds : []
+        responsible_ids: !isVisa && trackingMode === 'group' ? responsibleIds : []
       },
       editingTicket?.id ?? null
     );
@@ -177,15 +164,15 @@ export function TicketModal({
             />
           </div>
 
-          {/* Tracking Style: Per Person vs Shared Task (1+ owners book once for group) vs Info Only */}
+          {/* Tracking Style: Per Person vs Group / Shared Booking */}
           {!isVisa && (
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-700">Tracking Style</label>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => setTrackingMode('per_person')}
-                  className={`flex items-center justify-center gap-1 py-2 px-2 rounded-xl border text-[11px] font-semibold transition ${
+                  className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border text-xs font-semibold transition ${
                     trackingMode === 'per_person'
                       ? 'bg-teal-700 text-white border-teal-700'
                       : 'bg-white text-slate-700 border-slate-200'
@@ -196,45 +183,31 @@ export function TicketModal({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setTrackingMode('shared')}
-                  className={`flex items-center justify-center gap-1 py-2 px-2 rounded-xl border text-[11px] font-semibold transition ${
-                    trackingMode === 'shared'
-                      ? 'bg-amber-600 text-white border-amber-600'
-                      : 'bg-white text-slate-700 border-slate-200'
-                  }`}
-                >
-                  <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
-                  Shared Task
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTrackingMode('info')}
-                  className={`flex items-center justify-center gap-1 py-2 px-2 rounded-xl border text-[11px] font-semibold transition ${
-                    trackingMode === 'info'
+                  onClick={() => setTrackingMode('group')}
+                  className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border text-xs font-semibold transition ${
+                    trackingMode === 'group'
                       ? 'bg-indigo-600 text-white border-indigo-600'
                       : 'bg-white text-slate-700 border-slate-200'
                   }`}
                 >
                   <Users className="w-3.5 h-3.5 shrink-0" />
-                  Group
+                  Group / Shared
                 </button>
               </div>
               <p className="text-[11px] text-slate-500">
                 {trackingMode === 'per_person'
                   ? 'Each included traveler checks off when they have bought or downloaded their own.'
-                  : trackingMode === 'shared'
-                    ? 'Assign 1 or more people responsible to book once. Once any of them marks it done, everyone included sees Done ✓.'
-                    : 'One shared checkbox for the whole group — any editor can mark it done once booked.'}
+                  : 'One shared Done ✓ checkbox for everyone included — optionally assign specific people responsible to book.'}
               </p>
             </div>
           )}
 
-          {/* Responsible People Picker (Shared Task mode only) */}
-          {!isVisa && trackingMode === 'shared' && (
+          {/* Optional Responsible People Picker (Group / Shared mode only) */}
+          {!isVisa && trackingMode === 'group' && (
             <div className="space-y-2 rounded-xl bg-amber-50/70 border border-amber-200 p-3">
               <div className="flex items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-amber-900">
-                  Who Shares Responsibility to Book? ({responsibleIds.length})
+                  Responsible to Book (Optional){responsibleIds.length > 0 ? ` · ${responsibleIds.length}` : ''}
                 </label>
                 {responsibleIds.length > 0 && (
                   <button
@@ -247,7 +220,7 @@ export function TicketModal({
                 )}
               </div>
               <p className="text-[11px] text-amber-800/90">
-                Any of the selected people can check this off once booked:
+                Leave blank if anyone can mark it done, or pick 1+ people sharing responsibility to book:
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {travelers.map((t) => {
@@ -277,7 +250,7 @@ export function TicketModal({
               <label className="text-xs font-semibold text-slate-700">
                 {isVisa
                   ? 'Who Needs This Visa / Card?'
-                  : trackingMode === 'shared'
+                  : trackingMode === 'group'
                     ? 'Who Is Using / Included in This?'
                     : 'Who Is Included?'}
               </label>
@@ -330,7 +303,7 @@ export function TicketModal({
             {appliesTo === 'selected' && (
               <div className="space-y-1.5 pt-0.5">
                 <p className="text-[11px] text-slate-500">
-                  {trackingMode === 'shared'
+                  {trackingMode === 'group'
                     ? 'Select everyone using this booking (e.g., all 7 riders) so it stays visible for them:'
                     : "Tap to include/exclude travelers (excluded travelers won't be counted or asked to check off):"}
                 </p>

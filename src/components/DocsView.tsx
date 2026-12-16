@@ -545,7 +545,6 @@ export function DocsView({
         <TicketModal
           kind={modalKind}
           travelers={travelers}
-          currentTravelerId={currentTraveler.id}
           editingTicket={editingTicket}
           onClose={() => {
             setTicketModalOpen(false);
