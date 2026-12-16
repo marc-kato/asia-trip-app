@@ -1,12 +1,23 @@
-import { useState, type FormEvent } from 'react';
-import { Car, Plane, Ship, TrainFront, Trash2, User, Users, X } from 'lucide-react';
-import type { City, ItemCategory, ItemScope, ItemStatus, ItineraryItem, TransitMode, Traveler } from '../data/types';
+import { useRef, useState, type FormEvent } from 'react';
+import { ArrowDown, ArrowUp, Car, MapPin, Plane, Plus, Ship, TrainFront, Trash2, User, Users, X } from 'lucide-react';
+import type { City, ItemCategory, ItemScope, ItemStatus, ItineraryItem, ItineraryLocation, TransitMode, Traveler } from '../data/types';
 import type { NewItineraryInput } from '../lib/tripService';
 import type { PlaceResult } from '../lib/placeSearch';
+import { buildLocationFields, getItemLocations } from '../lib/itineraryLocations';
 import { inferTransitMode } from '../lib/transitMode';
 import { ModalShell } from './ModalShell';
 import { PlaceSearchBox } from './PlaceSearchBox';
 import { normalizeUserUrlInput } from '../lib/url';
+
+interface LocationDraft {
+  key: string;
+  name: string;
+  lat: number | null;
+  lng: number | null;
+  note: string;
+  url: string;
+  showExtras: boolean;
+}
 
 interface PlanModalProps {
   cities: City[];
@@ -59,9 +70,32 @@ export function PlanModal({
       ? editingItem.traveler_ids
       : [currentTravelerId]
   );
-  const [locationName, setLocationName] = useState(editingItem?.location_name ?? '');
-  const [lat, setLat] = useState<number | null>(editingItem?.lat ?? null);
-  const [lng, setLng] = useState<number | null>(editingItem?.lng ?? null);
+  const nextLocKeyRef = useRef(1);
+  const [locationDrafts, setLocationDrafts] = useState<LocationDraft[]>(() => {
+    const existing = editingItem ? getItemLocations(editingItem) : [];
+    if (existing.length > 0) {
+      return existing.map((loc) => ({
+        key: `loc-${nextLocKeyRef.current++}`,
+        name: loc.name,
+        lat: loc.lat,
+        lng: loc.lng,
+        note: loc.note ?? '',
+        url: loc.url ?? '',
+        showExtras: Boolean(loc.note || loc.url)
+      }));
+    }
+    return [
+      {
+        key: `loc-${nextLocKeyRef.current++}`,
+        name: '',
+        lat: null,
+        lng: null,
+        note: '',
+        url: '',
+        showExtras: false
+      }
+    ];
+  });
   const [notes, setNotes] = useState(editingItem?.notes ?? '');
   const [url, setUrl] = useState(editingItem?.url ?? '');
   const [saving, setSaving] = useState(false);
@@ -84,11 +118,61 @@ export function PlanModal({
     }
   }
 
-  function handleSelectPlace(place: PlaceResult) {
-    setLocationName(place.fullLabel);
-    setLat(place.lat);
-    setLng(place.lng);
-    if (!title.trim()) {
+  function updateLocationDraft(key: string, patch: Partial<LocationDraft>) {
+    setLocationDrafts((prev) => prev.map((d) => (d.key === key ? { ...d, ...patch } : d)));
+  }
+
+  function handleAddLocation() {
+    setLocationDrafts((prev) => [
+      ...prev,
+      {
+        key: `loc-${nextLocKeyRef.current++}`,
+        name: '',
+        lat: null,
+        lng: null,
+        note: '',
+        url: '',
+        showExtras: false
+      }
+    ]);
+  }
+
+  function handleRemoveLocation(key: string) {
+    setLocationDrafts((prev) => {
+      const next = prev.filter((d) => d.key !== key);
+      if (next.length > 0) return next;
+      return [
+        {
+          key: `loc-${nextLocKeyRef.current++}`,
+          name: '',
+          lat: null,
+          lng: null,
+          note: '',
+          url: '',
+          showExtras: false
+        }
+      ];
+    });
+  }
+
+  function handleMoveLocation(index: number, delta: -1 | 1) {
+    setLocationDrafts((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [moved] = copy.splice(index, 1);
+      copy.splice(target, 0, moved);
+      return copy;
+    });
+  }
+
+  function handleSelectPlace(index: number, key: string, place: PlaceResult) {
+    updateLocationDraft(key, {
+      name: place.fullLabel,
+      lat: place.lat,
+      lng: place.lng
+    });
+    if (index === 0 && !title.trim()) {
       setTitle(place.name);
     }
     if (!categoryTouched && place.suggestedCategory) {
@@ -116,6 +200,26 @@ export function PlanModal({
       return;
     }
 
+    const normalizedLocationsInput: ItineraryLocation[] = [];
+    for (let i = 0; i < locationDrafts.length; i++) {
+      const draft = locationDrafts[i];
+      const locUrlCheck = normalizeUserUrlInput(draft.url);
+      if (locUrlCheck.error) {
+        setFormError(`Location #${i + 1} link: ${locUrlCheck.error}`);
+        setSaving(false);
+        return;
+      }
+      normalizedLocationsInput.push({
+        name: draft.name,
+        lat: draft.lat,
+        lng: draft.lng,
+        note: draft.note.trim() || null,
+        url: locUrlCheck.value
+      });
+    }
+
+    const locationFields = buildLocationFields(normalizedLocationsInput);
+
     const payload: NewItineraryInput = {
       city_id: cityId,
       item_date: nextDate,
@@ -128,9 +232,10 @@ export function PlanModal({
       status,
       scope,
       traveler_ids: scope === 'all' ? [] : selectedTravelers.length > 0 ? selectedTravelers : [currentTravelerId],
-      location_name: locationName.trim() || null,
-      lat,
-      lng,
+      location_name: locationFields.location_name,
+      lat: locationFields.lat,
+      lng: locationFields.lng,
+      locations: locationFields.locations,
       notes: notes.trim() || null,
       url: urlCheck.value,
       created_by: editingItem?.created_by ?? currentTravelerId
@@ -222,29 +327,177 @@ export function PlanModal({
             </div>
           </div>
 
-          {/* Place & Address Search (Auto-populates Title, Address, Category & Map Pin) */}
-          <PlaceSearchBox
-            city={selectedCity}
-            label={
-              selectedCity
-                ? `Find Place or Address in ${selectedCity.name}`
-                : 'Find Place or Address (Optional)'
-            }
-            placeholder={
-              selectedCity
-                ? 'Search e.g. "Bar Leone" or paste address / Maps link…'
-                : 'Search e.g. "SFO Terminal", "Thrifty SMF" or paste Maps link…'
-            }
-            locationText={locationName}
-            lat={lat}
-            lng={lng}
-            onLocationTextChange={setLocationName}
-            onSelectPlace={handleSelectPlace}
-            onCoordsChange={(nextLat, nextLng) => {
-              setLat(nextLat);
-              setLng(nextLng);
-            }}
-          />
+          {/* Place & Address Search (Supports 1 or multiple pinned locations on one card) */}
+          <div className="space-y-2.5">
+            {locationDrafts.length === 1 ? (
+              <div className="space-y-2">
+                <PlaceSearchBox
+                  key={locationDrafts[0].key}
+                  city={selectedCity}
+                  label={
+                    selectedCity
+                      ? `Find Place or Address in ${selectedCity.name}`
+                      : 'Find Place or Address (Optional)'
+                  }
+                  placeholder={
+                    selectedCity
+                      ? 'Search e.g. "Bar Leone" or paste address / Maps link…'
+                      : 'Search e.g. "SFO Terminal", "Thrifty SMF" or paste Maps link…'
+                  }
+                  locationText={locationDrafts[0].name}
+                  lat={locationDrafts[0].lat}
+                  lng={locationDrafts[0].lng}
+                  onLocationTextChange={(text) =>
+                    updateLocationDraft(locationDrafts[0].key, { name: text })
+                  }
+                  onSelectPlace={(place) => handleSelectPlace(0, locationDrafts[0].key, place)}
+                  onCoordsChange={(nextLat, nextLng) =>
+                    updateLocationDraft(locationDrafts[0].key, { lat: nextLat, lng: nextLng })
+                  }
+                />
+                {locationDrafts[0].showExtras && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
+                    <input
+                      type="text"
+                      value={locationDrafts[0].note}
+                      onChange={(e) =>
+                        updateLocationDraft(locationDrafts[0].key, { note: e.target.value })
+                      }
+                      placeholder="Spot note (e.g. Speakeasy, Live music)"
+                      className="w-full px-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
+                    />
+                    <input
+                      type="text"
+                      inputMode="url"
+                      value={locationDrafts[0].url}
+                      onChange={(e) =>
+                        updateLocationDraft(locationDrafts[0].key, { url: e.target.value })
+                      }
+                      placeholder="Spot link (https://...)"
+                      className="w-full px-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
+                    />
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-teal-700" />
+                    Locations &amp; Addresses ({locationDrafts.length})
+                  </span>
+                  <span className="text-[11px] text-slate-500">Each pin appears on the map</span>
+                </div>
+                {locationDrafts.map((draft, idx) => (
+                  <div
+                    key={draft.key}
+                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        Location #{idx + 1}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => handleMoveLocation(idx, -1)}
+                          aria-label={`Move location ${idx + 1} up`}
+                          className="p-1 rounded-lg border border-slate-200 bg-white text-slate-600 hover:border-teal-600 hover:text-teal-700 disabled:opacity-35 transition"
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === locationDrafts.length - 1}
+                          onClick={() => handleMoveLocation(idx, 1)}
+                          aria-label={`Move location ${idx + 1} down`}
+                          className="p-1 rounded-lg border border-slate-200 bg-white text-slate-600 hover:border-teal-600 hover:text-teal-700 disabled:opacity-35 transition"
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveLocation(draft.key)}
+                          aria-label={`Remove location ${idx + 1}`}
+                          title="Remove location"
+                          className="p-1 rounded-lg border border-slate-200 bg-white text-slate-400 hover:text-red-600 hover:border-red-200 hover:bg-red-50 transition"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <PlaceSearchBox
+                      city={selectedCity}
+                      label={selectedCity ? `Place or Address in ${selectedCity.name}` : 'Place or Address'}
+                      placeholder={
+                        selectedCity
+                          ? 'Search e.g. "Long Bar" or paste address / Maps link…'
+                          : 'Search place or paste Google Maps link…'
+                      }
+                      locationText={draft.name}
+                      lat={draft.lat}
+                      lng={draft.lng}
+                      onLocationTextChange={(text) => updateLocationDraft(draft.key, { name: text })}
+                      onSelectPlace={(place) => handleSelectPlace(idx, draft.key, place)}
+                      onCoordsChange={(nextLat, nextLng) =>
+                        updateLocationDraft(draft.key, { lat: nextLat, lng: nextLng })
+                      }
+                    />
+
+                    {draft.showExtras ? (
+                      <div className="space-y-1.5 pt-0.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          <input
+                            type="text"
+                            value={draft.note}
+                            onChange={(e) => updateLocationDraft(draft.key, { note: e.target.value })}
+                            placeholder="Spot note (e.g. Speakeasy, Live music)"
+                            className="w-full px-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
+                          />
+                          <input
+                            type="text"
+                            inputMode="url"
+                            value={draft.url}
+                            onChange={(e) => updateLocationDraft(draft.key, { url: e.target.value })}
+                            placeholder="Spot link (https://...)"
+                            className="w-full px-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
+                          />
+                        </div>
+                        {!draft.note.trim() && !draft.url.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => updateLocationDraft(draft.key, { showExtras: false })}
+                            className="text-[11px] font-medium text-slate-500 hover:text-slate-700"
+                          >
+                            Hide spot note / link
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => updateLocationDraft(draft.key, { showExtras: true })}
+                        className="text-[11px] font-medium text-teal-700 hover:underline"
+                      >
+                        + Add note or link for this spot
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleAddLocation}
+              className="w-full py-2 px-3 rounded-xl border border-dashed border-slate-300 hover:border-teal-600 hover:bg-teal-50/50 text-xs font-semibold text-teal-700 inline-flex items-center justify-center gap-1.5 transition"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add another address / location
+            </button>
+          </div>
 
           <div className="space-y-1">
             <label className="text-xs font-semibold text-slate-700">Plan Title *</label>

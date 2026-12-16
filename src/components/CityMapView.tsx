@@ -37,7 +37,9 @@ import {
   type TravelMode,
   type TurnIconKind
 } from '../lib/routing';
+import { getItemLocations, getLocationPinKey } from '../lib/itineraryLocations';
 import { cacheCityMapForOffline, loadCachedCityIds, markCityCached } from '../lib/mapCache';
+import { safeHttpUrl } from '../lib/url';
 
 export interface MapPinItem {
   key: string;
@@ -45,6 +47,7 @@ export interface MapPinItem {
   name: string;
   subtitle: string;
   details: string | null;
+  url?: string | null;
   lat: number;
   lng: number;
   isUserHotel?: boolean;
@@ -113,6 +116,7 @@ export function CityMapView({
   const watchIdRef = useRef<number | null>(null);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
   const lastSpokenStepRef = useRef<number>(-1);
+  const lastAppliedFocusRef = useRef<string | null>(null);
   const followGpsRef = useRef(true);
   const routeRef = useRef<RouteResult | null>(null);
   const travelModeRef = useRef<TravelMode>('walking');
@@ -217,21 +221,37 @@ export function CityMapView({
       });
     }
     for (const it of items) {
-      if (it.city_id !== city.id || it.lat === null || it.lng === null) continue;
+      if (it.city_id !== city.id) continue;
+      const locs = getItemLocations(it);
+      if (locs.length === 0) continue;
       const kind: MapPinItem['kind'] =
         it.category === 'food' || it.category === 'bars'
           ? 'food'
           : it.category === 'sight' || it.category === 'special'
             ? 'sight'
             : 'transit';
-      list.push({
-        key: `item-${it.id}`,
-        kind,
-        name: it.location_name || it.title,
-        subtitle: `${it.item_date ?? 'Anytime Idea'}${it.time_label ? ` · ${it.time_label}` : ''}`,
-        details: it.title + (it.notes ? ` — ${it.notes}` : ''),
-        lat: it.lat,
-        lng: it.lng
+      const dateTimeSubtitle = `${it.item_date ?? 'Anytime Idea'}${it.time_label ? ` · ${it.time_label}` : ''}`;
+      const isMulti = locs.length > 1;
+
+      locs.forEach((loc, idx) => {
+        if (loc.lat === null || loc.lng === null) return;
+        const detailParts: string[] = [];
+        if (loc.note) detailParts.push(loc.note);
+        if (!isMulti && it.title && it.title !== loc.name) {
+          detailParts.push(it.title);
+        }
+        if (it.notes) detailParts.push(it.notes);
+
+        list.push({
+          key: getLocationPinKey(it.id, idx),
+          kind,
+          name: loc.name || it.title,
+          subtitle: isMulti ? `${it.title} · ${dateTimeSubtitle}` : dateTimeSubtitle,
+          details: detailParts.length > 0 ? detailParts.join(' — ') : null,
+          url: safeHttpUrl(loc.url) ?? safeHttpUrl(it.url),
+          lat: loc.lat,
+          lng: loc.lng
+        });
       });
     }
     for (const ci of cityCheckIns) {
@@ -470,12 +490,30 @@ export function CityMapView({
   }, []);
 
   useEffect(() => {
-    if (focusedPinKey && pins.some((p) => p.key === focusedPinKey)) {
-      setSelectedKey(focusedPinKey);
-    } else if (pins.length > 0 && !pins.some((p) => p.key === selectedKey)) {
+    if (!focusedPinKey) {
+      lastAppliedFocusRef.current = null;
+      return;
+    }
+    if (lastAppliedFocusRef.current === focusedPinKey) return;
+    const target = pins.find((p) => p.key === focusedPinKey);
+    if (!target) return;
+    lastAppliedFocusRef.current = focusedPinKey;
+    setSelectedKey(focusedPinKey);
+    setFilterKind((prev) => (prev === 'all' || prev === target.kind ? prev : 'all'));
+    if (mapRef.current && mapLoadedRef.current) {
+      mapRef.current.flyTo({
+        center: [target.lng, target.lat],
+        zoom: Math.max(mapRef.current.getZoom(), 14),
+        duration: 500
+      });
+    }
+  }, [focusedPinKey, pins]);
+
+  useEffect(() => {
+    if (pins.length > 0 && !pins.some((p) => p.key === selectedKey)) {
       setSelectedKey(pins[0].key);
     }
-  }, [city.id, focusedPinKey, pins, selectedKey]);
+  }, [city.id, pins, selectedKey]);
 
   function drawRouteOnMap(nextRoute: RouteResult | null, mode: TravelMode, fitToBounds = true) {
     const map = mapRef.current;
@@ -531,12 +569,13 @@ export function CityMapView({
     if (!mapContainerRef.current || mapRef.current) return;
 
     let map: maplibregl.Map;
+    const initialTarget = focusedPinKey ? pins.find((p) => p.key === focusedPinKey) : null;
     try {
       map = new maplibregl.Map({
         container: mapContainerRef.current,
         style: 'https://tiles.openfreemap.org/styles/liberty',
-        center: [city.center_lng, city.center_lat],
-        zoom: 12.2,
+        center: initialTarget ? [initialTarget.lng, initialTarget.lat] : [city.center_lng, city.center_lat],
+        zoom: initialTarget ? 14 : 12.2,
         attributionControl: { compact: true }
       });
     } catch {
@@ -1192,6 +1231,17 @@ export function CityMapView({
               Apple Maps
               <ExternalLink className="w-3 h-3" />
             </a>
+            {selectedPin.url && (
+              <a
+                href={selectedPin.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-teal-50 text-teal-700 text-[11px] font-medium hover:bg-teal-100"
+              >
+                Website
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
           </div>
         </div>
       )}

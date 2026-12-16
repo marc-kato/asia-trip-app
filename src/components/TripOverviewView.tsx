@@ -7,6 +7,7 @@ import {
   CalendarDays,
   Car,
   ChevronRight,
+  MapPin,
   Pencil,
   Plane,
   Plus,
@@ -25,6 +26,7 @@ import {
   type DayEntry,
   type DayEntrySortUpdate
 } from '../lib/itinerarySort';
+import { getItemLocations } from '../lib/itineraryLocations';
 import { resolveDayTransitModes } from '../lib/transitMode';
 
 export interface OpenTravelDayRequest {
@@ -973,6 +975,7 @@ export function TripOverviewView({
                                   : showTravelHint
                                     ? '[Travel] '
                                     : '';
+                                const locationCount = getItemLocations(p).length;
                                 if (canEdit) {
                                   return (
                                     <button
@@ -987,6 +990,12 @@ export function TripOverviewView({
                                         {labelPrefix}
                                         {p.title}
                                       </span>
+                                      {locationCount > 1 && (
+                                        <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-teal-700 shrink-0">
+                                          <MapPin className="w-2.5 h-2.5" />
+                                          {locationCount}
+                                        </span>
+                                      )}
                                     </button>
                                   );
                                 }
@@ -1000,6 +1009,12 @@ export function TripOverviewView({
                                       {labelPrefix}
                                       {p.title}
                                     </span>
+                                    {locationCount > 1 && (
+                                      <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-teal-700 shrink-0">
+                                        <MapPin className="w-2.5 h-2.5" />
+                                        {locationCount}
+                                      </span>
+                                    )}
                                   </span>
                                 );
                               })}

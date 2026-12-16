@@ -209,6 +209,19 @@ export async function fetchTripData(useRemote: boolean): Promise<{ data: TripDat
   return { data: fallback, fromCache: true, pendingCount: pending.length };
 }
 
+function isMissingLocationsColumnError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  const msg = error.message ?? '';
+  return (error.code === '42703' || error.code === 'PGRST204') && msg.includes('locations');
+}
+
+function needsLocationsColumn(locations: NewItineraryInput['locations']): boolean {
+  if (!Array.isArray(locations) || locations.length === 0) return false;
+  if (locations.length > 1) return true;
+  const first = locations[0];
+  return Boolean(first && (first.note || first.url));
+}
+
 export async function addItineraryItem(
   input: NewItineraryInput,
   currentData: TripData,
@@ -222,7 +235,25 @@ export async function addItineraryItem(
   };
 
   if (useRemote && supabase && navigator.onLine) {
-    const { data, error } = await supabase.from('itinerary_items').insert(input).select('*').single();
+    let { data, error } = await supabase.from('itinerary_items').insert(input).select('*').single();
+
+    // Gracefully fall back if migration 017 hasn't been run yet and only 0-1 simple location is present
+    if (error && isMissingLocationsColumnError(error)) {
+      if (!needsLocationsColumn(input.locations)) {
+        const legacyInput = { ...input };
+        delete legacyInput.locations;
+        const retry = await supabase.from('itinerary_items').insert(legacyInput).select('*').single();
+        data = retry.data;
+        error = retry.error;
+      } else {
+        return {
+          nextData: currentData,
+          queued: false,
+          error: 'Run supabase/migrations/017_itinerary_locations.sql in Supabase SQL Editor first to save multiple locations on a plan.'
+        };
+      }
+    }
+
     if (!error && data) {
       const nextData: TripData = {
         ...currentData,
@@ -282,12 +313,34 @@ export async function updateItineraryItem(
   useRemote: boolean
 ): Promise<{ nextData: TripData; queued: boolean; error?: string | null }> {
   if (useRemote && supabase && navigator.onLine && rowId > 0) {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('itinerary_items')
       .update(patch)
       .eq('id', rowId)
       .select('*')
       .single();
+
+    if (error && isMissingLocationsColumnError(error)) {
+      if (!needsLocationsColumn(patch.locations)) {
+        const legacyPatch = { ...patch };
+        delete legacyPatch.locations;
+        const retry = await supabase
+          .from('itinerary_items')
+          .update(legacyPatch)
+          .eq('id', rowId)
+          .select('*')
+          .single();
+        data = retry.data;
+        error = retry.error;
+      } else {
+        return {
+          nextData: currentData,
+          queued: false,
+          error: 'Run supabase/migrations/017_itinerary_locations.sql in Supabase SQL Editor first to save multiple locations on a plan.'
+        };
+      }
+    }
+
     if (!error && data) {
       const nextData: TripData = {
         ...currentData,
