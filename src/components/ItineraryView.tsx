@@ -16,6 +16,7 @@ import {
   Ship,
   Sparkles,
   ThumbsUp,
+  TrainFront,
   Trash2,
   User,
   Users,
@@ -499,6 +500,7 @@ export function ItineraryView({
                         const mode = resolveTransitMode(item);
                         if (mode === 'plane') return <Plane className="w-3 h-3 text-indigo-600" />;
                         if (mode === 'car') return <Car className="w-3 h-3 text-teal-700" />;
+                        if (mode === 'train') return <TrainFront className="w-3 h-3 text-amber-700" />;
                         if (mode === 'boat') return <Ship className="w-3 h-3 text-sky-600" />;
                         return null;
                       })()}

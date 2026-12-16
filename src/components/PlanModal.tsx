@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Car, Plane, Ship, Trash2, User, Users, X } from 'lucide-react';
+import { Car, Plane, Ship, TrainFront, Trash2, User, Users, X } from 'lucide-react';
 import type { City, ItemCategory, ItemScope, ItemStatus, ItineraryItem, TransitMode, Traveler } from '../data/types';
 import type { NewItineraryInput } from '../lib/tripService';
 import type { PlaceResult } from '../lib/placeSearch';
@@ -352,11 +352,12 @@ export function PlanModal({
           {category === 'transit' && (
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-700">Transport Icon (Calendar &amp; Badge)</label>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-4 gap-1.5">
                 {(
                   [
                     ['plane', 'Plane', Plane],
-                    ['car', 'Car / Bus', Car],
+                    ['car', 'Car', Car],
+                    ['train', 'Train', TrainFront],
                     ['boat', 'Boat', Ship]
                   ] as const
                 ).map(([val, label, Icon]) => (
@@ -367,7 +368,7 @@ export function PlanModal({
                       setTransitMode(val);
                       setTransitModeTouched(true);
                     }}
-                    className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl border text-xs font-semibold transition ${
+                    className={`flex items-center justify-center gap-1 py-2 px-2 rounded-xl border text-xs font-semibold transition ${
                       transitMode === val
                         ? 'bg-teal-700 text-white border-teal-700'
                         : 'bg-white text-slate-700 border-slate-200 hover:border-teal-600'

@@ -6,7 +6,7 @@ const UNTIMED_FLIGHT_SLOT = 7500; // 12:30 PM — fallback if a flight depart_la
 const MAX_CALENDAR_TRANSIT_MODES = 2;
 
 /**
- * Infers a default transport icon ('plane' | 'car' | 'boat') from a plan's
+ * Infers a default transport icon ('plane' | 'car' | 'train' | 'boat') from a plan's
  * title/notes when the user hasn't picked one manually.
  */
 export function inferTransitMode(title: string, notes?: string | null): TransitMode {
@@ -14,6 +14,9 @@ export function inferTransitMode(title: string, notes?: string | null): TransitM
 
   if (/\b(ferry|boat|ship|cruise|catamaran|turbojet|cotai\s*water|pier|mekong\s*boat)\b/.test(text)) {
     return 'boat';
+  }
+  if (/\b(train|rail|railway|metro|subway|mtr|bts|mrt|skytrain|tram|shinkansen)\b/.test(text)) {
+    return 'train';
   }
   if (/\b(fly|flight|airline|airport|depart|hkg|bkk|vte|lpq|sfo|tpe)\b/.test(text)) {
     return 'plane';
@@ -27,7 +30,12 @@ export function inferTransitMode(title: string, notes?: string | null): TransitM
  */
 export function resolveTransitMode(item: ItineraryItem): TransitMode | null {
   if (item.category !== 'transit') return null;
-  if (item.transit_mode === 'plane' || item.transit_mode === 'car' || item.transit_mode === 'boat') {
+  if (
+    item.transit_mode === 'plane' ||
+    item.transit_mode === 'car' ||
+    item.transit_mode === 'train' ||
+    item.transit_mode === 'boat'
+  ) {
     return item.transit_mode;
   }
   return inferTransitMode(item.title, item.notes);

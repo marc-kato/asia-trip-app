@@ -74,7 +74,7 @@ create table if not exists public.itinerary_items (
   category text not null default 'activity'
     check (category in ('transit', 'food', 'bars', 'sight', 'special', 'activity')),
   transit_mode text
-    check (transit_mode is null or transit_mode in ('plane', 'car', 'boat')),
+    check (transit_mode is null or transit_mode in ('plane', 'car', 'train', 'boat')),
   status text not null default 'tentative'
     check (status in ('confirmed', 'tentative', 'idea')),
   scope text not null default 'all'
@@ -152,7 +152,7 @@ create table if not exists public.travel_days (
   day_date date not null unique,
   title text not null,
   notes text,
-  icon text check (icon is null or icon in ('plane', 'car', 'boat')),
+  icon text check (icon is null or icon in ('plane', 'car', 'train', 'boat')),
   scope text not null default 'all' check (scope in ('all', 'individual')),
   traveler_ids bigint[] not null default '{}',
   created_by bigint references public.travelers (id) on delete set null,

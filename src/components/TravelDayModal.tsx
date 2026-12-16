@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { CalendarDays, Car, Plane, Plus, Ship, Trash2, User, Users, X } from 'lucide-react';
+import { CalendarDays, Car, Plane, Plus, Ship, TrainFront, Trash2, User, Users, X } from 'lucide-react';
 import type { City, ItemScope, ItineraryItem, TransitMode, TravelDay, Traveler } from '../data/types';
 import type { NewTravelDayInput } from '../lib/tripService';
 
@@ -173,12 +173,13 @@ export function TravelDayModal({
           {/* Calendar Icon */}
           <div className="space-y-1.5">
             <label className="text-xs font-semibold text-slate-700">Calendar Icon (Optional)</label>
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-5 gap-1">
               {(
                 [
                   [null, 'None', CalendarDays],
                   ['plane', 'Plane', Plane],
                   ['car', 'Car', Car],
+                  ['train', 'Train', TrainFront],
                   ['boat', 'Boat', Ship]
                 ] as const
               ).map(([val, label, Icon]) => (
@@ -186,7 +187,7 @@ export function TravelDayModal({
                   key={label}
                   type="button"
                   onClick={() => setIcon(val)}
-                  className={`flex items-center justify-center gap-1 py-2 px-2 rounded-xl border text-xs font-semibold transition ${
+                  className={`flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl border text-[11px] font-semibold transition ${
                     icon === val
                       ? 'bg-teal-700 text-white border-teal-700'
                       : 'bg-white text-slate-700 border-slate-200 hover:border-teal-600'

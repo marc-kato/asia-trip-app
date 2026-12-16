@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Building2, CalendarDays, Car, ChevronRight, Pencil, Plane, Plus, Ship, Sparkles } from 'lucide-react';
+import { Building2, CalendarDays, Car, ChevronRight, Pencil, Plane, Plus, Ship, Sparkles, TrainFront } from 'lucide-react';
 import type { City, Flight, ItineraryItem, Stay, TransitMode, TravelDay, Traveler } from '../data/types';
 import { compareItineraryItems } from '../lib/itinerarySort';
 import { resolveDayTransitModes } from '../lib/transitMode';
@@ -463,6 +463,8 @@ export function TripOverviewView({
                         <Plane key={m} className="w-2.5 h-2.5 text-slate-500 shrink-0" />
                       ) : m === 'car' ? (
                         <Car key={m} className="w-2.5 h-2.5 text-slate-500 shrink-0" />
+                      ) : m === 'train' ? (
+                        <TrainFront key={m} className="w-2.5 h-2.5 text-slate-500 shrink-0" />
                       ) : (
                         <Ship key={m} className="w-2.5 h-2.5 text-slate-500 shrink-0" />
                       )
