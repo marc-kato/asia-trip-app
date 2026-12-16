@@ -90,6 +90,7 @@ create table if not exists public.itinerary_items (
   location_name text,
   lat double precision,
   lng double precision,
+  locations jsonb not null default '[]'::jsonb,
   notes text,
   url text check (url is null or url ~* '^https?://'),
   rsvp_ids bigint[] not null default '{}',
@@ -98,6 +99,9 @@ create table if not exists public.itinerary_items (
   constraint itinerary_items_coords_check check (
     (lat is null) = (lng is null)
     and (lat is null or (lat between -90 and 90 and lng between -180 and 180))
+  ),
+  constraint itinerary_items_locations_is_array_check check (
+    jsonb_typeof(locations) = 'array'
   )
 );
 

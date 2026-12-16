@@ -48,6 +48,7 @@ import {
   type UpsertCheckInInput
 } from './lib/tripService';
 import type { DayEntrySortUpdate } from './lib/itinerarySort';
+import { getLocationPinKey } from './lib/itineraryLocations';
 import type { TripData } from './data/fallbackSeed';
 import type { City, DocItem, ItineraryItem, TransitMode, TravelDay, TravelerRole } from './data/types';
 import { AuthGate } from './components/AuthGate';
@@ -789,8 +790,8 @@ export default function App() {
                 void handleDeletePlan(item);
               }}
               onToggleRsvp={handleToggleRsvp}
-              onOpenOnMap={(item) => {
-                setFocusedPinKey(`item-${item.id}`);
+              onOpenOnMap={(item, locationIndex = 0) => {
+                setFocusedPinKey(getLocationPinKey(item.id, locationIndex));
                 setActiveTab('map');
               }}
               onReorderItems={handleReorderItinerary}

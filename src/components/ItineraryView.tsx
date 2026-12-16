@@ -6,6 +6,8 @@ import {
   ArrowUpDown,
   Calendar,
   Car,
+  ChevronDown,
+  ChevronUp,
   Clock,
   ExternalLink,
   MapPin,
@@ -29,6 +31,7 @@ import {
   getEffectiveSortSlot,
   isCustomSorted
 } from '../lib/itinerarySort';
+import { getItemLocations } from '../lib/itineraryLocations';
 import { resolveTransitMode } from '../lib/transitMode';
 import { safeHttpUrl } from '../lib/url';
 
@@ -48,7 +51,7 @@ interface ItineraryViewProps {
   onEditClick: (item: ItineraryItem) => void;
   onDeleteClick: (item: ItineraryItem) => void;
   onToggleRsvp: (item: ItineraryItem) => void;
-  onOpenOnMap: (item: ItineraryItem) => void;
+  onOpenOnMap: (item: ItineraryItem, locationIndex?: number) => void;
   onReorderItems: (updates: Array<{ id: number; sort_order: number }>) => Promise<void>;
 }
 
@@ -97,6 +100,13 @@ export function ItineraryView({
   const [includeGroupForPerson, setIncludeGroupForPerson] = useState<boolean>(true);
   const [statusFilter, setStatusFilter] = useState<'all' | 'anytime' | ItemStatus>('all');
   const [reorderMode, setReorderMode] = useState(false);
+  const [expandedLocationsIds, setExpandedLocationsIds] = useState<number[]>([]);
+
+  function toggleLocationsExpanded(itemId: number) {
+    setExpandedLocationsIds((prev) =>
+      prev.includes(itemId) ? prev.filter((id) => id !== itemId) : [...prev, itemId]
+    );
+  }
 
   const travelerById = new Map(travelers.map((t) => [t.id, t]));
   const cityById = new Map(cities.map((c) => [c.id, c]));
@@ -443,6 +453,13 @@ export function ItineraryView({
                 .filter(Boolean) as string[];
               const isUserIn = rsvpIds.includes(currentTravelerId);
               const isPending = item.id < 0;
+              const spots = getItemLocations(item);
+              const hasMultipleSpots = spots.length > 1;
+              const singleSpot = spots.length === 1 ? spots[0] : null;
+              const isLocationsExpanded = expandedLocationsIds.includes(item.id);
+              const visibleSpots =
+                hasMultipleSpots && !isLocationsExpanded && spots.length > 3 ? spots.slice(0, 3) : spots;
+              const hiddenSpotCount = hasMultipleSpots ? Math.max(0, spots.length - visibleSpots.length) : 0;
 
               return (
                 <article
@@ -529,6 +546,105 @@ export function ItineraryView({
 
                   {item.notes && <p className="text-xs text-slate-600 leading-relaxed break-words">{item.notes}</p>}
 
+                  {/* Multiple Locations / Stops List */}
+                  {hasMultipleSpots && (
+                    <div className="space-y-1.5 pt-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
+                          <MapPin className="w-3 h-3 text-teal-700" />
+                          {spots.length} locations
+                        </span>
+                        {spots.length > 3 && (
+                          <button
+                            type="button"
+                            onClick={() => toggleLocationsExpanded(item.id)}
+                            className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-teal-700 hover:underline"
+                          >
+                            {isLocationsExpanded ? (
+                              <>
+                                Show fewer
+                                <ChevronUp className="w-3 h-3" />
+                              </>
+                            ) : (
+                              <>
+                                Show all ({spots.length})
+                                <ChevronDown className="w-3 h-3" />
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                      <div className="space-y-1">
+                        {visibleSpots.map((spot, spotIdx) => {
+                          const hasPin = spot.lat !== null && spot.lng !== null;
+                          const spotUrl = safeHttpUrl(spot.url);
+                          return (
+                            <div
+                              key={`${item.id}-loc-${spotIdx}`}
+                              className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 border border-slate-200/80 px-2.5 py-1.5"
+                            >
+                              {hasPin ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenOnMap(item, spotIdx)}
+                                  className="min-w-0 flex-1 text-left inline-flex items-start gap-1.5 group"
+                                  title={`Show ${spot.name} on map`}
+                                >
+                                  <MapPin className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" />
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block text-xs font-medium text-teal-800 group-hover:underline break-words">
+                                      {spot.name}
+                                    </span>
+                                    {spot.note && (
+                                      <span className="block text-[11px] text-slate-500 break-words">
+                                        {spot.note}
+                                      </span>
+                                    )}
+                                  </span>
+                                </button>
+                              ) : (
+                                <div className="min-w-0 flex-1 inline-flex items-start gap-1.5">
+                                  <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block text-xs font-medium text-slate-700 break-words">
+                                      {spot.name}
+                                    </span>
+                                    {spot.note && (
+                                      <span className="block text-[11px] text-slate-500 break-words">
+                                        {spot.note}
+                                      </span>
+                                    )}
+                                  </span>
+                                </div>
+                              )}
+                              {spotUrl && (
+                                <a
+                                  href={spotUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  aria-label={`Open link for ${spot.name}`}
+                                  title="Open link"
+                                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 shrink-0"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </a>
+                              )}
+                            </div>
+                          );
+                        })}
+                        {hiddenSpotCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => toggleLocationsExpanded(item.id)}
+                            className="w-full py-1 px-2.5 rounded-xl border border-dashed border-slate-200 text-[11px] font-semibold text-teal-700 hover:border-teal-600 hover:bg-teal-50/40 transition"
+                          >
+                            + {hiddenSpotCount} more {hiddenSpotCount === 1 ? 'location' : 'locations'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   {/* 1-Tap "I'm In" RSVP Row */}
                   <div className="flex flex-wrap items-center gap-2 pt-0.5">
                     <button
@@ -561,16 +677,39 @@ export function ItineraryView({
 
                   {/* Card Actions */}
                   <div className="flex items-center justify-between pt-1 border-t border-slate-100">
-                    <div className="flex items-center gap-2">
-                      {item.lat !== null && item.lng !== null && (
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      {!hasMultipleSpots && singleSpot && singleSpot.lat !== null && singleSpot.lng !== null && (
                         <button
                           type="button"
-                          onClick={() => onOpenOnMap(item)}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-teal-700 hover:text-teal-900"
+                          onClick={() => onOpenOnMap(item, 0)}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-teal-700 hover:text-teal-900 text-left"
                         >
-                          <MapPin className="w-3.5 h-3.5" />
-                          {item.location_name || 'Show on map'}
+                          <MapPin className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {singleSpot.name || 'Show on map'}
+                            {singleSpot.note ? ` · ${singleSpot.note}` : ''}
+                          </span>
                         </button>
+                      )}
+                      {!hasMultipleSpots && singleSpot && (singleSpot.lat === null || singleSpot.lng === null) && singleSpot.name && (
+                        <span className="inline-flex items-center gap-1 text-xs text-slate-500">
+                          <MapPin className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                          <span>
+                            {singleSpot.name}
+                            {singleSpot.note ? ` · ${singleSpot.note}` : ''}
+                          </span>
+                        </span>
+                      )}
+                      {!hasMultipleSpots && singleSpot?.url && safeHttpUrl(singleSpot.url) && (
+                        <a
+                          href={safeHttpUrl(singleSpot.url)!}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          Spot link
+                        </a>
                       )}
                       {safeHttpUrl(item.url) && (
                         <a

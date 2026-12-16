@@ -44,6 +44,14 @@ export interface Stay {
   notes: string | null;
 }
 
+export interface ItineraryLocation {
+  name: string;
+  lat: number | null;
+  lng: number | null;
+  note?: string | null;
+  url?: string | null;
+}
+
 export interface ItineraryItem {
   id: number;
   city_id: number | null;
@@ -59,6 +67,7 @@ export interface ItineraryItem {
   location_name: string | null;
   lat: number | null;
   lng: number | null;
+  locations?: ItineraryLocation[] | null;
   notes: string | null;
   url: string | null;
   rsvp_ids?: number[];

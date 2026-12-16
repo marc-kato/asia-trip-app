@@ -100,6 +100,31 @@ const nowIso = new Date().toISOString();
 
 export const FALLBACK_ITINERARY: ItineraryItem[] = [
   { id: 1, city_id: 1, item_date: '2027-01-06', time_label: 'Morning', sort_order: 1, title: 'Ferry from Hong Kong to Macau', category: 'transit', transit_mode: 'boat', status: 'confirmed', scope: 'all', traveler_ids: [], location_name: 'Macau Ferry Terminal', lat: 22.1973, lng: 113.5594, notes: 'Sample transit plan in Local Preview Mode.', url: null, created_by: 1, updated_at: nowIso },
+  {
+    id: 9,
+    city_id: 1,
+    item_date: '2027-01-06',
+    time_label: 'Night',
+    sort_order: 2,
+    title: 'Speakeasies & Live Music',
+    category: 'bars',
+    status: 'idea',
+    scope: 'all',
+    traveler_ids: [],
+    location_name: 'Long Bar, Cotai',
+    lat: 22.1456,
+    lng: 113.5653,
+    locations: [
+      { name: 'Long Bar (Cotai)', lat: 22.1456, lng: 113.5653, note: 'Cocktails' },
+      { name: 'Vida Rica Bar', lat: 22.1869, lng: 113.5515, note: 'Waterfront views' },
+      { name: 'Vasco Bar', lat: 22.1912, lng: 113.5504, note: 'Live music' },
+      { name: 'The Roadhouse Macau', lat: 22.1422, lng: 113.5579, note: 'Live band' }
+    ],
+    notes: 'Pick 1–3 spots for cocktails & live music.',
+    url: null,
+    created_by: 1,
+    updated_at: nowIso
+  },
   { id: 2, city_id: 1, item_date: '2027-01-07', time_label: 'Daytime', sort_order: 1, title: "Ruins of St. Paul's & Senado Square", category: 'sight', status: 'tentative', scope: 'all', traveler_ids: [], location_name: "Ruins of St. Paul's", lat: 22.1976, lng: 113.5409, notes: 'Historic walking route + custard tarts.', url: null, created_by: 1, updated_at: nowIso },
   { id: 3, city_id: 2, item_date: '2027-01-08', time_label: 'Morning', sort_order: 1, title: 'Ferry to Hong Kong & Soho Walk', category: 'transit', transit_mode: 'boat', status: 'confirmed', scope: 'all', traveler_ids: [], location_name: 'Hong Kong Macau Ferry Terminal', lat: 22.2886, lng: 114.1518, notes: 'Check in and grab egg tarts in Central.', url: null, created_by: 1, updated_at: nowIso },
   { id: 4, city_id: 2, item_date: '2027-01-09', time_label: '4:30 PM', sort_order: 1, title: 'Peak Tram (Before Sunset) & Star Ferry', category: 'sight', status: 'confirmed', scope: 'all', traveler_ids: [], location_name: 'Peak Tram Lower Terminus', lat: 22.2777, lng: 114.1592, notes: 'Catch both sunset and night skyline views.', url: null, created_by: 1, updated_at: nowIso },
