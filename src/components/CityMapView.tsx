@@ -113,6 +113,12 @@ export function CityMapView({
   const watchIdRef = useRef<number | null>(null);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
   const lastSpokenStepRef = useRef<number>(-1);
+  const followGpsRef = useRef(true);
+  const routeRef = useRef<RouteResult | null>(null);
+  const travelModeRef = useRef<TravelMode>('walking');
+  const navigatingRef = useRef(false);
+
+  const [mapError, setMapError] = useState<string | null>(null);
 
   const [filterKind, setFilterKind] = useState<'all' | MapPinItem['kind']>('all');
   const [selectedKey, setSelectedKey] = useState<string | null>(focusedPinKey);
@@ -134,6 +140,43 @@ export function CityMapView({
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [followGps, setFollowGps] = useState(true);
   const [rerouteTick, setRerouteTick] = useState(0);
+
+  function updateFollowGps(next: boolean) {
+    followGpsRef.current = next;
+    setFollowGps(next);
+  }
+
+  useEffect(() => {
+    routeRef.current = route;
+  }, [route]);
+
+  useEffect(() => {
+    travelModeRef.current = travelMode;
+  }, [travelMode]);
+
+  useEffect(() => {
+    navigatingRef.current = navigating;
+  }, [navigating]);
+
+  // Re-acquire screen wake lock when returning to the app during active navigation
+  useEffect(() => {
+    if (!navigating) return;
+    const onVisibility = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const navWithWake = navigator as Navigator & {
+          wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+        };
+        if (navWithWake.wakeLock) {
+          wakeLockRef.current = await navWithWake.wakeLock.request('screen');
+        }
+      } catch {
+        // Ignore if unsupported
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [navigating]);
 
   // Offline Map Tile Caching state
   const [cachingMap, setCachingMap] = useState(false);
@@ -316,7 +359,7 @@ export function CityMapView({
     setNavigating(true);
     setArrived(false);
     setCurrentStepIdx(0);
-    setFollowGps(true);
+    updateFollowGps(true);
     lastSpokenStepRef.current = -1;
 
     // Request screen wake lock on phones so screen stays awake while walking
@@ -342,7 +385,7 @@ export function CityMapView({
           setGpsCoords({ lat: latitude, lng: longitude });
           setGpsStatus('Live GPS tracking active');
           placeOrMoveGpsDot(latitude, longitude);
-          if (followGps && mapRef.current) {
+          if (followGpsRef.current && mapRef.current) {
             mapRef.current.easeTo({ center: [longitude, latitude], zoom: Math.max(mapRef.current.getZoom(), 15.5), duration: 400 });
           }
         },
@@ -368,11 +411,13 @@ export function CityMapView({
 
     if (!gpsCoords) return;
 
-    // Check arrival at destination (~30m)
+    // Check arrival at destination (~30m) — announce only once
     const distToDest = haversineMeters(gpsCoords.lat, gpsCoords.lng, selectedPin.lat, selectedPin.lng);
     if (distToDest <= 30) {
-      setArrived(true);
-      speakInstruction(`You have arrived at ${selectedPin.name}`);
+      if (!arrived) {
+        setArrived(true);
+        speakInstruction(`You have arrived at ${selectedPin.name}`);
+      }
       return;
     }
 
@@ -485,20 +530,32 @@ export function CityMapView({
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
 
-    const map = new maplibregl.Map({
-      container: mapContainerRef.current,
-      style: 'https://tiles.openfreemap.org/styles/liberty',
-      center: [city.center_lng, city.center_lat],
-      zoom: 12.2,
-      attributionControl: false
-    });
+    let map: maplibregl.Map;
+    try {
+      map = new maplibregl.Map({
+        container: mapContainerRef.current,
+        style: 'https://tiles.openfreemap.org/styles/liberty',
+        center: [city.center_lng, city.center_lat],
+        zoom: 12.2,
+        attributionControl: { compact: true }
+      });
+    } catch {
+      setMapError('Interactive map is unavailable on this browser (WebGL disabled). Use the pin list below or open pins in Google/Apple Maps.');
+      return;
+    }
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     map.on('load', () => {
       mapLoadedRef.current = true;
+      if (routeRef.current) {
+        drawRouteOnMap(routeRef.current, travelModeRef.current, !navigatingRef.current);
+      }
+    });
+    map.on('error', () => {
+      // Tile fetches can fail gracefully when offline on uncached areas; keep UI functional
     });
     map.on('dragstart', () => {
-      setFollowGps(false);
+      updateFollowGps(false);
     });
     mapRef.current = map;
 
@@ -506,6 +563,7 @@ export function CityMapView({
       markersRef.current.forEach((m) => m.remove());
       markersRef.current = [];
       gpsMarkerRef.current?.remove();
+      gpsMarkerRef.current = null;
       mapLoadedRef.current = false;
       map.remove();
       mapRef.current = null;
@@ -550,7 +608,9 @@ export function CityMapView({
         }
       })
       .finally(() => {
-        setRouteLoading(false);
+        if (!controller.signal.aborted) {
+          setRouteLoading(false);
+        }
       });
 
     return () => controller.abort();
@@ -570,6 +630,7 @@ export function CityMapView({
       const el = document.createElement('button');
       el.type = 'button';
       el.title = pin.name;
+      el.setAttribute('aria-label', pin.name);
 
       if (pin.kind === 'checkin') {
         const isHere = pin.checkInStatus === 'here';
@@ -704,7 +765,7 @@ export function CityMapView({
                   type="button"
                   onClick={() => {
                     setOriginKey('gps');
-                    setFollowGps(true);
+                    updateFollowGps(true);
                     setRerouteTick((n) => n + 1);
                   }}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 font-semibold"
@@ -790,8 +851,9 @@ export function CityMapView({
               {myCheckIn?.status === 'here' && (
                 <button
                   type="button"
-                  onClick={() => {
-                    void onMarkCheckInLeft();
+                  onClick={async () => {
+                    const err = await onMarkCheckInLeft();
+                    if (err) window.alert(err);
                   }}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-amber-300 bg-amber-50 text-amber-800 text-xs font-semibold whitespace-nowrap hover:bg-amber-100 transition"
                   title="Mark your current check-in as left"
@@ -883,7 +945,13 @@ export function CityMapView({
 
       {/* MapLibre Canvas */}
       <div className="relative w-full h-80 sm:h-96 rounded-2xl overflow-hidden border border-slate-200 bg-slate-200">
-        <div ref={mapContainerRef} className="w-full h-full" />
+        {mapError ? (
+          <div className="w-full h-full flex items-center justify-center p-6 text-center text-xs text-slate-600 bg-slate-100">
+            {mapError}
+          </div>
+        ) : (
+          <div ref={mapContainerRef} className="w-full h-full" />
+        )}
         <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full bg-white/95 border border-slate-200 text-[11px] font-medium text-slate-700 shadow-2xs">
           {city.name} · {visiblePins.length} pins
         </div>
@@ -891,7 +959,7 @@ export function CityMapView({
           <button
             type="button"
             onClick={() => {
-              setFollowGps(true);
+              updateFollowGps(true);
               mapRef.current?.flyTo({ center: [gpsCoords.lng, gpsCoords.lat], zoom: 16, duration: 400 });
             }}
             className="absolute bottom-2.5 left-2.5 px-3 py-1.5 rounded-full bg-blue-600 text-white text-xs font-semibold inline-flex items-center gap-1 shadow-md"
@@ -1070,25 +1138,27 @@ export function CityMapView({
                           {route.steps.map((step, idx) => {
                             const isCurrent = navigating && idx === currentStepIdx;
                             return (
-                              <li
-                                key={idx}
-                                onClick={() => {
-                                  if (navigating) setCurrentStepIdx(idx);
-                                  mapRef.current?.flyTo({ center: [step.lng, step.lat], zoom: 16, duration: 350 });
-                                }}
-                                className={`flex items-start gap-2 p-2 rounded-lg cursor-pointer transition ${
-                                  isCurrent
-                                    ? 'bg-teal-100/80 text-teal-950 font-semibold border border-teal-300'
-                                    : 'text-slate-700 hover:bg-slate-100'
-                                }`}
-                              >
-                                <TurnIcon kind={step.turnKind} className="w-4 h-4 shrink-0 mt-0.5 text-teal-700" />
-                                <span className="flex-1 leading-snug">{step.instruction}</span>
-                                {step.distanceMeters > 0 && (
-                                  <span className="text-[11px] text-slate-400 shrink-0">
-                                    {formatShortDistance(step.distanceMeters)}
-                                  </span>
-                                )}
+                              <li key={idx}>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (navigating) setCurrentStepIdx(idx);
+                                    mapRef.current?.flyTo({ center: [step.lng, step.lat], zoom: 16, duration: 350 });
+                                  }}
+                                  className={`w-full text-left flex items-start gap-2 p-2 rounded-lg cursor-pointer transition ${
+                                    isCurrent
+                                      ? 'bg-teal-100/80 text-teal-950 font-semibold border border-teal-300'
+                                      : 'text-slate-700 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  <TurnIcon kind={step.turnKind} className="w-4 h-4 shrink-0 mt-0.5 text-teal-700" />
+                                  <span className="flex-1 leading-snug">{step.instruction}</span>
+                                  {step.distanceMeters > 0 && (
+                                    <span className="text-[11px] text-slate-400 shrink-0">
+                                      {formatShortDistance(step.distanceMeters)}
+                                    </span>
+                                  )}
+                                </button>
                               </li>
                             );
                           })}
@@ -1107,7 +1177,7 @@ export function CityMapView({
             <a
               href={buildGoogleDirectionsUrl(selectedPin)}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-medium hover:bg-slate-200"
             >
               Google Maps
@@ -1116,7 +1186,7 @@ export function CityMapView({
             <a
               href={buildAppleDirectionsUrl(selectedPin)}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-medium hover:bg-slate-200"
             >
               Apple Maps

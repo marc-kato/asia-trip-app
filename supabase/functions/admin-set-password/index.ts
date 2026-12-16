@@ -1,95 +1,165 @@
 // Supabase Edge Function: admin-set-password
-// Deploy in Supabase Dashboard -> Edge Functions -> Deploy a new function -> Via Editor
-// Name the function: admin-set-password
+// Deploy via Supabase CLI (`supabase functions deploy admin-set-password --no-verify-jwt`)
+// or Supabase Dashboard -> Edge Functions -> admin-set-password.
+//
+// Optional secret:
+//   ALLOWED_ORIGINS = comma-separated list of allowed web origins
+//   (e.g. "https://asia-trip-app.your-domain.workers.dev,http://localhost:5173")
 //
 // Security:
-// 1. Verifies the caller's JWT via Supabase Auth.
-// 2. Checks public.travelers to confirm the caller has role = 'admin' (403 otherwise).
+// 1. Verifies the caller's JWT via Supabase Auth (`getUser`) and checks `email_confirmed_at`.
+// 2. Confirms caller has role = 'admin' in public.travelers using exact matching (no ILIKE wildcards).
 // 3. Only allows creating/updating passwords for emails listed in public.travelers.
 // 4. Uses SUPABASE_SERVICE_ROLE_KEY strictly server-side (auto-injected by Supabase).
 
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS'
-};
+const DEFAULT_DEV_ORIGINS = new Set(['http://localhost:5173', 'http://127.0.0.1:5173']);
 
-function jsonResponse(body: Record<string, unknown>, status = 200) {
+function isOriginAllowed(origin: string | null): boolean {
+  if (!origin) return false;
+  const configured = (Deno.env.get('ALLOWED_ORIGINS') ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+
+  if (configured.length > 0) {
+    return configured.includes(origin);
+  }
+
+  // Safe default when ALLOWED_ORIGINS is not configured yet: local dev + common static hosts
+  if (DEFAULT_DEV_ORIGINS.has(origin)) return true;
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== 'https:') return false;
+    return (
+      parsed.hostname.endsWith('.workers.dev') ||
+      parsed.hostname.endsWith('.pages.dev') ||
+      parsed.hostname.endsWith('.vercel.app')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function buildCorsHeaders(origin: string | null): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    Vary: 'Origin'
+  };
+  if (origin && isOriginAllowed(origin)) {
+    headers['Access-Control-Allow-Origin'] = origin;
+  }
+  return headers;
+}
+
+function jsonResponse(body: Record<string, unknown>, status = 200, origin: string | null = null) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    headers: { ...buildCorsHeaders(origin), 'Content-Type': 'application/json' }
   });
 }
 
 Deno.serve(async (req) => {
+  const origin = req.headers.get('Origin');
+
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
+    if (origin && !isOriginAllowed(origin)) {
+      return new Response('Forbidden origin', { status: 403, headers: { Vary: 'Origin' } });
+    }
+    return new Response('ok', { headers: buildCorsHeaders(origin) });
+  }
+
+  if (req.method !== 'POST') {
+    return jsonResponse({ error: 'Method not allowed' }, 405, origin);
+  }
+
+  if (origin && !isOriginAllowed(origin)) {
+    return jsonResponse({ error: 'Origin not allowed' }, 403, origin);
   }
 
   try {
     const authHeader = req.headers.get('Authorization');
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return jsonResponse({ error: 'Missing Authorization header' }, 401);
+      return jsonResponse({ error: 'Missing Authorization header' }, 401, origin);
     }
 
-    const token = authHeader.replace('Bearer ', '').trim();
+    const token = authHeader.slice('Bearer '.length).trim();
+    if (!token) {
+      return jsonResponse({ error: 'Missing bearer token' }, 401, origin);
+    }
+
     const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+    if (!supabaseUrl || !serviceRoleKey) {
+      console.error('admin-set-password: missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY');
+      return jsonResponse({ error: 'Server configuration error' }, 500, origin);
+    }
 
     const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false }
     });
 
-    // 1. Verify caller's JWT
+    // 1. Verify caller's JWT & confirmed email
     const {
       data: { user: caller },
       error: callerErr
     } = await supabaseAdmin.auth.getUser(token);
 
     if (callerErr || !caller || !caller.email) {
-      return jsonResponse({ error: 'Invalid or expired session' }, 401);
+      return jsonResponse({ error: 'Invalid or expired session' }, 401, origin);
+    }
+    if (!caller.email_confirmed_at) {
+      return jsonResponse({ error: 'Email confirmation required' }, 403, origin);
     }
 
-    // 2. Confirm caller has role = 'admin' in public.travelers
+    const normalizedCallerEmail = caller.email.trim().toLowerCase();
+
+    // 2. Confirm caller has role = 'admin' in public.travelers (exact match, no ILIKE wildcards)
     let { data: callerRow, error: roleErr } = await supabaseAdmin
       .from('travelers')
-      .select('id, role, email')
+      .select('id, role, email, auth_user_id')
       .eq('auth_user_id', caller.id)
       .maybeSingle();
 
     if (!callerRow && !roleErr) {
       const byEmail = await supabaseAdmin
         .from('travelers')
-        .select('id, role, email')
-        .ilike('email', caller.email.trim())
+        .select('id, role, email, auth_user_id')
+        .is('auth_user_id', null)
+        .eq('email', normalizedCallerEmail)
         .maybeSingle();
       callerRow = byEmail.data;
       roleErr = byEmail.error;
     }
 
     if (roleErr) {
-      return jsonResponse({ error: `Role lookup failed: ${roleErr.message}` }, 500);
+      console.error('admin-set-password: role lookup failed', roleErr);
+      return jsonResponse({ error: 'Could not verify permissions' }, 500, origin);
     }
     if (!callerRow || callerRow.role !== 'admin') {
-      return jsonResponse(
-        { error: `Forbidden: admin role required (signed in as ${caller.email})` },
-        403
-      );
+      return jsonResponse({ error: 'Forbidden: admin role required' }, 403, origin);
     }
 
-    // 3. Validate request payload
-    const { travelerId, password } = (await req.json()) as {
-      travelerId?: number;
-      password?: string;
-    };
-
-    if (!travelerId || typeof travelerId !== 'number') {
-      return jsonResponse({ error: 'travelerId is required' }, 400);
+    // 3. Parse & validate request payload
+    let body: { travelerId?: unknown; password?: unknown };
+    try {
+      body = (await req.json()) as { travelerId?: unknown; password?: unknown };
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON request body' }, 400, origin);
     }
-    if (!password || typeof password !== 'string' || password.length < 6) {
-      return jsonResponse({ error: 'Password must be at least 6 characters' }, 400);
+
+    const { travelerId, password } = body;
+    if (typeof travelerId !== 'number' || !Number.isInteger(travelerId) || travelerId <= 0) {
+      return jsonResponse({ error: 'Valid travelerId is required' }, 400, origin);
+    }
+    if (typeof password !== 'string') {
+      return jsonResponse({ error: 'Password is required' }, 400, origin);
+    }
+    const cleanPassword = password.trim();
+    if (cleanPassword.length < 8 || cleanPassword.length > 128) {
+      return jsonResponse({ error: 'Password must be between 8 and 128 characters' }, 400, origin);
     }
 
     // 4. Fetch target traveler from allowlist
@@ -99,26 +169,37 @@ Deno.serve(async (req) => {
       .eq('id', travelerId)
       .maybeSingle();
 
-    if (targetErr || !target) {
-      return jsonResponse({ error: 'Traveler not found' }, 404);
+    if (targetErr) {
+      console.error('admin-set-password: target lookup failed', targetErr);
+      return jsonResponse({ error: 'Could not load traveler' }, 500, origin);
+    }
+    if (!target) {
+      return jsonResponse({ error: 'Traveler not found' }, 404, origin);
     }
     if (!target.email) {
-      return jsonResponse({ error: `${target.display_name} has no email address configured` }, 400);
+      return jsonResponse({ error: `${target.display_name} has no email address configured` }, 400, origin);
     }
 
     const normalizedEmail = target.email.trim().toLowerCase();
 
-    // 5. Find existing auth.users account by auth_user_id or email
+    // 5. Find existing auth.users account by auth_user_id or paginated email lookup
     let existingUserId: string | null = target.auth_user_id ?? null;
 
     if (!existingUserId) {
-      const { data: listData, error: listErr } = await supabaseAdmin.auth.admin.listUsers({
-        page: 1,
-        perPage: 200
-      });
-      if (listErr) throw listErr;
-      const found = listData.users.find((u) => u.email?.toLowerCase() === normalizedEmail);
-      if (found) existingUserId = found.id;
+      const perPage = 200;
+      for (let page = 1; page <= 20; page++) {
+        const { data: listData, error: listErr } = await supabaseAdmin.auth.admin.listUsers({
+          page,
+          perPage
+        });
+        if (listErr) throw listErr;
+        const found = listData.users.find((u) => u.email?.toLowerCase() === normalizedEmail);
+        if (found) {
+          existingUserId = found.id;
+          break;
+        }
+        if (listData.users.length < perPage) break;
+      }
     }
 
     let action: 'created' | 'updated';
@@ -127,7 +208,7 @@ Deno.serve(async (req) => {
     if (existingUserId) {
       const { data: updated, error: updateErr } = await supabaseAdmin.auth.admin.updateUserById(
         existingUserId,
-        { password, email_confirm: true }
+        { email: normalizedEmail, password: cleanPassword, email_confirm: true }
       );
       if (updateErr) throw updateErr;
       action = 'updated';
@@ -135,7 +216,7 @@ Deno.serve(async (req) => {
     } else {
       const { data: created, error: createErr } = await supabaseAdmin.auth.admin.createUser({
         email: normalizedEmail,
-        password,
+        password: cleanPassword,
         email_confirm: true
       });
       if (createErr) throw createErr;
@@ -143,20 +224,29 @@ Deno.serve(async (req) => {
       finalUserId = created.user.id;
     }
 
-    // 6. Link auth_user_id on public.travelers
-    await supabaseAdmin
+    // 6. Link auth_user_id and normalized email on public.travelers
+    const { error: linkErr } = await supabaseAdmin
       .from('travelers')
-      .update({ auth_user_id: finalUserId })
+      .update({ auth_user_id: finalUserId, email: normalizedEmail })
       .eq('id', target.id);
 
-    return jsonResponse({
-      ok: true,
-      action,
-      displayName: target.display_name,
-      email: normalizedEmail
-    });
+    if (linkErr) {
+      console.error('admin-set-password: failed to link auth_user_id', linkErr);
+      return jsonResponse({ error: 'Password updated, but failed to link traveler record' }, 500, origin);
+    }
+
+    return jsonResponse(
+      {
+        ok: true,
+        action,
+        displayName: target.display_name,
+        email: normalizedEmail
+      },
+      200,
+      origin
+    );
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unexpected error';
-    return jsonResponse({ error: message }, 500);
+    console.error('admin-set-password: unexpected error', err);
+    return jsonResponse({ error: 'Internal server error' }, 500, origin);
   }
 });

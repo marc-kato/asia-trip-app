@@ -4,7 +4,9 @@ import {
   loadCachedTrip,
   loadPendingMutations,
   removeMutation,
+  removeQueuedInsert,
   saveCachedTrip,
+  updateQueuedInsertPayload,
   type PendingMutation
 } from './offlineStore';
 import { createFallbackTripData, type TripData } from '../data/fallbackSeed';
@@ -23,6 +25,36 @@ function makeId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
+function isMissingRpcError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  const msg = error.message ?? '';
+  return (
+    error.code === 'PGRST202' ||
+    error.code === '42883' ||
+    msg.includes('Could not find the function') ||
+    msg.includes('does not exist')
+  );
+}
+
+/**
+ * Distinguishes permanent Postgres / PostgREST / RLS rejections from transient offline/network errors.
+ */
+function isPermanentDbError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  const code = error.code ?? '';
+  if (/^(22|23|42|P0|PGRST)/.test(code)) return true;
+  const msg = (error.message ?? '').toLowerCase();
+  if (
+    msg.includes('row-level security') ||
+    msg.includes('permission denied') ||
+    msg.includes('violates') ||
+    msg.includes('not authorized')
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export async function flushPendingMutations(): Promise<{ flushed: number; remaining: number }> {
   if (!supabase || !navigator.onLine) {
     const queued = await loadPendingMutations();
@@ -34,20 +66,81 @@ export async function flushPendingMutations(): Promise<{ flushed: number; remain
 
   for (const m of mutations) {
     try {
+      let err: { code?: string; message?: string } | null = null;
+
       if (m.action === 'insert') {
-        const { error } = await supabase.from(m.table).insert(m.payload);
-        if (error) throw error;
+        const res = await supabase.from(m.table).insert(m.payload);
+        err = res.error;
       } else if (m.action === 'update') {
-        const { error } = await supabase.from(m.table).update(m.payload).eq('id', m.rowId);
-        if (error) throw error;
+        const res = await supabase.from(m.table).update(m.payload).eq('id', m.rowId);
+        err = res.error;
       } else if (m.action === 'delete') {
-        const { error } = await supabase.from(m.table).delete().eq('id', m.rowId);
-        if (error) throw error;
+        const res = await supabase.from(m.table).delete().eq('id', m.rowId);
+        err = res.error;
+      } else if (m.action === 'rpc_toggle_doc_check') {
+        const rpcRes = await supabase.rpc('toggle_doc_check', {
+          p_doc_id: m.rowId,
+          p_target_traveler_id: m.travelerId
+        });
+        if (rpcRes.error && isMissingRpcError(rpcRes.error)) {
+          const { data: latest } = await supabase
+            .from('docs_and_lists')
+            .select('checked_by')
+            .eq('id', m.rowId)
+            .single();
+          const base = Array.isArray(latest?.checked_by) ? (latest.checked_by as number[]) : [];
+          const nextChecked = m.isSingleGroupCheck
+            ? base.length > 0
+              ? []
+              : [m.travelerId]
+            : base.includes(m.travelerId)
+              ? base.filter((id) => id !== m.travelerId)
+              : [...base, m.travelerId];
+          const upd = await supabase
+            .from('docs_and_lists')
+            .update({ checked_by: nextChecked })
+            .eq('id', m.rowId);
+          err = upd.error;
+        } else {
+          err = rpcRes.error;
+        }
+      } else if (m.action === 'rpc_toggle_rsvp') {
+        const rpcRes = await supabase.rpc('toggle_itinerary_rsvp', { p_item_id: m.rowId });
+        if (rpcRes.error && isMissingRpcError(rpcRes.error)) {
+          const { data: latest } = await supabase
+            .from('itinerary_items')
+            .select('rsvp_ids')
+            .eq('id', m.rowId)
+            .single();
+          const base = Array.isArray(latest?.rsvp_ids) ? (latest.rsvp_ids as number[]) : [];
+          const nextRsvps = base.includes(m.travelerId)
+            ? base.filter((id) => id !== m.travelerId)
+            : [...base, m.travelerId];
+          const upd = await supabase
+            .from('itinerary_items')
+            .update({ rsvp_ids: nextRsvps })
+            .eq('id', m.rowId);
+          err = upd.error;
+        } else {
+          err = rpcRes.error;
+        }
       }
+
+      if (err) {
+        if (isPermanentDbError(err)) {
+          // Drop permanently rejected mutations (e.g. RLS denial / deleted row) so they never block the queue
+          console.warn(`Dropping rejected offline mutation (${m.table} ${m.action}):`, err.message);
+          await removeMutation(m.id);
+          continue;
+        }
+        // Transient network/server error: stop here so ordering is preserved
+        break;
+      }
+
       await removeMutation(m.id);
       flushed += 1;
     } catch {
-      // Stop on first failure so ordering is preserved
+      // Network failure: stop on first failure so ordering is preserved
       break;
     }
   }
@@ -157,6 +250,9 @@ export async function addItineraryItem(
         error: 'Run supabase/migrations/014_train_transit_mode.sql in Supabase SQL Editor first to save transport icons.'
       };
     }
+    if (error && isPermanentDbError(error)) {
+      return { nextData: currentData, queued: false, error: `Could not save plan: ${error.message}` };
+    }
   }
 
   if (useRemote && supabase) {
@@ -219,17 +315,26 @@ export async function updateItineraryItem(
         error: 'Run supabase/migrations/014_train_transit_mode.sql in Supabase SQL Editor first to save transport icons.'
       };
     }
+    if (error && isPermanentDbError(error)) {
+      return { nextData: currentData, queued: false, error: `Could not update plan: ${error.message}` };
+    }
   }
 
-  if (useRemote && supabase && rowId > 0) {
-    await enqueueMutation({
-      id: makeId(),
-      table: 'itinerary_items',
-      action: 'update',
-      rowId,
-      payload: patch as Record<string, unknown>,
-      createdAt: new Date().toISOString()
-    });
+  let queued = false;
+  if (useRemote && supabase) {
+    if (rowId > 0) {
+      await enqueueMutation({
+        id: makeId(),
+        table: 'itinerary_items',
+        action: 'update',
+        rowId,
+        payload: patch as Record<string, unknown>,
+        createdAt: new Date().toISOString()
+      });
+      queued = true;
+    } else {
+      await updateQueuedInsertPayload('itinerary_items', rowId, patch as Record<string, unknown>);
+    }
   }
 
   const nextData: TripData = {
@@ -239,7 +344,7 @@ export async function updateItineraryItem(
     )
   };
   await saveCachedTrip(nextData);
-  return { nextData, queued: useRemote, error: null };
+  return { nextData, queued, error: null };
 }
 
 export async function batchUpdateItinerarySortOrder(
@@ -396,7 +501,7 @@ export async function deleteItineraryItem(
   rowId: number,
   currentData: TripData,
   useRemote: boolean
-): Promise<{ nextData: TripData; queued: boolean }> {
+): Promise<{ nextData: TripData; queued: boolean; error?: string | null }> {
   if (useRemote && supabase && navigator.onLine && rowId > 0) {
     const { error } = await supabase.from('itinerary_items').delete().eq('id', rowId);
     if (!error) {
@@ -406,18 +511,27 @@ export async function deleteItineraryItem(
         lastSyncedAt: new Date().toISOString()
       };
       await saveCachedTrip(nextData);
-      return { nextData, queued: false };
+      return { nextData, queued: false, error: null };
+    }
+    if (isPermanentDbError(error)) {
+      return { nextData: currentData, queued: false, error: `Could not delete plan: ${error.message}` };
     }
   }
 
-  if (useRemote && supabase && rowId > 0) {
-    await enqueueMutation({
-      id: makeId(),
-      table: 'itinerary_items',
-      action: 'delete',
-      rowId,
-      createdAt: new Date().toISOString()
-    });
+  let queued = false;
+  if (useRemote && supabase) {
+    if (rowId > 0) {
+      await enqueueMutation({
+        id: makeId(),
+        table: 'itinerary_items',
+        action: 'delete',
+        rowId,
+        createdAt: new Date().toISOString()
+      });
+      queued = true;
+    } else {
+      await removeQueuedInsert('itinerary_items', rowId);
+    }
   }
 
   const nextData: TripData = {
@@ -425,7 +539,7 @@ export async function deleteItineraryItem(
     itineraryItems: currentData.itineraryItems.filter((it) => it.id !== rowId)
   };
   await saveCachedTrip(nextData);
-  return { nextData, queued: useRemote };
+  return { nextData, queued, error: null };
 }
 
 export async function saveStay(
@@ -433,7 +547,7 @@ export async function saveStay(
   editingId: number | null,
   currentData: TripData,
   useRemote: boolean
-): Promise<{ nextData: TripData; queued: boolean }> {
+): Promise<{ nextData: TripData; queued: boolean; error?: string | null }> {
   if (editingId !== null) {
     if (useRemote && supabase && navigator.onLine && editingId > 0) {
       const { data, error } = await supabase.from('stays').update(input).eq('id', editingId).select('*').single();
@@ -444,25 +558,34 @@ export async function saveStay(
           lastSyncedAt: new Date().toISOString()
         };
         await saveCachedTrip(nextData);
-        return { nextData, queued: false };
+        return { nextData, queued: false, error: null };
+      }
+      if (error && isPermanentDbError(error)) {
+        return { nextData: currentData, queued: false, error: `Could not update stay: ${error.message}` };
       }
     }
-    if (useRemote && supabase && editingId > 0) {
-      await enqueueMutation({
-        id: makeId(),
-        table: 'stays',
-        action: 'update',
-        rowId: editingId,
-        payload: input as unknown as Record<string, unknown>,
-        createdAt: new Date().toISOString()
-      });
+    let queued = false;
+    if (useRemote && supabase) {
+      if (editingId > 0) {
+        await enqueueMutation({
+          id: makeId(),
+          table: 'stays',
+          action: 'update',
+          rowId: editingId,
+          payload: input as unknown as Record<string, unknown>,
+          createdAt: new Date().toISOString()
+        });
+        queued = true;
+      } else {
+        await updateQueuedInsertPayload('stays', editingId, input as unknown as Record<string, unknown>);
+      }
     }
     const nextData: TripData = {
       ...currentData,
       stays: currentData.stays.map((s) => (s.id === editingId ? { ...s, ...input } : s))
     };
     await saveCachedTrip(nextData);
-    return { nextData, queued: useRemote };
+    return { nextData, queued, error: null };
   }
 
   const tempId = -Date.now();
@@ -475,7 +598,10 @@ export async function saveStay(
         lastSyncedAt: new Date().toISOString()
       };
       await saveCachedTrip(nextData);
-      return { nextData, queued: false };
+      return { nextData, queued: false, error: null };
+    }
+    if (error && isPermanentDbError(error)) {
+      return { nextData: currentData, queued: false, error: `Could not save stay: ${error.message}` };
     }
   }
   if (useRemote && supabase) {
@@ -493,7 +619,7 @@ export async function saveStay(
     stays: [...currentData.stays, { ...input, id: tempId }]
   };
   await saveCachedTrip(nextData);
-  return { nextData, queued: useRemote };
+  return { nextData, queued: useRemote, error: null };
 }
 
 export async function toggleDocCheck(
@@ -505,7 +631,30 @@ export async function toggleDocCheck(
   const isSingleGroupCheck = doc.kind === 'ticket' && doc.track_per_person === false;
 
   if (useRemote && supabase && navigator.onLine && doc.id > 0) {
-    // Fetch latest checked_by from Supabase first so concurrent checks by other travelers are never overwritten
+    // Prefer atomic Postgres RPC (migration 016): works for viewers & prevents concurrent overwrite races
+    const rpcRes = await supabase.rpc('toggle_doc_check', {
+      p_doc_id: doc.id,
+      p_target_traveler_id: travelerId
+    });
+    if (!rpcRes.error && rpcRes.data) {
+      const nextData: TripData = {
+        ...currentData,
+        docs: currentData.docs.map((d) => (d.id === doc.id ? (rpcRes.data as DocItem) : d)),
+        lastSyncedAt: new Date().toISOString()
+      };
+      await saveCachedTrip(nextData);
+      return { nextData, queued: false, error: null };
+    }
+
+    if (rpcRes.error && !isMissingRpcError(rpcRes.error)) {
+      return {
+        nextData: currentData,
+        queued: false,
+        error: `Could not save check: ${rpcRes.error.message}`
+      };
+    }
+
+    // Graceful fallback when migration 016 hasn't been applied yet
     const { data: latestRow, error: readErr } = await supabase
       .from('docs_and_lists')
       .select('checked_by')
@@ -541,7 +690,6 @@ export async function toggleDocCheck(
     }
 
     if (error) {
-      // Surface real Supabase/RLS permission errors instead of silently pretending it saved
       return {
         nextData: currentData,
         queued: false,
@@ -558,15 +706,22 @@ export async function toggleDocCheck(
       ? doc.checked_by.filter((id) => id !== travelerId)
       : [...doc.checked_by, travelerId];
 
-  if (useRemote && supabase && doc.id > 0) {
-    await enqueueMutation({
-      id: makeId(),
-      table: 'docs_and_lists',
-      action: 'update',
-      rowId: doc.id,
-      payload: { checked_by: nextChecked },
-      createdAt: new Date().toISOString()
-    });
+  let queued = false;
+  if (useRemote && supabase) {
+    if (doc.id > 0) {
+      await enqueueMutation({
+        id: makeId(),
+        table: 'docs_and_lists',
+        action: 'rpc_toggle_doc_check',
+        rowId: doc.id,
+        travelerId,
+        isSingleGroupCheck,
+        createdAt: new Date().toISOString()
+      });
+      queued = true;
+    } else {
+      await updateQueuedInsertPayload('docs_and_lists', doc.id, { checked_by: nextChecked });
+    }
   }
 
   const nextData: TripData = {
@@ -574,7 +729,7 @@ export async function toggleDocCheck(
     docs: currentData.docs.map((d) => (d.id === doc.id ? { ...d, checked_by: nextChecked } : d))
   };
   await saveCachedTrip(nextData);
-  return { nextData, queued: useRemote, error: null };
+  return { nextData, queued, error: null };
 }
 
 export async function addShoppingItem(
@@ -607,6 +762,9 @@ export async function addShoppingItem(
       await saveCachedTrip(nextData);
       return { nextData, queued: false };
     }
+    if (error && isPermanentDbError(error)) {
+      return { nextData: currentData, queued: false };
+    }
   }
 
   if (useRemote && supabase) {
@@ -632,7 +790,7 @@ export async function deleteShoppingItem(
   docId: number,
   currentData: TripData,
   useRemote: boolean
-): Promise<{ nextData: TripData; queued: boolean }> {
+): Promise<{ nextData: TripData; queued: boolean; error?: string | null }> {
   if (useRemote && supabase && navigator.onLine && docId > 0) {
     const { error } = await supabase.from('docs_and_lists').delete().eq('id', docId);
     if (!error) {
@@ -642,18 +800,27 @@ export async function deleteShoppingItem(
         lastSyncedAt: new Date().toISOString()
       };
       await saveCachedTrip(nextData);
-      return { nextData, queued: false };
+      return { nextData, queued: false, error: null };
+    }
+    if (isPermanentDbError(error)) {
+      return { nextData: currentData, queued: false, error: `Could not delete item: ${error.message}` };
     }
   }
 
-  if (useRemote && supabase && docId > 0) {
-    await enqueueMutation({
-      id: makeId(),
-      table: 'docs_and_lists',
-      action: 'delete',
-      rowId: docId,
-      createdAt: new Date().toISOString()
-    });
+  let queued = false;
+  if (useRemote && supabase) {
+    if (docId > 0) {
+      await enqueueMutation({
+        id: makeId(),
+        table: 'docs_and_lists',
+        action: 'delete',
+        rowId: docId,
+        createdAt: new Date().toISOString()
+      });
+      queued = true;
+    } else {
+      await removeQueuedInsert('docs_and_lists', docId);
+    }
   }
 
   const nextData: TripData = {
@@ -661,7 +828,7 @@ export async function deleteShoppingItem(
     docs: currentData.docs.filter((d) => d.id !== docId)
   };
   await saveCachedTrip(nextData);
-  return { nextData, queued: useRemote };
+  return { nextData, queued, error: null };
 }
 
 export interface SaveTicketInput {
@@ -724,15 +891,21 @@ export async function saveTicketDoc(
       }
     }
 
-    if (useRemote && supabase && editingId > 0) {
-      await enqueueMutation({
-        id: makeId(),
-        table: 'docs_and_lists',
-        action: 'update',
-        rowId: editingId,
-        payload: patch,
-        createdAt: new Date().toISOString()
-      });
+    let queued = false;
+    if (useRemote && supabase) {
+      if (editingId > 0) {
+        await enqueueMutation({
+          id: makeId(),
+          table: 'docs_and_lists',
+          action: 'update',
+          rowId: editingId,
+          payload: patch,
+          createdAt: new Date().toISOString()
+        });
+        queued = true;
+      } else {
+        await updateQueuedInsertPayload('docs_and_lists', editingId, patch);
+      }
     }
 
     const nextData: TripData = {
@@ -742,7 +915,7 @@ export async function saveTicketDoc(
       )
     };
     await saveCachedTrip(nextData);
-    return { nextData, queued: useRemote, error: null };
+    return { nextData, queued, error: null };
   }
 
   const newDoc: NewDocInput = {
@@ -809,6 +982,28 @@ export async function toggleItineraryRsvp(
   useRemote: boolean
 ): Promise<{ nextData: TripData; queued: boolean; error: string | null }> {
   if (useRemote && supabase && navigator.onLine && item.id > 0) {
+    // Prefer atomic Postgres RPC (migration 016): works for viewers & prevents concurrent overwrite races
+    const rpcRes = await supabase.rpc('toggle_itinerary_rsvp', { p_item_id: item.id });
+    if (!rpcRes.error && rpcRes.data) {
+      const nextData: TripData = {
+        ...currentData,
+        itineraryItems: currentData.itineraryItems.map((it) =>
+          it.id === item.id ? (rpcRes.data as ItineraryItem) : it
+        ),
+        lastSyncedAt: new Date().toISOString()
+      };
+      await saveCachedTrip(nextData);
+      return { nextData, queued: false, error: null };
+    }
+
+    if (rpcRes.error && !isMissingRpcError(rpcRes.error)) {
+      return {
+        nextData: currentData,
+        queued: false,
+        error: `Could not save RSVP: ${rpcRes.error.message}`
+      };
+    }
+
     const { data: latestRow, error: readErr } = await supabase
       .from('itinerary_items')
       .select('rsvp_ids')
@@ -853,15 +1048,21 @@ export async function toggleItineraryRsvp(
     ? existing.filter((id) => id !== travelerId)
     : [...existing, travelerId];
 
-  if (useRemote && supabase && item.id > 0) {
-    await enqueueMutation({
-      id: makeId(),
-      table: 'itinerary_items',
-      action: 'update',
-      rowId: item.id,
-      payload: { rsvp_ids: nextRsvps },
-      createdAt: new Date().toISOString()
-    });
+  let queued = false;
+  if (useRemote && supabase) {
+    if (item.id > 0) {
+      await enqueueMutation({
+        id: makeId(),
+        table: 'itinerary_items',
+        action: 'rpc_toggle_rsvp',
+        rowId: item.id,
+        travelerId,
+        createdAt: new Date().toISOString()
+      });
+      queued = true;
+    } else {
+      await updateQueuedInsertPayload('itinerary_items', item.id, { rsvp_ids: nextRsvps });
+    }
   }
 
   const nextData: TripData = {
@@ -871,7 +1072,7 @@ export async function toggleItineraryRsvp(
     )
   };
   await saveCachedTrip(nextData);
-  return { nextData, queued: useRemote, error: null };
+  return { nextData, queued, error: null };
 }
 
 export async function saveFlight(
@@ -879,7 +1080,7 @@ export async function saveFlight(
   editingId: number | null,
   currentData: TripData,
   useRemote: boolean
-): Promise<{ nextData: TripData; queued: boolean }> {
+): Promise<{ nextData: TripData; queued: boolean; error?: string | null }> {
   if (editingId !== null) {
     if (useRemote && supabase && navigator.onLine && editingId > 0) {
       const { data, error } = await supabase.from('flights').update(input).eq('id', editingId).select('*').single();
@@ -890,25 +1091,34 @@ export async function saveFlight(
           lastSyncedAt: new Date().toISOString()
         };
         await saveCachedTrip(nextData);
-        return { nextData, queued: false };
+        return { nextData, queued: false, error: null };
+      }
+      if (error && isPermanentDbError(error)) {
+        return { nextData: currentData, queued: false, error: `Could not update flight: ${error.message}` };
       }
     }
-    if (useRemote && supabase && editingId > 0) {
-      await enqueueMutation({
-        id: makeId(),
-        table: 'flights',
-        action: 'update',
-        rowId: editingId,
-        payload: input as unknown as Record<string, unknown>,
-        createdAt: new Date().toISOString()
-      });
+    let queued = false;
+    if (useRemote && supabase) {
+      if (editingId > 0) {
+        await enqueueMutation({
+          id: makeId(),
+          table: 'flights',
+          action: 'update',
+          rowId: editingId,
+          payload: input as unknown as Record<string, unknown>,
+          createdAt: new Date().toISOString()
+        });
+        queued = true;
+      } else {
+        await updateQueuedInsertPayload('flights', editingId, input as unknown as Record<string, unknown>);
+      }
     }
     const nextData: TripData = {
       ...currentData,
       flights: currentData.flights.map((f) => (f.id === editingId ? { ...f, ...input } : f))
     };
     await saveCachedTrip(nextData);
-    return { nextData, queued: useRemote };
+    return { nextData, queued, error: null };
   }
 
   const tempId = -Date.now();
@@ -921,7 +1131,10 @@ export async function saveFlight(
         lastSyncedAt: new Date().toISOString()
       };
       await saveCachedTrip(nextData);
-      return { nextData, queued: false };
+      return { nextData, queued: false, error: null };
+    }
+    if (error && isPermanentDbError(error)) {
+      return { nextData: currentData, queued: false, error: `Could not save flight: ${error.message}` };
     }
   }
   if (useRemote && supabase) {
@@ -939,7 +1152,7 @@ export async function saveFlight(
     flights: [...currentData.flights, { ...input, id: tempId }]
   };
   await saveCachedTrip(nextData);
-  return { nextData, queued: useRemote };
+  return { nextData, queued: useRemote, error: null };
 }
 
 export async function addCity(

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ExternalLink, FileCheck2, Pencil, Plus, ShoppingBag, Ticket, Trash2, User } from 'lucide-react';
 import type { City, DocItem, Traveler, TravelerRole } from '../data/types';
+import { safeHttpUrl } from '../lib/url';
 import { AdminPasswordPanel } from './AdminPasswordPanel';
 import { CurrencyConverter } from './CurrencyConverter';
 import { TicketModal, type TicketFormInput } from './TicketModal';
@@ -118,9 +119,12 @@ export function DocsView({
     e.preventDefault();
     if (!newItem.trim() || !canEditSelectedShopping) return;
     setAdding(true);
-    await onAddShopping(newItem.trim(), selectedTraveler.id);
-    setNewItem('');
-    setAdding(false);
+    try {
+      await onAddShopping(newItem.trim(), selectedTraveler.id);
+      setNewItem('');
+    } finally {
+      setAdding(false);
+    }
   }
 
   return (
@@ -199,6 +203,7 @@ export function DocsView({
                 {appliesToSelected && (
                   <input
                     type="checkbox"
+                    aria-label={`Mark ${doc.title} completed for ${selectedTraveler.display_name}`}
                     checked={done}
                     disabled={!canEditSelectedVisas}
                     onChange={() => onToggleDoc(doc, selectedTraveler.id)}
@@ -238,7 +243,7 @@ export function DocsView({
                               setTicketModalOpen(true);
                             }}
                             aria-label={`Edit ${doc.title}`}
-                            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                            className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
                           >
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
@@ -246,7 +251,7 @@ export function DocsView({
                             type="button"
                             onClick={() => onDeleteTicket(doc)}
                             aria-label={`Delete ${doc.title}`}
-                            className="p-1 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
+                            className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -265,14 +270,14 @@ export function DocsView({
                     </div>
                   )}
                   {doc.due_date && (
-                    <div className="text-xs font-medium text-amber-700">Target date: {doc.due_date}</div>
+                    <div className="text-xs font-medium text-amber-700">Target date: {formatTicketDate(doc.due_date)}</div>
                   )}
                   {doc.notes && <p className="text-xs text-slate-500 leading-relaxed">{doc.notes}</p>}
-                  {doc.url && (
+                  {safeHttpUrl(doc.url) && (
                     <a
-                      href={doc.url}
+                      href={safeHttpUrl(doc.url)!}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline pt-0.5"
                     >
                       Open Official Portal
@@ -403,6 +408,7 @@ export function DocsView({
                   {tracksPerPerson && appliesToSelected && (
                     <input
                       type="checkbox"
+                      aria-label={`Mark ${doc.title} completed for ${selectedTraveler.display_name}`}
                       checked={done}
                       disabled={!canEditSelectedVisas}
                       onChange={() => onToggleDoc(doc, selectedTraveler.id)}
@@ -460,7 +466,7 @@ export function DocsView({
                                 setTicketModalOpen(true);
                               }}
                               aria-label={`Edit ${doc.title}`}
-                              className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                              className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
                             >
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
@@ -468,7 +474,7 @@ export function DocsView({
                               type="button"
                               onClick={() => onDeleteTicket(doc)}
                               aria-label={`Delete ${doc.title}`}
-                              className="p-1 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
+                              className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -505,11 +511,11 @@ export function DocsView({
                     {doc.notes && (
                       <p className="text-xs text-slate-500 leading-relaxed whitespace-pre-line">{doc.notes}</p>
                     )}
-                    {doc.url && (
+                    {safeHttpUrl(doc.url) && (
                       <a
-                        href={doc.url}
+                        href={safeHttpUrl(doc.url)!}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline pt-0.5"
                       >
                         Open Booking / Ticket Link
@@ -577,10 +583,11 @@ export function DocsView({
             <form onSubmit={handleAddShopping} className="p-3 flex gap-2 bg-slate-50">
               <input
                 type="text"
+                aria-label={`Add item to ${isOwnList ? 'your' : `${selectedTraveler.display_name}'s`} shopping list`}
                 value={newItem}
                 onChange={(e) => setNewItem(e.target.value)}
                 placeholder={`Add item to ${isOwnList ? 'your' : `${selectedTraveler.display_name}'s`} list…`}
-                className="flex-1 px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white"
+                className="flex-1 px-3 py-2 text-base sm:text-xs rounded-xl border border-slate-300 bg-white"
               />
               <button
                 type="submit"

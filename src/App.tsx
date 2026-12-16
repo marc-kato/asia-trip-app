@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
   Building2,
@@ -13,6 +13,7 @@ import {
   Wifi
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
+import { clearOfflineData } from './lib/offlineStore';
 import { applyTheme, getSavedTheme, type ThemeId } from './lib/theme';
 import {
   addCity,
@@ -52,9 +53,12 @@ import type { City, DocItem, ItineraryItem, TransitMode, TravelDay, TravelerRole
 import { AuthGate } from './components/AuthGate';
 import { ItineraryView } from './components/ItineraryView';
 import { PlanModal } from './components/PlanModal';
-import { CityMapView } from './components/CityMapView';
 import { StaysFlightsView } from './components/StaysFlightsView';
 import { DocsView } from './components/DocsView';
+
+const CityMapView = lazy(() =>
+  import('./components/CityMapView').then((mod) => ({ default: mod.CityMapView }))
+);
 import { ThemePickerModal } from './components/ThemePickerModal';
 import { TripOverviewView, type OpenTravelDayRequest } from './components/TripOverviewView';
 import { AddCityModal } from './components/AddCityModal';
@@ -84,8 +88,10 @@ export default function App() {
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [activeTab, setActiveTab] = useState<AppTab>('itinerary');
   const [activeCityId, setActiveCityId] = useState<number>(2);
+  const activeCityIdRef = useRef<number>(2);
   const [showOverview, setShowOverview] = useState<boolean>(false);
-  const [initialCityResolved, setInitialCityResolved] = useState(false);
+  const initialCityResolvedRef = useRef(false);
+  const refreshSeqRef = useRef(0);
   const [previewTravelerId, setPreviewTravelerId] = useState<number>(1);
   const [focusedPinKey, setFocusedPinKey] = useState<string | null>(null);
 
@@ -138,28 +144,40 @@ export default function App() {
     return () => subscription.unsubscribe();
   }, []);
 
+  useEffect(() => {
+    activeCityIdRef.current = activeCityId;
+  }, [activeCityId]);
+
   const refreshData = useCallback(async () => {
+    const seq = ++refreshSeqRef.current;
     setSyncing(true);
-    const result = await fetchTripData(useRemote);
-    setTripData(result.data);
-    setPendingCount(result.pendingCount);
-    setLoadedOnce(true);
-    if (result.data.cities.length > 0) {
-      if (!initialCityResolved) {
-        const today = getLocalTodayIso();
-        const todayCity = result.data.cities.find((c) => today >= c.start_date && today <= c.end_date);
-        if (todayCity) {
-          setActiveCityId(todayCity.id);
-        } else if (!result.data.cities.some((c) => c.id === activeCityId)) {
+    try {
+      const result = await fetchTripData(useRemote);
+      if (seq !== refreshSeqRef.current) return;
+      setTripData(result.data);
+      setPendingCount(result.pendingCount);
+      setLoadedOnce(true);
+      if (result.data.cities.length > 0) {
+        const currentCityId = activeCityIdRef.current;
+        if (!initialCityResolvedRef.current) {
+          const today = getLocalTodayIso();
+          const todayCity = result.data.cities.find((c) => today >= c.start_date && today <= c.end_date);
+          if (todayCity) {
+            setActiveCityId(todayCity.id);
+          } else if (!result.data.cities.some((c) => c.id === currentCityId)) {
+            setActiveCityId(result.data.cities[0].id);
+          }
+          initialCityResolvedRef.current = true;
+        } else if (!result.data.cities.some((c) => c.id === currentCityId)) {
           setActiveCityId(result.data.cities[0].id);
         }
-        setInitialCityResolved(true);
-      } else if (!result.data.cities.some((c) => c.id === activeCityId)) {
-        setActiveCityId(result.data.cities[0].id);
+      }
+    } finally {
+      if (seq === refreshSeqRef.current) {
+        setSyncing(false);
       }
     }
-    setSyncing(false);
-  }, [useRemote, activeCityId, initialCityResolved]);
+  }, [useRemote]);
 
   const hasOfflineCachedAuth = Boolean(!isOnline && offlineEmail);
 
@@ -273,12 +291,7 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={async () => {
-                if (supabase && session) await supabase.auth.signOut();
-                localStorage.removeItem(LAST_USER_EMAIL_KEY);
-                setOfflineEmail(null);
-                setPreviewMode(false);
-              }}
+              onClick={handleSignOut}
               className="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600"
             >
               Sign Out
@@ -318,7 +331,11 @@ export default function App() {
   async function handleDeletePlan(item: ItineraryItem): Promise<boolean> {
     if (!tripData) return false;
     if (!window.confirm(`Delete "${item.title}"?`)) return false;
-    const { nextData, queued } = await deleteItineraryItem(item.id, tripData, useRemote);
+    const { nextData, queued, error } = await deleteItineraryItem(item.id, tripData, useRemote);
+    if (error) {
+      window.alert(error);
+      return false;
+    }
     setTripData(nextData);
     if (queued) setPendingCount((c) => c + 1);
     return true;
@@ -342,18 +359,22 @@ export default function App() {
     if (queued) setPendingCount((c) => c + 1);
   }
 
-  async function handleSaveStay(input: NewStayInput, editId: number | null) {
-    if (!tripData) return;
-    const { nextData, queued } = await saveStay(input, editId, tripData, useRemote);
+  async function handleSaveStay(input: NewStayInput, editId: number | null): Promise<string | null> {
+    if (!tripData) return 'Trip data not loaded.';
+    const { nextData, queued, error } = await saveStay(input, editId, tripData, useRemote);
+    if (error) return error;
     setTripData(nextData);
     if (queued) setPendingCount((c) => c + 1);
+    return null;
   }
 
-  async function handleSaveFlight(input: NewFlightInput, editId: number | null) {
-    if (!tripData) return;
-    const { nextData, queued } = await saveFlight(input, editId, tripData, useRemote);
+  async function handleSaveFlight(input: NewFlightInput, editId: number | null): Promise<string | null> {
+    if (!tripData) return 'Trip data not loaded.';
+    const { nextData, queued, error } = await saveFlight(input, editId, tripData, useRemote);
+    if (error) return error;
     setTripData(nextData);
     if (queued) setPendingCount((c) => c + 1);
+    return null;
   }
 
   async function handleToggleRsvp(item: ItineraryItem) {
@@ -387,7 +408,11 @@ export default function App() {
 
   async function handleDeleteShopping(doc: DocItem) {
     if (!tripData) return;
-    const { nextData, queued } = await deleteShoppingItem(doc.id, tripData, useRemote);
+    const { nextData, queued, error } = await deleteShoppingItem(doc.id, tripData, useRemote);
+    if (error) {
+      window.alert(error);
+      return;
+    }
     setTripData(nextData);
     if (queued) setPendingCount((c) => c + 1);
   }
@@ -410,7 +435,11 @@ export default function App() {
   async function handleDeleteTicket(doc: DocItem) {
     if (!tripData) return;
     if (!window.confirm(`Delete "${doc.title}"?`)) return;
-    const { nextData, queued } = await deleteShoppingItem(doc.id, tripData, useRemote);
+    const { nextData, queued, error } = await deleteShoppingItem(doc.id, tripData, useRemote);
+    if (error) {
+      window.alert(error);
+      return;
+    }
     setTripData(nextData);
     if (queued) setPendingCount((c) => c + 1);
   }
@@ -512,8 +541,18 @@ export default function App() {
     if (supabase && session) {
       await supabase.auth.signOut();
     }
-    localStorage.removeItem(LAST_USER_EMAIL_KEY);
+    await clearOfflineData();
+    try {
+      localStorage.removeItem(LAST_USER_EMAIL_KEY);
+      localStorage.removeItem('asia-2027-route-cache-v2');
+    } catch {
+      // ignore storage errors
+    }
     setOfflineEmail(null);
+    setTripData(null);
+    setLoadedOnce(false);
+    setPendingCount(0);
+    initialCityResolvedRef.current = false;
     setPreviewMode(false);
   }
 
@@ -760,18 +799,26 @@ export default function App() {
         )}
 
         {activeTab === 'map' && currentTraveler && (
-          <CityMapView
-            city={activeCity}
-            stays={tripData.stays}
-            items={tripData.itineraryItems}
-            travelers={tripData.travelers}
-            checkIns={tripData.checkIns ?? []}
-            currentTravelerId={currentTraveler.id}
-            focusedPinKey={focusedPinKey}
-            onSaveCheckIn={handleSaveCheckIn}
-            onMarkCheckInLeft={handleMarkCheckInLeft}
-            onClearCheckIn={handleClearCheckIn}
-          />
+          <Suspense
+            fallback={
+              <div className="h-[420px] rounded-3xl bg-white border border-slate-200 flex items-center justify-center text-xs text-slate-500">
+                Loading interactive map…
+              </div>
+            }
+          >
+            <CityMapView
+              city={activeCity}
+              stays={tripData.stays}
+              items={tripData.itineraryItems}
+              travelers={tripData.travelers}
+              checkIns={tripData.checkIns ?? []}
+              currentTravelerId={currentTraveler.id}
+              focusedPinKey={focusedPinKey}
+              onSaveCheckIn={handleSaveCheckIn}
+              onMarkCheckInLeft={handleMarkCheckInLeft}
+              onClearCheckIn={handleClearCheckIn}
+            />
+          </Suspense>
         )}
 
         {activeTab === 'stays' && (

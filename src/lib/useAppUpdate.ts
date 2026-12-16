@@ -116,6 +116,7 @@ export function useAppUpdate(): AppUpdateState {
 
     try {
       await updateServiceWorker(true);
+      window.clearTimeout(fallbackTimer);
     } catch {
       window.clearTimeout(fallbackTimer);
       window.location.reload();

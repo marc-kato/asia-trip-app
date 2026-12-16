@@ -46,7 +46,10 @@ export function UpdateBanner({ updating, onUpdate, onDismiss, floating = false }
 
   if (floating) {
     return (
-      <div className="fixed top-3 inset-x-0 z-50 mx-auto w-full max-w-lg px-4">
+      <div
+        className="fixed inset-x-0 z-50 mx-auto w-full max-w-lg px-4"
+        style={{ top: 'max(0.75rem, calc(env(safe-area-inset-top) + 0.5rem))' }}
+      >
         {inner}
       </div>
     );

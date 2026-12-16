@@ -4,7 +4,9 @@ import type { City, ItemCategory, ItemScope, ItemStatus, ItineraryItem, TransitM
 import type { NewItineraryInput } from '../lib/tripService';
 import type { PlaceResult } from '../lib/placeSearch';
 import { inferTransitMode } from '../lib/transitMode';
+import { ModalShell } from './ModalShell';
 import { PlaceSearchBox } from './PlaceSearchBox';
+import { normalizeUserUrlInput } from '../lib/url';
 
 interface PlanModalProps {
   cities: City[];
@@ -107,6 +109,13 @@ export function PlanModal({
       editingItem.item_date !== nextDate ||
       (editingItem.time_label ?? '').trim() !== (nextTimeLabel ?? '');
 
+    const urlCheck = normalizeUserUrlInput(url);
+    if (urlCheck.error) {
+      setFormError(urlCheck.error);
+      setSaving(false);
+      return;
+    }
+
     const payload: NewItineraryInput = {
       city_id: cityId,
       item_date: nextDate,
@@ -123,17 +132,22 @@ export function PlanModal({
       lat,
       lng,
       notes: notes.trim() || null,
-      url: url.trim() || null,
+      url: urlCheck.value,
       created_by: editingItem?.created_by ?? currentTravelerId
     };
 
-    const err = await onSave(payload, editingItem?.id ?? null);
-    setSaving(false);
-    if (err) {
-      setFormError(err);
-      return;
+    try {
+      const err = await onSave(payload, editingItem?.id ?? null);
+      if (err) {
+        setFormError(err);
+        return;
+      }
+      onClose();
+    } catch {
+      setFormError('Could not save plan. Please try again.');
+    } finally {
+      setSaving(false);
     }
-    onClose();
   }
 
   async function handleDelete() {
@@ -145,8 +159,7 @@ export function PlanModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl max-h-[90vh] flex flex-col overflow-hidden shadow-xl">
+    <ModalShell onClose={onClose} ariaLabel={editingItem ? 'Edit Plan' : 'Add Plan'}>
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <h2 className="text-base font-bold text-slate-900">
             {editingItem ? 'Edit Plan' : 'Add Itinerary Plan'}
@@ -389,18 +402,19 @@ export function PlanModal({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Dress code, reservations, meeting point..."
-              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
+              className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300"
             />
           </div>
 
           <div className="space-y-1">
             <label className="text-xs font-semibold text-slate-700">Link (optional)</label>
             <input
-              type="url"
+              type="text"
+              inputMode="url"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://..."
-              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
+              className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300"
             />
           </div>
 
@@ -438,7 +452,6 @@ export function PlanModal({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

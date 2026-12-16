@@ -24,28 +24,32 @@ export function AuthGate({ onEnterPreview }: AuthGateProps) {
 
     const normalizedEmail = email.trim();
 
-    if (mode === 'signin') {
-      const { error: err } = await supabase.auth.signInWithPassword({
-        email: normalizedEmail,
-        password
-      });
-      setLoading(false);
-      if (err) {
-        setError(err.message);
+    try {
+      if (mode === 'signin') {
+        const { error: err } = await supabase.auth.signInWithPassword({
+          email: normalizedEmail,
+          password
+        });
+        if (err) {
+          setError(err.message);
+        }
+      } else {
+        const { data, error: err } = await supabase.auth.signUp({
+          email: normalizedEmail,
+          password
+        });
+        if (err) {
+          setError(err.message);
+        } else if (!data.session) {
+          setInfo(
+            'Account created! Please check your email for a confirmation link before signing in.'
+          );
+        }
       }
-    } else {
-      const { data, error: err } = await supabase.auth.signUp({
-        email: normalizedEmail,
-        password
-      });
+    } catch {
+      setError('Could not reach the authentication server. Check your connection and try again.');
+    } finally {
       setLoading(false);
-      if (err) {
-        setError(err.message);
-      } else if (!data.session) {
-        setInfo(
-          'Account created, but Supabase is still waiting for email confirmation. In Supabase Dashboard → Authentication → Providers → Email, turn OFF "Confirm email" so travelers can sign in immediately.'
-        );
-      }
     }
   }
 
@@ -125,10 +129,10 @@ export function AuthGate({ onEnterPreview }: AuthGateProps) {
                     type={showPassword ? 'text' : 'password'}
                     autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
                     required
-                    minLength={6}
+                    minLength={mode === 'signup' ? 8 : 6}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder={mode === 'signin' ? 'Enter your password' : 'Create a password (min 6 chars)'}
+                    placeholder={mode === 'signin' ? 'Enter your password' : 'Create a password (min 8 chars)'}
                     className="w-full pl-9 pr-10 py-2.5 text-base rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-teal-600"
                   />
                   <button
@@ -171,9 +175,9 @@ export function AuthGate({ onEnterPreview }: AuthGateProps) {
           </div>
         ) : (
           <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 space-y-2 text-xs text-amber-900">
-            <p className="font-semibold">Supabase key not configured yet</p>
+            <p className="font-semibold">Live sync not configured</p>
             <p className="leading-relaxed">
-              Add your Publishable Key to <code className="bg-amber-100 px-1 py-0.5 rounded">.env.local</code> for live multi-user sync, or explore the full app now in Local Preview Mode.
+              Sign-in is currently unavailable in this environment. You can explore the app below in Local Preview Mode.
             </p>
           </div>
         )}

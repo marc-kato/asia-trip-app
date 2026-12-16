@@ -33,14 +33,42 @@ export function PlaceSearchBox({
   const [showManualCoords, setShowManualCoords] = useState(false);
   const [latDraft, setLatDraft] = useState(lat !== null ? String(lat) : '');
   const [lngDraft, setLngDraft] = useState(lng !== null ? String(lng) : '');
+  const [coordError, setCoordError] = useState<string | null>(null);
 
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const skipNextAutoSearch = useRef(false);
+  // Don't auto-fire a live network search on initial mount when opening an Edit modal with an existing location
+  const skipNextAutoSearch = useRef(locationText.trim().length > 0);
 
   useEffect(() => {
     setLatDraft(lat !== null ? String(lat) : '');
     setLngDraft(lng !== null ? String(lng) : '');
+    setCoordError(null);
   }, [lat, lng]);
+
+  useEffect(() => {
+    return () => abortRef.current?.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!showDropdown) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setShowDropdown(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowDropdown(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showDropdown]);
 
   async function runSearch(query: string) {
     const trimmed = query.trim();
@@ -89,7 +117,9 @@ export function PlaceSearchBox({
         setSearchMessage('Search unavailable right now—you can still type the address manually.');
       }
     } finally {
-      setSearching(false);
+      if (abortRef.current === controller) {
+        setSearching(false);
+      }
     }
   }
 
@@ -122,18 +152,39 @@ export function PlaceSearchBox({
   function applyManualCoords(nextLatStr: string, nextLngStr: string) {
     setLatDraft(nextLatStr);
     setLngDraft(nextLngStr);
-    const parsedLat = nextLatStr.trim() ? Number(nextLatStr) : null;
-    const parsedLng = nextLngStr.trim() ? Number(nextLngStr) : null;
-    if (
-      (parsedLat === null || !Number.isNaN(parsedLat)) &&
-      (parsedLng === null || !Number.isNaN(parsedLng))
-    ) {
-      onCoordsChange(parsedLat, parsedLng);
+    const latTrim = nextLatStr.trim();
+    const lngTrim = nextLngStr.trim();
+
+    if (!latTrim && !lngTrim) {
+      setCoordError(null);
+      onCoordsChange(null, null);
+      return;
     }
+    if (!latTrim || !lngTrim) {
+      setCoordError('Enter both latitude and longitude to set a manual pin.');
+      return;
+    }
+
+    const parsedLat = Number(latTrim);
+    const parsedLng = Number(lngTrim);
+    if (
+      !Number.isFinite(parsedLat) ||
+      !Number.isFinite(parsedLng) ||
+      parsedLat < -90 ||
+      parsedLat > 90 ||
+      parsedLng < -180 ||
+      parsedLng > 180
+    ) {
+      setCoordError('Latitude must be between -90 and 90, longitude between -180 and 180.');
+      return;
+    }
+
+    setCoordError(null);
+    onCoordsChange(parsedLat, parsedLng);
   }
 
   return (
-    <div className="space-y-1.5">
+    <div ref={containerRef} className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
         <label className="text-xs font-semibold text-slate-700">{label}</label>
         <button
@@ -157,7 +208,7 @@ export function PlaceSearchBox({
               if (results.length > 0) setShowDropdown(true);
             }}
             placeholder={placeholder}
-            className="w-full pl-9 pr-8 py-2 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-600"
+            className="w-full pl-9 pr-8 py-2 text-base sm:text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-600"
           />
           {locationText && (
             <button
@@ -232,19 +283,24 @@ export function PlaceSearchBox({
           <div className="grid grid-cols-2 gap-2">
             <input
               type="text"
+              inputMode="decimal"
+              aria-label="Latitude"
               value={latDraft}
               onChange={(e) => applyManualCoords(e.target.value, lngDraft)}
               placeholder="Latitude"
-              className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-200"
+              className="w-full px-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200"
             />
             <input
               type="text"
+              inputMode="decimal"
+              aria-label="Longitude"
               value={lngDraft}
               onChange={(e) => applyManualCoords(latDraft, e.target.value)}
               placeholder="Longitude"
-              className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-200"
+              className="w-full px-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200"
             />
           </div>
+          {coordError && <p className="text-[11px] text-red-600">{coordError}</p>}
           {city && (
             <button
               type="button"

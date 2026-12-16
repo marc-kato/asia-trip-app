@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { CheckSquare, FileCheck2, Ticket, UserCheck, Users, X } from 'lucide-react';
+import { ModalShell } from './ModalShell';
+import { normalizeUserUrlInput } from '../lib/url';
 import type { DocItem, Traveler } from '../data/types';
 
 export interface TicketFormInput {
@@ -70,9 +72,10 @@ export function TicketModal({
       return;
     }
 
-    let normalizedUrl = url.trim();
-    if (normalizedUrl && !/^https?:\/\//i.test(normalizedUrl)) {
-      normalizedUrl = `https://${normalizedUrl}`;
+    const urlCheck = normalizeUserUrlInput(url);
+    if (urlCheck.error) {
+      setError(urlCheck.error);
+      return;
     }
 
     if (appliesTo === 'selected' && selectedIds.length === 0) {
@@ -82,30 +85,45 @@ export function TicketModal({
 
     setSaving(true);
     setError(null);
-    const err = await onSave(
-      {
-        kind,
-        title: title.trim(),
-        due_date: dueDate.trim() || null,
-        url: normalizedUrl || null,
-        notes: notes.trim() || null,
-        track_per_person: isVisa ? true : trackingMode === 'per_person',
-        traveler_ids: appliesTo === 'all' ? [] : selectedIds,
-        responsible_ids: !isVisa && trackingMode === 'group' ? responsibleIds : []
-      },
-      editingTicket?.id ?? null
-    );
-    setSaving(false);
-    if (err) {
-      setError(err);
-    } else {
-      onClose();
+    try {
+      const err = await onSave(
+        {
+          kind,
+          title: title.trim(),
+          due_date: dueDate.trim() || null,
+          url: urlCheck.value,
+          notes: notes.trim() || null,
+          track_per_person: isVisa ? true : trackingMode === 'per_person',
+          traveler_ids: appliesTo === 'all' ? [] : selectedIds,
+          responsible_ids: !isVisa && trackingMode === 'group' ? responsibleIds : []
+        },
+        editingTicket?.id ?? null
+      );
+      if (err) {
+        setError(err);
+      } else {
+        onClose();
+      }
+    } catch {
+      setError('Could not save item. Please try again.');
+    } finally {
+      setSaving(false);
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl max-h-[90vh] flex flex-col overflow-hidden shadow-xl">
+    <ModalShell
+      onClose={onClose}
+      ariaLabel={
+        editingTicket
+          ? isVisa
+            ? 'Edit Visa or Entry Card'
+            : 'Edit Booking or Ticket'
+          : isVisa
+            ? 'Add Visa or Entry Card'
+            : 'Add Booking or Ticket'
+      }
+    >
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div className="flex items-center gap-2">
             {isVisa ? (
@@ -377,7 +395,6 @@ export function TicketModal({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

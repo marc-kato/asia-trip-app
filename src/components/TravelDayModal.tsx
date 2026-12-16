@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { CalendarDays, Car, Plane, Plus, Ship, TrainFront, Trash2, User, Users, X } from 'lucide-react';
+import { ModalShell } from './ModalShell';
 import type { City, ItemScope, ItineraryItem, TransitMode, TravelDay, Traveler } from '../data/types';
 import { compareItineraryItems } from '../lib/itinerarySort';
 import type { NewTravelDayInput } from '../lib/tripService';
@@ -93,27 +94,31 @@ export function TravelDayModal({
       (editingTravelDay.time_label ?? '').trim() !== (nextTimeLabel ?? '');
 
     setSaving(true);
-    const err = await onSave(
-      {
-        day_date: dayDate,
-        time_label: nextTimeLabel,
-        sort_order: timingChanged ? 0 : (editingTravelDay.sort_order ?? 0),
-        title: trimmedTitle,
-        notes: notes.trim() || null,
-        icon,
-        scope,
-        traveler_ids:
-          scope === 'all' ? [] : selectedTravelers.length > 0 ? selectedTravelers : [currentTravelerId],
-        created_by: editingTravelDay?.created_by ?? currentTravelerId
-      },
-      editingTravelDay?.id ?? null
-    );
-    setSaving(false);
-
-    if (err) {
-      setFormError(err);
-    } else {
-      onClose();
+    try {
+      const err = await onSave(
+        {
+          day_date: dayDate,
+          time_label: nextTimeLabel,
+          sort_order: timingChanged ? 0 : (editingTravelDay.sort_order ?? 0),
+          title: trimmedTitle,
+          notes: notes.trim() || null,
+          icon,
+          scope,
+          traveler_ids:
+            scope === 'all' ? [] : selectedTravelers.length > 0 ? selectedTravelers : [currentTravelerId],
+          created_by: editingTravelDay?.created_by ?? currentTravelerId
+        },
+        editingTravelDay?.id ?? null
+      );
+      if (err) {
+        setFormError(err);
+      } else {
+        onClose();
+      }
+    } catch {
+      setFormError('Could not save travel day card. Please try again.');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -121,19 +126,27 @@ export function TravelDayModal({
     if (!editingTravelDay || !onDelete) return;
     setFormError(null);
     setDeleting(true);
-    const err = await onDelete(editingTravelDay);
-    setDeleting(false);
-    if (err) {
-      setFormError(err);
+    try {
+      const err = await onDelete(editingTravelDay);
+      if (err) {
+        setFormError(err);
+        setConfirmDelete(false);
+      } else {
+        onClose();
+      }
+    } catch {
+      setFormError('Could not remove travel day card. Please try again.');
       setConfirmDelete(false);
-    } else {
-      onClose();
+    } finally {
+      setDeleting(false);
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl max-h-[90vh] flex flex-col overflow-hidden shadow-xl">
+    <ModalShell
+      onClose={onClose}
+      ariaLabel={isEditingExisting ? 'Edit Travel Day Card' : 'Add Travel Day Card'}
+    >
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <h2 className="text-base font-bold text-slate-900">
             {isEditingExisting
@@ -402,7 +415,6 @@ export function TravelDayModal({
             </div>
           )}
         </form>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

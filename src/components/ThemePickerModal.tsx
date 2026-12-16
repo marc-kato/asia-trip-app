@@ -1,5 +1,6 @@
 import { Check, Moon, Palette, Sun, X } from 'lucide-react';
 import { THEME_OPTIONS, type ThemeId } from '../lib/theme';
+import { ModalShell } from './ModalShell';
 
 interface ThemePickerModalProps {
   currentTheme: ThemeId;
@@ -9,8 +10,7 @@ interface ThemePickerModalProps {
 
 export function ThemePickerModal({ currentTheme, onSelectTheme, onClose }: ThemePickerModalProps) {
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="bg-white w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-xl border border-slate-200">
+    <ModalShell onClose={onClose} ariaLabel="Choose App Theme" maxWidthClass="sm:max-w-sm">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
             <Palette className="w-4 h-4 text-teal-700" />
@@ -74,7 +74,6 @@ export function ThemePickerModal({ currentTheme, onSelectTheme, onClose }: Theme
             Saved on this phone—each traveler can pick their own theme.
           </p>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

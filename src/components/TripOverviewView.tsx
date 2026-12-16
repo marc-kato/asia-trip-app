@@ -92,7 +92,15 @@ function getCityStyle(slug: string | undefined): CityAccent {
   return FALLBACK_CITY_ACCENTS[hashSlug(slug) % FALLBACK_CITY_ACCENTS.length];
 }
 
+function isValidIsoDate(iso: string | null | undefined): iso is string {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
 function addDaysIso(iso: string, days: number): string {
+  if (!isValidIsoDate(iso)) return iso;
   const [y, m, d] = iso.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + days));
   const yy = dt.getUTCFullYear();
@@ -109,6 +117,9 @@ function getFlightSpanDays(f: Flight): number {
 }
 
 function formatDayParts(iso: string): { weekday: string; monthDay: string; dayNum: number; dow: number } {
+  if (!isValidIsoDate(iso)) {
+    return { weekday: '', monthDay: iso, dayNum: 0, dow: 0 };
+  }
   const [y, m, d] = iso.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
   return {
@@ -209,16 +220,23 @@ export function TripOverviewView({
   const tripDates = useMemo(() => {
     const allDates: string[] = [];
     for (const c of scopedCities) {
-      allDates.push(c.start_date, c.end_date);
+      if (isValidIsoDate(c.start_date)) allDates.push(c.start_date);
+      if (isValidIsoDate(c.end_date)) allDates.push(c.end_date);
     }
     for (const f of flights) {
-      allDates.push(f.flight_date);
+      if (isValidIsoDate(f.flight_date)) {
+        allDates.push(f.flight_date);
+        const span = getFlightSpanDays(f);
+        if (span > 0) {
+          allDates.push(addDaysIso(f.flight_date, span));
+        }
+      }
     }
     for (const td of scopedTravelDays) {
-      allDates.push(td.day_date);
+      if (isValidIsoDate(td.day_date)) allDates.push(td.day_date);
     }
     for (const it of items) {
-      if (it.item_date && (scopeMode === 'everyone' || matchesCurrentTraveler(it))) {
+      if (isValidIsoDate(it.item_date) && (scopeMode === 'everyone' || matchesCurrentTraveler(it))) {
         allDates.push(it.item_date);
       }
     }
@@ -230,7 +248,7 @@ export function TripOverviewView({
     const list: string[] = [];
     let cur = start;
     let guard = 0;
-    while (cur <= end && guard < 90) {
+    while (cur <= end && guard < 180) {
       list.push(cur);
       cur = addDaysIso(cur, 1);
       guard += 1;

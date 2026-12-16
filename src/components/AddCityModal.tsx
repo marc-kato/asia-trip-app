@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CheckCircle2, Loader2, MapPin, Search, Trash2, User, Users, X } from 'lucide-react';
 import type { City, ItemScope, Traveler } from '../data/types';
 import type { NewCityInput } from '../lib/tripService';
+import { ModalShell } from './ModalShell';
 
 interface AddCityModalProps {
   existingCities: City[];
@@ -26,11 +27,12 @@ interface CityLookupHit {
 }
 
 function slugify(name: string): string {
-  return name
+  const ascii = name
     .toLowerCase()
     .trim()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
+  return ascii || `city-${Date.now().toString(36)}`;
 }
 
 export function AddCityModal({
@@ -70,6 +72,11 @@ export function AddCityModal({
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => searchAbortRef.current?.abort();
+  }, []);
 
   function toggleTraveler(id: number) {
     setSelectedTravelers((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -83,6 +90,10 @@ export function AddCityModal({
       return;
     }
 
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+
     setSearching(true);
     setSearchError(null);
     setHits([]);
@@ -91,47 +102,53 @@ export function AddCityModal({
       const url = new URL('https://photon.komoot.io/api/');
       url.searchParams.set('q', q);
       url.searchParams.set('limit', '6');
-      const res = await fetch(url.toString());
-      if (res.ok) {
-        const json = (await res.json()) as {
-          features?: Array<{
-            geometry?: { coordinates?: [number, number] };
-            properties?: {
-              osm_id?: number;
-              name?: string;
-              city?: string;
-              state?: string;
-              country?: string;
-            };
-          }>;
-        };
-        const mapped: CityLookupHit[] = (json.features ?? [])
-          .filter((f) => f.geometry?.coordinates && f.properties)
-          .map((f, idx) => {
-            const [cLng, cLat] = f.geometry!.coordinates!;
-            const p = f.properties!;
-            const cityName = p.name || p.city || q;
-            const ctry = p.country || p.state || '';
-            return {
-              id: `${p.osm_id ?? idx}-${cLat.toFixed(3)}`,
-              name: cityName,
-              country: ctry,
-              display: [cityName, p.state && p.state !== cityName ? p.state : null, ctry]
-                .filter(Boolean)
-                .join(', '),
-              lat: cLat,
-              lng: cLng
-            };
-          });
-        setHits(mapped);
-        if (mapped.length === 0) {
-          setSearchError('No matching city found. Try adding the country (e.g., "Chiang Mai, Thailand").');
-        }
+      const res = await fetch(url.toString(), { signal: controller.signal });
+      if (!res.ok) {
+        setSearchError('City search service is busy right now. Please try again.');
+        return;
       }
-    } catch {
-      setSearchError('City search unavailable right now.');
+      const json = (await res.json()) as {
+        features?: Array<{
+          geometry?: { coordinates?: [number, number] };
+          properties?: {
+            osm_id?: number;
+            name?: string;
+            city?: string;
+            state?: string;
+            country?: string;
+          };
+        }>;
+      };
+      const mapped: CityLookupHit[] = (json.features ?? [])
+        .filter((f) => f.geometry?.coordinates && f.properties)
+        .map((f, idx) => {
+          const [cLng, cLat] = f.geometry!.coordinates!;
+          const p = f.properties!;
+          const cityName = p.name || p.city || q;
+          const ctry = p.country || p.state || '';
+          return {
+            id: `${p.osm_id ?? idx}-${cLat.toFixed(3)}`,
+            name: cityName,
+            country: ctry,
+            display: [cityName, p.state && p.state !== cityName ? p.state : null, ctry]
+              .filter(Boolean)
+              .join(', '),
+            lat: cLat,
+            lng: cLng
+          };
+        });
+      setHits(mapped);
+      if (mapped.length === 0) {
+        setSearchError('No matching city found. Try adding the country (e.g., "Chiang Mai, Thailand").');
+      }
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError') {
+        setSearchError('City search unavailable right now.');
+      }
     } finally {
-      setSearching(false);
+      if (searchAbortRef.current === controller) {
+        setSearching(false);
+      }
     }
   }
 
@@ -179,30 +196,34 @@ export function AddCityModal({
     }
 
     setSaving(true);
-    const err = await onSave(
-      {
-        slug: nextSlug,
-        name: trimmedName,
-        country: country.trim() || 'Asia',
-        sort_order: editingCity ? editingCity.sort_order : existingCities.length + 1,
-        start_date: startDate,
-        end_date: endDate,
-        center_lat: lat,
-        center_lng: lng,
-        scope,
-        traveler_ids:
-          scope === 'all' ? [] : selectedTravelers.length > 0 ? selectedTravelers : [currentTravelerId],
-        transit_tips: transitTips.trim() || null,
-        exchange_tips: exchangeTips.trim() || null
-      },
-      editingCity?.id ?? null
-    );
-    setSaving(false);
-
-    if (err) {
-      setFormError(err);
-    } else {
-      onClose();
+    try {
+      const err = await onSave(
+        {
+          slug: nextSlug,
+          name: trimmedName,
+          country: country.trim() || 'Asia',
+          sort_order: editingCity ? editingCity.sort_order : existingCities.length + 1,
+          start_date: startDate,
+          end_date: endDate,
+          center_lat: lat,
+          center_lng: lng,
+          scope,
+          traveler_ids:
+            scope === 'all' ? [] : selectedTravelers.length > 0 ? selectedTravelers : [currentTravelerId],
+          transit_tips: transitTips.trim() || null,
+          exchange_tips: exchangeTips.trim() || null
+        },
+        editingCity?.id ?? null
+      );
+      if (err) {
+        setFormError(err);
+      } else {
+        onClose();
+      }
+    } catch {
+      setFormError('Could not save city. Please try again.');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -210,21 +231,29 @@ export function AddCityModal({
     if (!editingCity || !onDelete) return;
     setFormError(null);
     setDeleting(true);
-    const err = await onDelete(editingCity);
-    setDeleting(false);
-    if (err) {
-      setFormError(err);
+    try {
+      const err = await onDelete(editingCity);
+      if (err) {
+        setFormError(err);
+        setConfirmDelete(false);
+      } else {
+        onClose();
+      }
+    } catch {
+      setFormError('Could not remove city. Please try again.');
       setConfirmDelete(false);
-    } else {
-      onClose();
+    } finally {
+      setDeleting(false);
     }
   }
 
   const canRemoveThisCity = isEditing && canDelete && Boolean(onDelete) && existingCities.length > 1;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl max-h-[90vh] flex flex-col overflow-hidden shadow-xl">
+    <ModalShell
+      onClose={onClose}
+      ariaLabel={isEditing ? `Edit ${editingCity?.name}` : 'Add City or Side Trip'}
+    >
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <h2 className="text-base font-bold text-slate-900">
             {isEditing ? `Edit ${editingCity?.name}` : 'Add City / Side Trip'}
@@ -310,7 +339,7 @@ export function AddCityModal({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Chiang Mai"
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
+                className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300"
               />
             </div>
             <div className="space-y-1">
@@ -320,7 +349,7 @@ export function AddCityModal({
                 value={country}
                 onChange={(e) => setCountry(e.target.value)}
                 placeholder="Thailand"
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
+                className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300"
               />
             </div>
           </div>
@@ -333,7 +362,7 @@ export function AddCityModal({
                 required
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
+                className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300"
               />
             </div>
             <div className="space-y-1">
@@ -343,7 +372,7 @@ export function AddCityModal({
                 required
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
+                className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300"
               />
             </div>
           </div>
@@ -510,7 +539,6 @@ export function AddCityModal({
             </div>
           )}
         </form>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

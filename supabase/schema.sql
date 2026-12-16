@@ -26,8 +26,9 @@ create table if not exists public.travelers (
   created_at timestamptz not null default now()
 );
 
-create index if not exists travelers_auth_user_id_idx on public.travelers (auth_user_id);
-create index if not exists travelers_lower_email_idx on public.travelers (lower(email));
+create unique index if not exists travelers_lower_email_uidx
+  on public.travelers (lower(email))
+  where email is not null;
 
 create table if not exists public.cities (
   id bigint generated always as identity primary key,
@@ -37,13 +38,14 @@ create table if not exists public.cities (
   sort_order integer not null default 0,
   start_date date not null,
   end_date date not null,
-  center_lat double precision not null,
-  center_lng double precision not null,
+  center_lat double precision not null check (center_lat between -90 and 90),
+  center_lng double precision not null check (center_lng between -180 and 180),
   scope text not null default 'all' check (scope in ('all', 'individual')),
   traveler_ids bigint[] not null default '{}',
   transit_tips text,
   exchange_tips text,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  constraint cities_date_order_check check (end_date >= start_date)
 );
 
 create table if not exists public.stays (
@@ -58,7 +60,12 @@ create table if not exists public.stays (
   traveler_ids bigint[] not null default '{}',
   notes text,
   created_by bigint references public.travelers (id) on delete set null,
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  constraint stays_date_order_check check (check_out >= check_in),
+  constraint stays_coords_check check (
+    (lat is null) = (lng is null)
+    and (lat is null or (lat between -90 and 90 and lng between -180 and 180))
+  )
 );
 
 create index if not exists stays_city_id_idx on public.stays (city_id);
@@ -84,10 +91,14 @@ create table if not exists public.itinerary_items (
   lat double precision,
   lng double precision,
   notes text,
-  url text,
+  url text check (url is null or url ~* '^https?://'),
   rsvp_ids bigint[] not null default '{}',
   created_by bigint references public.travelers (id) on delete set null,
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  constraint itinerary_items_coords_check check (
+    (lat is null) = (lng is null)
+    and (lat is null or (lat between -90 and 90 and lng between -180 and 180))
+  )
 );
 
 create index if not exists itinerary_items_city_date_idx on public.itinerary_items (city_id, item_date);
@@ -119,7 +130,7 @@ create table if not exists public.docs_and_lists (
   city_id bigint references public.cities (id) on delete set null,
   title text not null,
   due_date date,
-  url text,
+  url text check (url is null or url ~* '^https?://'),
   notes text,
   track_per_person boolean not null default true,
   traveler_ids bigint[] not null default '{}',
@@ -138,8 +149,8 @@ create table if not exists public.check_ins (
   traveler_id bigint primary key references public.travelers (id) on delete cascade,
   city_id bigint references public.cities (id) on delete set null,
   place_name text not null,
-  lat double precision not null,
-  lng double precision not null,
+  lat double precision not null check (lat between -90 and 90),
+  lng double precision not null check (lng between -180 and 180),
   status text not null default 'here' check (status in ('here', 'left')),
   note text,
   updated_at timestamptz not null default now()
@@ -176,6 +187,25 @@ begin
   return new;
 end;
 $$;
+
+create or replace function public.normalize_traveler_email()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if new.email is not null then
+    new.email := nullif(lower(trim(new.email)), '');
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists travelers_normalize_email on public.travelers;
+create trigger travelers_normalize_email
+  before insert or update of email on public.travelers
+  for each row execute function public.normalize_traveler_email();
 
 drop trigger if exists stays_set_updated_at on public.stays;
 create trigger stays_set_updated_at
@@ -223,10 +253,18 @@ as $$
     and (
       t.auth_user_id = (select auth.uid())
       or (
-        t.email is not null
+        t.auth_user_id is null
+        and t.email is not null
         and lower(t.email) = lower(coalesce((select auth.jwt() ->> 'email'), ''))
+        and exists (
+          select 1
+          from auth.users u
+          where u.id = (select auth.uid())
+            and u.email_confirmed_at is not null
+        )
       )
     )
+  order by (t.auth_user_id = (select auth.uid())) desc
   limit 1;
 $$;
 
@@ -328,19 +366,11 @@ create policy "travelers_insert_admin" on public.travelers
   with check ((select private.is_trip_admin()));
 
 drop policy if exists "travelers_update_admin_or_self" on public.travelers;
-create policy "travelers_update_admin_or_self" on public.travelers
+drop policy if exists "travelers_update_admin" on public.travelers;
+create policy "travelers_update_admin" on public.travelers
   for update to authenticated
-  using (
-    (select private.is_trip_admin())
-    or id = (select private.current_traveler_id())
-  )
-  with check (
-    (select private.is_trip_admin())
-    or (
-      id = (select private.current_traveler_id())
-      and role = (select private.current_traveler_role())
-    )
-  );
+  using ((select private.is_trip_admin()))
+  with check ((select private.is_trip_admin()));
 
 drop policy if exists "travelers_delete_admin" on public.travelers;
 create policy "travelers_delete_admin" on public.travelers
@@ -437,7 +467,8 @@ create policy "flights_delete_editors" on public.flights
   using ((select private.is_trip_editor()));
 
 -- docs_and_lists:
---   - all trip members can view shared docs ('visa', 'note') and any traveler's shopping list
+--   - all trip members can view shared docs ('visa', 'ticket', 'note') and any traveler's shopping list
+--   - editors/admins manage shared docs; viewers check items off via public.toggle_doc_check() RPC
 --   - shopping list edits are restricted to the list owner (created_by) or an admin
 drop policy if exists "docs_select_members" on public.docs_and_lists;
 create policy "docs_select_members" on public.docs_and_lists
@@ -462,7 +493,7 @@ drop policy if exists "docs_update_editors" on public.docs_and_lists;
 create policy "docs_update_editors" on public.docs_and_lists
   for update to authenticated
   using (
-    (kind <> 'shopping' and (select private.is_trip_member()))
+    (kind <> 'shopping' and (select private.is_trip_editor()))
     or (
       kind = 'shopping'
       and (
@@ -472,7 +503,7 @@ create policy "docs_update_editors" on public.docs_and_lists
     )
   )
   with check (
-    (kind <> 'shopping' and (select private.is_trip_member()))
+    (kind <> 'shopping' and (select private.is_trip_editor()))
     or (
       kind = 'shopping'
       and (
@@ -551,3 +582,118 @@ drop policy if exists "travel_days_delete_editors" on public.travel_days;
 create policy "travel_days_delete_editors" on public.travel_days
   for delete to authenticated
   using ((select private.is_trip_editor()));
+
+-- 8. Atomic RPCs for checklist toggling & RSVPs (safe for all trip members including viewers)
+create or replace function public.toggle_doc_check(
+  p_doc_id bigint,
+  p_target_traveler_id bigint default null
+)
+returns public.docs_and_lists
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_caller_id bigint;
+  v_is_admin boolean;
+  v_target_id bigint;
+  v_doc public.docs_and_lists;
+  v_next_checked bigint[];
+begin
+  v_caller_id := private.current_traveler_id();
+  if v_caller_id is null then
+    raise exception 'Not authorized' using errcode = '42501';
+  end if;
+
+  v_is_admin := private.is_trip_admin();
+  v_target_id := coalesce(p_target_traveler_id, v_caller_id);
+
+  select *
+  into v_doc
+  from public.docs_and_lists
+  where id = p_doc_id
+  for update;
+
+  if not found then
+    raise exception 'Document not found' using errcode = 'P0002';
+  end if;
+
+  if v_doc.kind = 'shopping' and v_doc.created_by is distinct from v_caller_id and not v_is_admin then
+    raise exception 'Only the list owner or an admin can update this shopping item' using errcode = '42501';
+  end if;
+
+  if v_target_id <> v_caller_id and not v_is_admin and not (v_doc.kind = 'ticket' and v_doc.track_per_person = false) then
+    raise exception 'You can only toggle your own status' using errcode = '42501';
+  end if;
+
+  if v_doc.kind = 'ticket' and v_doc.track_per_person = false then
+    if coalesce(array_length(v_doc.checked_by, 1), 0) > 0 then
+      v_next_checked := '{}'::bigint[];
+    else
+      v_next_checked := array[v_caller_id];
+    end if;
+  else
+    if v_target_id = any(coalesce(v_doc.checked_by, '{}'::bigint[])) then
+      v_next_checked := array_remove(coalesce(v_doc.checked_by, '{}'::bigint[]), v_target_id);
+    else
+      v_next_checked := array_append(coalesce(v_doc.checked_by, '{}'::bigint[]), v_target_id);
+    end if;
+  end if;
+
+  update public.docs_and_lists
+  set checked_by = v_next_checked
+  where id = p_doc_id
+  returning * into v_doc;
+
+  return v_doc;
+end;
+$$;
+
+revoke all on function public.toggle_doc_check(bigint, bigint) from public, anon;
+grant execute on function public.toggle_doc_check(bigint, bigint) to authenticated;
+
+create or replace function public.toggle_itinerary_rsvp(p_item_id bigint)
+returns public.itinerary_items
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_caller_id bigint;
+  v_item public.itinerary_items;
+  v_next_rsvps bigint[];
+begin
+  v_caller_id := private.current_traveler_id();
+  if v_caller_id is null then
+    raise exception 'Not authorized' using errcode = '42501';
+  end if;
+
+  select *
+  into v_item
+  from public.itinerary_items
+  where id = p_item_id
+  for update;
+
+  if not found then
+    raise exception 'Itinerary item not found' using errcode = 'P0002';
+  end if;
+
+  if v_caller_id = any(coalesce(v_item.rsvp_ids, '{}'::bigint[])) then
+    v_next_rsvps := array_remove(coalesce(v_item.rsvp_ids, '{}'::bigint[]), v_caller_id);
+  else
+    v_next_rsvps := array_append(coalesce(v_item.rsvp_ids, '{}'::bigint[]), v_caller_id);
+  end if;
+
+  update public.itinerary_items
+  set rsvp_ids = v_next_rsvps
+  where id = p_item_id
+  returning * into v_item;
+
+  return v_item;
+end;
+$$;
+
+revoke all on function public.toggle_itinerary_rsvp(bigint) from public, anon;
+grant execute on function public.toggle_itinerary_rsvp(bigint) to authenticated;
+
+notify pgrst, 'reload schema';

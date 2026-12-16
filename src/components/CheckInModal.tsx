@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CheckCircle2, Loader2, LocateFixed, LogOut, MapPin, Trash2, X } from 'lucide-react';
 import type { CheckIn, CheckInStatus, City } from '../data/types';
 import type { UpsertCheckInInput } from '../lib/tripService';
+import { ModalShell } from './ModalShell';
 import { PlaceSearchBox } from './PlaceSearchBox';
 
 interface QuickPlace {
@@ -40,6 +41,14 @@ export function CheckInModal({
   const [locating, setLocating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   function handleUseGps() {
     if (!('geolocation' in navigator)) {
@@ -50,14 +59,14 @@ export function CheckInModal({
     setError(null);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        if (!mountedRef.current) return;
         setLat(pos.coords.latitude);
         setLng(pos.coords.longitude);
-        if (!placeName.trim()) {
-          setPlaceName(`Near ${city.name}`);
-        }
+        setPlaceName((prev) => (prev.trim() ? prev : `Near ${city.name}`));
         setLocating(false);
       },
       () => {
+        if (!mountedRef.current) return;
         setError('Location permission denied or unavailable. Pick a saved place or search below.');
         setLocating(false);
       },
@@ -68,19 +77,29 @@ export function CheckInModal({
   async function handleQuickMarkLeft() {
     setSaving(true);
     setError(null);
-    const err = await onMarkLeft();
-    setSaving(false);
-    if (err) setError(err);
-    else onClose();
+    try {
+      const err = await onMarkLeft();
+      if (err) setError(err);
+      else onClose();
+    } catch {
+      setError('Could not update check-in. Please try again.');
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function handleQuickClear() {
     setSaving(true);
     setError(null);
-    const err = await onClear();
-    setSaving(false);
-    if (err) setError(err);
-    else onClose();
+    try {
+      const err = await onClear();
+      if (err) setError(err);
+      else onClose();
+    } catch {
+      setError('Could not clear check-in. Please try again.');
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -94,23 +113,27 @@ export function CheckInModal({
     const finalLng = lng ?? city.center_lng;
 
     setSaving(true);
-    const err = await onSave({
-      traveler_id: currentTravelerId,
-      city_id: city.id,
-      place_name: placeName.trim(),
-      lat: finalLat,
-      lng: finalLng,
-      status,
-      note: note.trim() || null
-    });
-    setSaving(false);
-    if (err) setError(err);
-    else onClose();
+    try {
+      const err = await onSave({
+        traveler_id: currentTravelerId,
+        city_id: city.id,
+        place_name: placeName.trim(),
+        lat: finalLat,
+        lng: finalLng,
+        status,
+        note: note.trim() || null
+      });
+      if (err) setError(err);
+      else onClose();
+    } catch {
+      setError('Could not save check-in. Please try again.');
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl max-h-[90vh] flex flex-col overflow-hidden shadow-xl">
+    <ModalShell onClose={onClose} ariaLabel="Traveler Check-In">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <h2 className="text-base font-bold text-slate-900">Traveler Check-In</h2>
           <button
@@ -296,7 +319,6 @@ export function CheckInModal({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

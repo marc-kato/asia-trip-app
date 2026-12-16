@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeftRight, Coins, RefreshCw } from 'lucide-react';
 import type { City } from '../data/types';
 
@@ -27,9 +27,11 @@ interface CachedRates {
 }
 
 function defaultCurrencyForCity(city: City): CurrencyCode {
-  if (city.slug === 'macau') return 'MOP';
-  if (city.slug === 'hong-kong') return 'HKD';
-  if (city.slug === 'bangkok') return 'THB';
+  const slug = city.slug.toLowerCase();
+  const country = city.country.toLowerCase();
+  if (slug === 'macau' || country.includes('macau')) return 'MOP';
+  if (slug === 'hong-kong' || country.includes('hong kong')) return 'HKD';
+  if (slug === 'bangkok' || country.includes('thailand')) return 'THB';
   return 'LAK';
 }
 
@@ -65,42 +67,74 @@ export function CurrencyConverter({ city }: CurrencyConverterProps) {
   );
   const [cached, setCached] = useState<CachedRates>(() => loadCachedRates());
   const [refreshing, setRefreshing] = useState(false);
+  const [rateNotice, setRateNotice] = useState<string | null>(null);
+  const directionRef = useRef(direction);
+  const abortRef = useRef<AbortController | null>(null);
 
-  // Auto-switch currency when changing cities
+  useEffect(() => {
+    directionRef.current = direction;
+  }, [direction]);
+
+  useEffect(() => {
+    return () => abortRef.current?.abort();
+  }, []);
+
+  // Auto-switch currency only when changing cities (not when toggling swap direction)
   useEffect(() => {
     const next = defaultCurrencyForCity(city);
     setCurrency(next);
-    if (direction === 'local-to-usd') {
+    if (directionRef.current === 'local-to-usd') {
       setAmountText(String(CURRENCIES[next].presets[1]));
     }
-  }, [city.slug, direction]);
+  }, [city.slug, city.country]);
 
-  async function refreshRates() {
-    if (!navigator.onLine) return;
+  async function refreshRates(manual = false) {
+    if (!navigator.onLine) {
+      if (manual) setRateNotice('Offline — using saved rates.');
+      return;
+    }
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setRefreshing(true);
+    if (manual) setRateNotice(null);
     try {
-      const res = await fetch('https://open.er-api.com/v6/latest/USD');
+      const res = await fetch('https://open.er-api.com/v6/latest/USD', { signal: controller.signal });
       if (res.ok) {
         const json = (await res.json()) as { rates?: Record<string, number> };
         const r = json.rates;
         if (r) {
+          const safeRate = (val: number | undefined, fallback: number) =>
+            typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : fallback;
           const next: CachedRates = {
             rates: {
-              HKD: r.HKD ?? cached.rates.HKD,
-              MOP: r.MOP ?? cached.rates.MOP,
-              LAK: r.LAK ?? cached.rates.LAK,
-              THB: r.THB ?? cached.rates.THB
+              HKD: safeRate(r.HKD, cached.rates.HKD),
+              MOP: safeRate(r.MOP, cached.rates.MOP),
+              LAK: safeRate(r.LAK, cached.rates.LAK),
+              THB: safeRate(r.THB, cached.rates.THB)
             },
             updatedAt: new Date().toISOString()
           };
           setCached(next);
-          localStorage.setItem(FX_CACHE_KEY, JSON.stringify(next));
+          try {
+            localStorage.setItem(FX_CACHE_KEY, JSON.stringify(next));
+          } catch {
+            // ignore quota errors
+          }
+          if (manual) setRateNotice('Rates updated.');
         }
+      } else if (manual) {
+        setRateNotice('Could not refresh rates right now.');
       }
-    } catch {
-      // Offline or rate API blocked; continue with cached/default rates
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError' && manual) {
+        setRateNotice('Could not reach rate server — using saved rates.');
+      }
     } finally {
-      setRefreshing(false);
+      if (abortRef.current === controller) {
+        setRefreshing(false);
+      }
     }
   }
 
@@ -115,7 +149,8 @@ export function CurrencyConverter({ city }: CurrencyConverterProps) {
   }, []);
 
   const meta = CURRENCIES[currency];
-  const rate = cached.rates[currency];
+  const rawRate = cached.rates[currency];
+  const rate = Number.isFinite(rawRate) && rawRate > 0 ? rawRate : meta.defaultPerUsd;
   const numeric = Number(amountText.replace(/,/g, ''));
   const valid = !Number.isNaN(numeric) && numeric >= 0;
 
@@ -147,13 +182,13 @@ export function CurrencyConverter({ city }: CurrencyConverterProps) {
         </h2>
         <button
           type="button"
-          onClick={refreshRates}
+          onClick={() => void refreshRates(true)}
           disabled={refreshing}
           className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-teal-700"
           title="Refresh exchange rates when online"
         >
           <RefreshCw className={`w-3 h-3 ${refreshing ? 'animate-spin' : ''}`} />
-          {cached.updatedAt ? 'Rates cached' : 'Est. rates'}
+          {rateNotice ?? (cached.updatedAt ? 'Rates cached' : 'Est. rates')}
         </button>
       </div>
 
@@ -190,6 +225,7 @@ export function CurrencyConverter({ city }: CurrencyConverterProps) {
             <input
               type="number"
               inputMode="decimal"
+              aria-label={direction === 'local-to-usd' ? `Amount in ${meta.name}` : 'Amount in USD'}
               value={amountText}
               onChange={(e) => setAmountText(e.target.value)}
               placeholder="0"

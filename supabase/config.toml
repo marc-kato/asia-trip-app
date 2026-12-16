@@ -1,0 +1,6 @@
+# Supabase CLI configuration
+# JWT verification for admin-set-password is performed inside the function via supabaseAdmin.auth.getUser(token)
+# so it works cleanly with Supabase asymmetric JWT signing keys.
+
+[functions.admin-set-password]
+verify_jwt = false

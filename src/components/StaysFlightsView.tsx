@@ -1,9 +1,10 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Building2, Check, Copy, ExternalLink, Luggage, Pencil, Plane, Plus, Trash2, X } from 'lucide-react';
 import type { City, Flight, FlightSeat, Stay, Traveler } from '../data/types';
 import { compareFlights } from '../lib/itinerarySort';
 import type { NewFlightInput, NewStayInput } from '../lib/tripService';
 import type { PlaceResult } from '../lib/placeSearch';
+import { ModalShell } from './ModalShell';
 import { PlaceSearchBox } from './PlaceSearchBox';
 
 interface StaysFlightsViewProps {
@@ -11,8 +12,8 @@ interface StaysFlightsViewProps {
   stays: Stay[];
   flights: Flight[];
   travelers: Traveler[];
-  onSaveStay: (input: NewStayInput, editingId: number | null) => Promise<void>;
-  onSaveFlight: (input: NewFlightInput, editingId: number | null) => Promise<void>;
+  onSaveStay: (input: NewStayInput, editingId: number | null) => Promise<string | null>;
+  onSaveFlight: (input: NewFlightInput, editingId: number | null) => Promise<string | null>;
 }
 
 export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, onSaveFlight }: StaysFlightsViewProps) {
@@ -29,6 +30,7 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
   const [notes, setNotes] = useState('');
   const [guestIds, setGuestIds] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
+  const [stayError, setStayError] = useState<string | null>(null);
 
   // Flight editor modal state
   const [flightModalOpen, setFlightModalOpen] = useState(false);
@@ -43,6 +45,16 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
   const [fNotes, setFNotes] = useState('');
   const [fSeats, setFSeats] = useState<FlightSeat[]>([]);
   const [savingFlight, setSavingFlight] = useState(false);
+  const [flightError, setFlightError] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const travelerById = new Map(travelers.map((t) => [t.id, t]));
   const cityStays = stays.filter((s) => s.city_id === city.id);
@@ -59,6 +71,7 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
     setFBaggage('');
     setFNotes('');
     setFSeats([]);
+    setFlightError(null);
     setFlightModalOpen(true);
   }
 
@@ -73,38 +86,52 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
     setFBaggage(f.baggage_note ?? '');
     setFNotes(f.notes ?? '');
     setFSeats(f.seats.map((s) => ({ ...s })));
+    setFlightError(null);
     setFlightModalOpen(true);
   }
 
   async function handleSubmitFlight(e: FormEvent) {
     e.preventDefault();
-    if (!fRoute.trim() || !fAirline.trim()) return;
+    setFlightError(null);
+    if (!fRoute.trim() || !fAirline.trim() || !fDate.trim()) {
+      setFlightError('Route, date, and airline are required.');
+      return;
+    }
     setSavingFlight(true);
-    const cleanedSeats = fSeats
-      .map((s) => ({ name: s.name.trim(), seat: s.seat.trim() || 'TBD' }))
-      .filter((s) => s.name.length > 0);
-    const nextDepart = fDepart.trim() || fDate;
-    const timingChanged =
-      !editingFlight ||
-      editingFlight.flight_date !== fDate ||
-      editingFlight.depart_label.trim() !== nextDepart;
-    await onSaveFlight(
-      {
-        route: fRoute.trim(),
-        flight_date: fDate,
-        airline: fAirline.trim(),
-        flight_no: fNo.trim() || null,
-        depart_label: nextDepart,
-        arrive_label: fArrive.trim() || 'TBD',
-        seats: cleanedSeats,
-        baggage_note: fBaggage.trim() || null,
-        notes: fNotes.trim() || null,
-        sort_order: timingChanged ? 0 : editingFlight.sort_order
-      },
-      editingFlight?.id ?? null
-    );
-    setSavingFlight(false);
-    setFlightModalOpen(false);
+    try {
+      const cleanedSeats = fSeats
+        .map((s) => ({ name: s.name.trim(), seat: s.seat.trim() || 'TBD' }))
+        .filter((s) => s.name.length > 0);
+      const nextDepart = fDepart.trim() || fDate;
+      const timingChanged =
+        !editingFlight ||
+        editingFlight.flight_date !== fDate ||
+        editingFlight.depart_label.trim() !== nextDepart;
+      const err = await onSaveFlight(
+        {
+          route: fRoute.trim(),
+          flight_date: fDate,
+          airline: fAirline.trim(),
+          flight_no: fNo.trim() || null,
+          depart_label: nextDepart,
+          arrive_label: fArrive.trim() || 'TBD',
+          seats: cleanedSeats,
+          baggage_note: fBaggage.trim() || null,
+          notes: fNotes.trim() || null,
+          sort_order: timingChanged ? 0 : editingFlight.sort_order
+        },
+        editingFlight?.id ?? null
+      );
+      if (err) {
+        setFlightError(err);
+        return;
+      }
+      setFlightModalOpen(false);
+    } catch {
+      setFlightError('Could not save flight. Please try again.');
+    } finally {
+      setSavingFlight(false);
+    }
   }
 
   function openAddStay() {
@@ -117,6 +144,7 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
     setCheckOut(city.end_date);
     setNotes('');
     setGuestIds([]);
+    setStayError(null);
     setModalOpen(true);
   }
 
@@ -130,6 +158,7 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
     setCheckOut(stay.check_out);
     setNotes(stay.notes ?? '');
     setGuestIds(stay.traveler_ids);
+    setStayError(null);
     setModalOpen(true);
   }
 
@@ -147,7 +176,13 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
     try {
       await navigator.clipboard.writeText(stay.address);
       setCopiedId(stay.id);
-      setTimeout(() => setCopiedId(null), 1800);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedId(null);
+        copyTimerRef.current = null;
+      }, 1800);
     } catch {
       // Clipboard unavailable
     }
@@ -159,24 +194,45 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
 
   async function handleSubmitStay(e: FormEvent) {
     e.preventDefault();
-    if (!name.trim()) return;
+    setStayError(null);
+    if (!name.trim()) {
+      setStayError('Hotel or Airbnb name is required.');
+      return;
+    }
+    if (!checkIn || !checkOut) {
+      setStayError('Both check-in and check-out dates are required.');
+      return;
+    }
+    if (checkOut < checkIn) {
+      setStayError('Check-out date must be on or after check-in date.');
+      return;
+    }
     setSaving(true);
-    await onSaveStay(
-      {
-        city_id: editingStay?.city_id ?? city.id,
-        name: name.trim(),
-        address: address.trim() || null,
-        lat: stayLat ?? city.center_lat,
-        lng: stayLng ?? city.center_lng,
-        check_in: checkIn,
-        check_out: checkOut,
-        traveler_ids: guestIds,
-        notes: notes.trim() || null
-      },
-      editingStay?.id ?? null
-    );
-    setSaving(false);
-    setModalOpen(false);
+    try {
+      const err = await onSaveStay(
+        {
+          city_id: editingStay?.city_id ?? city.id,
+          name: name.trim(),
+          address: address.trim() || null,
+          lat: stayLat,
+          lng: stayLng,
+          check_in: checkIn,
+          check_out: checkOut,
+          traveler_ids: guestIds,
+          notes: notes.trim() || null
+        },
+        editingStay?.id ?? null
+      );
+      if (err) {
+        setStayError(err);
+        return;
+      }
+      setModalOpen(false);
+    } catch {
+      setStayError('Could not save stay. Please try again.');
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -256,7 +312,7 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
                   <a
                     href={`https://www.google.com/maps/search/?api=1&query=${stay.lat},${stay.lng}`}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-900 px-2.5 py-1 rounded-lg bg-teal-50"
                   >
                     Open in Maps
@@ -321,9 +377,9 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
             )}
             {f.seats.length > 0 && (
               <div className="flex flex-wrap gap-1.5 pt-1">
-                {f.seats.map((s) => (
+                {f.seats.map((s, seatIdx) => (
                   <span
-                    key={`${f.id}-${s.name}`}
+                    key={`${f.id}-${seatIdx}-${s.name}`}
                     className="text-[11px] px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-medium"
                   >
                     {s.name}: <strong>{s.seat}</strong>
@@ -338,11 +394,19 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
 
       {/* Add / Edit Stay Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl max-h-[85vh] flex flex-col overflow-hidden shadow-xl">
+        <ModalShell
+          onClose={() => setModalOpen(false)}
+          ariaLabel={editingStay ? 'Edit Stay' : `Add Stay in ${city.name}`}
+          maxHeightClass="max-h-[85vh]"
+        >
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900">{editingStay ? 'Edit Stay' : `Add Stay in ${city.name}`}</h3>
-              <button type="button" onClick={() => setModalOpen(false)} className="p-1.5 rounded-lg text-slate-500">
+              <button
+                type="button"
+                aria-label="Close stay modal"
+                onClick={() => setModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -368,17 +432,17 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
+                  className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="text-xs font-semibold text-slate-700">Check-in</label>
-                  <input type="date" value={checkIn} onChange={(e) => setCheckIn(e.target.value)} className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300" />
+                  <label className="text-xs font-semibold text-slate-700">Check-in *</label>
+                  <input type="date" required value={checkIn} onChange={(e) => setCheckIn(e.target.value)} className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300" />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-xs font-semibold text-slate-700">Check-out</label>
-                  <input type="date" value={checkOut} onChange={(e) => setCheckOut(e.target.value)} className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300" />
+                  <label className="text-xs font-semibold text-slate-700">Check-out *</label>
+                  <input type="date" required value={checkOut} onChange={(e) => setCheckOut(e.target.value)} className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300" />
                 </div>
               </div>
               <div className="space-y-1.5">
@@ -403,30 +467,42 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-slate-700">Notes</label>
-                <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300" />
+                <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300" />
               </div>
+              {stayError && (
+                <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2 leading-relaxed">
+                  {stayError}
+                </p>
+              )}
               <div className="flex gap-2 pt-2">
                 <button type="button" onClick={() => setModalOpen(false)} className="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600">
                   Cancel
                 </button>
-                <button type="submit" disabled={saving} className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-sm font-semibold">
+                <button type="submit" disabled={saving} className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-sm font-semibold disabled:opacity-60">
                   {saving ? 'Saving…' : 'Save Stay'}
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </ModalShell>
       )}
 
       {/* Add / Edit Flight Modal */}
       {flightModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl max-h-[88vh] flex flex-col overflow-hidden shadow-xl">
+        <ModalShell
+          onClose={() => setFlightModalOpen(false)}
+          ariaLabel={editingFlight ? 'Edit Flight and Seats' : 'Add Flight'}
+          maxHeightClass="max-h-[88vh]"
+        >
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900">
                 {editingFlight ? 'Edit Flight & Seats' : 'Add Flight'}
               </h3>
-              <button type="button" onClick={() => setFlightModalOpen(false)} className="p-1.5 rounded-lg text-slate-500">
+              <button
+                type="button"
+                aria-label="Close flight modal"
+                onClick={() => setFlightModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -440,7 +516,7 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
                     value={fRoute}
                     onChange={(e) => setFRoute(e.target.value)}
                     placeholder="LPQ → BKK"
-                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
+                    className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300"
                   />
                 </div>
                 <div className="space-y-1">
@@ -574,6 +650,12 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
                 />
               </div>
 
+              {flightError && (
+                <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2 leading-relaxed">
+                  {flightError}
+                </p>
+              )}
+
               <div className="flex gap-2 pt-2">
                 <button
                   type="button"
@@ -591,8 +673,7 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </ModalShell>
       )}
     </div>
   );

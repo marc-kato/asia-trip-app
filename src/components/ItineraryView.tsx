@@ -30,6 +30,7 @@ import {
   isCustomSorted
 } from '../lib/itinerarySort';
 import { resolveTransitMode } from '../lib/transitMode';
+import { safeHttpUrl } from '../lib/url';
 
 interface ItineraryViewProps {
   city: City;
@@ -54,7 +55,9 @@ interface ItineraryViewProps {
 type ViewMode = 'mine' | 'individual' | 'everyone';
 
 function formatDateHeading(isoDate: string): string {
-  const [y, m, d] = isoDate.split('-').map(Number);
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDate;
+  const [y, m, d] = parts;
   const dt = new Date(Date.UTC(y, m - 1, d));
   return dt.toLocaleDateString('en-US', {
     weekday: 'short',
@@ -114,11 +117,11 @@ export function ItineraryView({
     }
 
     // If a specific person is selected from the Person dropdown:
-    if (selectedPersonId !== null) {
+    if (selectedPerson !== null) {
       if (item.scope === 'all') {
         return viewMode !== 'individual' && includeGroupForPerson;
       }
-      return matchesTraveler(item, selectedPersonId);
+      return matchesTraveler(item, selectedPerson.id);
     }
 
     if (viewMode === 'everyone') return true;
@@ -541,7 +544,7 @@ export function ItineraryView({
                       {isUserIn ? "I'm in" : "I'm in?"}
                       {rsvpIds.length > 0 && (
                         <span
-                          className={`px-1.5 py-0.2 rounded-full text-[10px] ${
+                          className={`px-1.5 py-0.5 rounded-full text-[10px] ${
                             isUserIn ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
                           }`}
                         >
@@ -569,11 +572,11 @@ export function ItineraryView({
                           {item.location_name || 'Show on map'}
                         </button>
                       )}
-                      {item.url && (
+                      {safeHttpUrl(item.url) && (
                         <a
-                          href={item.url}
+                          href={safeHttpUrl(item.url)!}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />

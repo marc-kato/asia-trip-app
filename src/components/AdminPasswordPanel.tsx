@@ -20,38 +20,57 @@ export function AdminPasswordPanel({
 }: AdminPasswordPanelProps) {
   const [passwords, setPasswords] = useState<Record<number, string>>({});
   const [showPasswords, setShowPasswords] = useState(false);
-  const [savingPasswordId, setSavingPasswordId] = useState<number | null>(null);
-  const [savingRoleId, setSavingRoleId] = useState<number | null>(null);
+  const [savingPasswordIds, setSavingPasswordIds] = useState<Record<number, boolean>>({});
+  const [savingRoleIds, setSavingRoleIds] = useState<Record<number, boolean>>({});
   const [feedback, setFeedback] = useState<Record<number, { ok: boolean; msg: string }>>({});
 
   async function handleRoleChange(traveler: Traveler, nextRole: TravelerRole) {
     if (traveler.role === nextRole) return;
-    setSavingRoleId(traveler.id);
+    if (
+      !window.confirm(
+        `Change ${traveler.display_name}'s role from "${traveler.role}" to "${nextRole}"?`
+      )
+    ) {
+      return;
+    }
+
+    setSavingRoleIds((prev) => ({ ...prev, [traveler.id]: true }));
     setFeedback((prev) => {
       const copy = { ...prev };
       delete copy[traveler.id];
       return copy;
     });
 
-    const err = await onChangeRole(traveler.id, nextRole);
-    setSavingRoleId(null);
-
-    if (err) {
-      setFeedback((prev) => ({ ...prev, [traveler.id]: { ok: false, msg: err } }));
-    } else {
+    try {
+      const err = await onChangeRole(traveler.id, nextRole);
+      if (err) {
+        setFeedback((prev) => ({ ...prev, [traveler.id]: { ok: false, msg: err } }));
+      } else {
+        setFeedback((prev) => ({
+          ...prev,
+          [traveler.id]: { ok: true, msg: `Role updated to ${nextRole}.` }
+        }));
+      }
+    } catch {
       setFeedback((prev) => ({
         ...prev,
-        [traveler.id]: { ok: true, msg: `Role updated to ${nextRole}.` }
+        [traveler.id]: { ok: false, msg: 'Could not update role. Please try again.' }
       }));
+    } finally {
+      setSavingRoleIds((prev) => {
+        const copy = { ...prev };
+        delete copy[traveler.id];
+        return copy;
+      });
     }
   }
 
   async function handleSetPassword(traveler: Traveler) {
     const pw = (passwords[traveler.id] ?? '').trim();
-    if (pw.length < 6) {
+    if (pw.length < 8) {
       setFeedback((prev) => ({
         ...prev,
-        [traveler.id]: { ok: false, msg: 'Password must be at least 6 characters.' }
+        [traveler.id]: { ok: false, msg: 'Password must be at least 8 characters.' }
       }));
       return;
     }
@@ -59,7 +78,7 @@ export function AdminPasswordPanel({
     if (!useRemote || !supabase) {
       setFeedback((prev) => ({
         ...prev,
-        [traveler.id]: { ok: false, msg: 'Sign in with live Supabase to set passwords.' }
+        [traveler.id]: { ok: false, msg: 'Sign in with live sync to set passwords.' }
       }));
       return;
     }
@@ -72,68 +91,76 @@ export function AdminPasswordPanel({
       return;
     }
 
-    setSavingPasswordId(traveler.id);
+    setSavingPasswordIds((prev) => ({ ...prev, [traveler.id]: true }));
     setFeedback((prev) => {
       const copy = { ...prev };
       delete copy[traveler.id];
       return copy;
     });
 
-    const { data, error } = await supabase.functions.invoke('admin-set-password', {
-      body: { travelerId: traveler.id, password: pw }
-    });
+    try {
+      const { data, error } = await supabase.functions.invoke('admin-set-password', {
+        body: { travelerId: traveler.id, password: pw }
+      });
 
-    setSavingPasswordId(null);
-
-    if (error) {
-      let detailedMsg = error.message;
-      try {
-        const ctx = (error as { context?: Response }).context;
-        if (ctx) {
-          const status = ctx.status;
-          const body = (await ctx.json().catch(() => null)) as { error?: string; message?: string } | null;
-          const serverMsg = body?.error || body?.message;
-          if (serverMsg) {
-            detailedMsg = `${status}: ${serverMsg}`;
-          } else if (status === 401) {
-            detailedMsg = '401 Unauthorized — turn OFF "Verify JWT with legacy secret" in Edge Function Details, then retry.';
-          } else {
-            detailedMsg = `HTTP ${status}: ${error.message}`;
+      if (error) {
+        let detailedMsg = 'Could not update password. Please try again.';
+        try {
+          const ctx = (error as { context?: Response }).context;
+          if (ctx) {
+            const body = (await ctx.json().catch(() => null)) as { error?: string; message?: string } | null;
+            const serverMsg = body?.error || body?.message;
+            if (serverMsg) {
+              detailedMsg = serverMsg;
+            } else if (ctx.status === 401 || ctx.status === 403) {
+              detailedMsg = 'Session expired or admin permission denied. Sign in again and retry.';
+            }
           }
+        } catch {
+          // fall back to generic message
         }
-      } catch {
-        // fall back to error.message
+
+        setFeedback((prev) => ({
+          ...prev,
+          [traveler.id]: {
+            ok: false,
+            msg: error.message.includes('Failed to send')
+              ? 'Password service is unreachable right now. Check your connection or function deployment.'
+              : detailedMsg
+          }
+        }));
+        return;
       }
 
+      const res = data as { ok?: boolean; action?: string; error?: string } | null;
+      if (res?.error) {
+        setFeedback((prev) => ({
+          ...prev,
+          [traveler.id]: { ok: false, msg: res.error! }
+        }));
+        return;
+      }
+
+      setPasswords((prev) => ({ ...prev, [traveler.id]: '' }));
       setFeedback((prev) => ({
         ...prev,
         [traveler.id]: {
-          ok: false,
-          msg: error.message.includes('Failed to send')
-            ? 'Deploy the "admin-set-password" Edge Function in Supabase first.'
-            : detailedMsg
+          ok: true,
+          msg: res?.action === 'created' ? 'Account created & password set!' : 'Password updated!'
         }
       }));
-      return;
-    }
-
-    const res = data as { ok?: boolean; action?: string; error?: string } | null;
-    if (res?.error) {
+    } catch {
       setFeedback((prev) => ({
         ...prev,
-        [traveler.id]: { ok: false, msg: res.error! }
+        [traveler.id]: { ok: false, msg: 'Unexpected error updating password.' }
       }));
-      return;
+    } finally {
+      setSavingPasswordIds((prev) => {
+        const copy = { ...prev };
+        delete copy[traveler.id];
+        return copy;
+      });
     }
-
-    setPasswords((prev) => ({ ...prev, [traveler.id]: '' }));
-    setFeedback((prev) => ({
-      ...prev,
-      [traveler.id]: {
-        ok: true,
-        msg: res?.action === 'created' ? 'Account created & password set!' : 'Password updated!'
-      }
-    }));
   }
 
   return (
@@ -160,8 +187,8 @@ export function AdminPasswordPanel({
 
         {travelers.map((t) => {
           const status = feedback[t.id];
-          const isSavingPw = savingPasswordId === t.id;
-          const isSavingRole = savingRoleId === t.id;
+          const isSavingPw = Boolean(savingPasswordIds[t.id]);
+          const isSavingRole = Boolean(savingRoleIds[t.id]);
           const isSelf = t.id === currentTravelerId;
 
           return (
@@ -199,15 +226,17 @@ export function AdminPasswordPanel({
                     <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                     <input
                       type={showPasswords ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      aria-label={`New password for ${t.display_name}`}
                       value={passwords[t.id] ?? ''}
                       onChange={(e) => setPasswords((prev) => ({ ...prev, [t.id]: e.target.value }))}
-                      placeholder="New password (min 6 chars)"
-                      className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-xl border border-slate-300 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                      placeholder="New password (min 8 chars)"
+                      className="w-full pl-8 pr-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-300 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600"
                     />
                   </div>
                   <button
                     type="button"
-                    disabled={isSavingPw || (passwords[t.id] ?? '').trim().length < 6}
+                    disabled={isSavingPw || (passwords[t.id] ?? '').trim().length < 8}
                     onClick={() => handleSetPassword(t)}
                     className="px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 transition disabled:bg-slate-200 disabled:text-slate-600 disabled:cursor-not-allowed"
                   >
