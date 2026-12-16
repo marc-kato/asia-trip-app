@@ -449,11 +449,7 @@ export function TripOverviewView({
       const hasAnyFlight = run.days.some(
         (d) => d.dayFlights.length > 0 || d.inFlightFlights.length > 0
       );
-      const accentColor = run.city
-        ? getCityStyle(run.city.slug).dot
-        : hasAnyFlight
-          ? '#4f46e5'
-          : NEUTRAL_CITY_ACCENT.dot;
+      const accentColor = getCityStyle(run.city?.slug).dot;
 
       let title = run.city?.name ?? 'Travel Days';
       if (!run.city) {
