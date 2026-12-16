@@ -52,6 +52,7 @@ export function DocsView({
   const [ticketModalOpen, setTicketModalOpen] = useState(false);
   const [modalKind, setModalKind] = useState<'visa' | 'ticket'>('ticket');
   const [editingTicket, setEditingTicket] = useState<DocItem | null>(null);
+  const [ticketFilter, setTicketFilter] = useState<'all' | 'open' | 'done'>('all');
 
   // Keep default synced if signed-in traveler changes (e.g. Preview Mode switcher)
   useEffect(() => {
@@ -78,6 +79,37 @@ export function DocsView({
       }
       return a.sort_order - b.sort_order || a.id - b.id;
     });
+
+  function getTicketState(doc: DocItem) {
+    const tracksPerPerson = doc.track_per_person ?? true;
+    const responsibleIds = doc.responsible_ids ?? [];
+    const assignedIds = doc.traveler_ids ?? [];
+    const appliesToAll = assignedIds.length === 0;
+    const appliesToSelected =
+      appliesToAll ||
+      assignedIds.includes(selectedTraveler.id) ||
+      responsibleIds.includes(selectedTraveler.id);
+    const isDone = tracksPerPerson
+      ? appliesToSelected && doc.checked_by.includes(selectedTraveler.id)
+      : doc.checked_by.length > 0;
+    return { appliesToSelected, isDone };
+  }
+
+  const openTicketCount = tickets.filter((d) => {
+    const s = getTicketState(d);
+    return s.appliesToSelected && !s.isDone;
+  }).length;
+  const doneTicketCount = tickets.filter((d) => {
+    const s = getTicketState(d);
+    return s.appliesToSelected && s.isDone;
+  }).length;
+  const filteredTickets = tickets.filter((d) => {
+    if (ticketFilter === 'all') return true;
+    const s = getTicketState(d);
+    if (!s.appliesToSelected) return false;
+    return ticketFilter === 'done' ? s.isDone : !s.isDone;
+  });
+
   const shopping = docs.filter((d) => d.kind === 'shopping' && d.created_by === selectedTraveler.id);
   const travelerById = new Map(travelers.map((t) => [t.id, t.display_name]));
   const totalWithEmail = travelers.filter((t) => Boolean(t.email)).length || travelers.length;
@@ -277,6 +309,31 @@ export function DocsView({
           )}
         </div>
 
+        {tickets.length > 0 && (
+          <div className="flex items-center gap-1.5">
+            {(
+              [
+                ['all', `All (${tickets.length})`],
+                ['open', `Open (${openTicketCount})`],
+                ['done', `Done (${doneTicketCount})`]
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => setTicketFilter(val)}
+                className={`px-2.5 py-1 rounded-full text-xs font-medium border transition whitespace-nowrap ${
+                  ticketFilter === val
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden shadow-2xs">
           {tickets.length === 0 ? (
             <div className="p-4 text-xs text-slate-500 text-center space-y-1">
@@ -287,8 +344,14 @@ export function DocsView({
                 </p>
               )}
             </div>
+          ) : filteredTickets.length === 0 ? (
+            <div className="p-4 text-xs text-slate-500 text-center">
+              {ticketFilter === 'open'
+                ? 'No open items — all caught up!'
+                : 'No completed items yet.'}
+            </div>
           ) : (
-            tickets.map((doc) => {
+            filteredTickets.map((doc) => {
               const tracksPerPerson = doc.track_per_person ?? true;
               const responsibleIds = doc.responsible_ids ?? [];
               const isSharedTask = !tracksPerPerson && responsibleIds.length > 0;
@@ -312,6 +375,7 @@ export function DocsView({
                 : doc.checked_by.filter((id) => assignedIds.includes(id));
               const done = tracksPerPerson && appliesToSelected && doc.checked_by.includes(selectedTraveler.id);
               const groupDone = isSingleGroupCheck && doc.checked_by.length > 0;
+              const itemDone = done || groupDone;
               const doneByNames = isSingleGroupCheck
                 ? (doc.checked_by.map((id) => travelerById.get(id)).filter(Boolean) as string[])
                 : [];
@@ -349,7 +413,7 @@ export function DocsView({
                     <div className="flex items-start justify-between gap-2">
                       <div
                         className={`text-sm font-semibold ${
-                          done
+                          itemDone
                             ? 'line-through text-slate-400'
                             : !appliesToSelected
                               ? 'text-slate-500'
@@ -377,6 +441,10 @@ export function DocsView({
                               Group booking
                             </span>
                           )
+                        ) : done ? (
+                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+                            Done ✓ · {completedNames.length}/{requiredTotal}
+                          </span>
                         ) : (
                           <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">
                             {completedNames.length}/{requiredTotal} done
