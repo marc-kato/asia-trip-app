@@ -23,8 +23,10 @@ import {
   batchUpdateItinerarySortOrder,
   clearCheckIn,
   deleteCity,
+  deleteFlight,
   deleteItineraryItem,
   deleteShoppingItem,
+  deleteStay,
   deleteTravelDay,
   fetchTripData,
   flushPendingMutations,
@@ -50,11 +52,11 @@ import {
 import type { DayEntrySortUpdate } from './lib/itinerarySort';
 import { getLocationPinKey } from './lib/itineraryLocations';
 import type { TripData } from './data/fallbackSeed';
-import type { City, DocItem, ItineraryItem, TransitMode, TravelDay, TravelerRole } from './data/types';
+import type { City, DocItem, Flight, ItineraryItem, Stay, TransitMode, TravelDay, TravelerRole } from './data/types';
 import { AuthGate } from './components/AuthGate';
 import { ItineraryView } from './components/ItineraryView';
 import { PlanModal } from './components/PlanModal';
-import { StaysFlightsView } from './components/StaysFlightsView';
+import { StaysFlightsView, type StaysSectionTab } from './components/StaysFlightsView';
 import { DocsView } from './components/DocsView';
 
 const CityMapView = lazy(() =>
@@ -95,6 +97,10 @@ export default function App() {
   const refreshSeqRef = useRef(0);
   const [previewTravelerId, setPreviewTravelerId] = useState<number>(1);
   const [focusedPinKey, setFocusedPinKey] = useState<string | null>(null);
+  const [staysSectionRequest, setStaysSectionRequest] = useState<{
+    section: StaysSectionTab;
+    nonce: number;
+  } | null>(null);
 
   const [isOnline, setIsOnline] = useState<boolean>(() => navigator.onLine);
   const [syncing, setSyncing] = useState(false);
@@ -369,6 +375,19 @@ export default function App() {
     return null;
   }
 
+  async function handleDeleteStay(stay: Stay): Promise<boolean> {
+    if (!tripData) return false;
+    if (!window.confirm(`Delete "${stay.name}"?`)) return false;
+    const { nextData, queued, error } = await deleteStay(stay.id, tripData, useRemote);
+    if (error) {
+      window.alert(error);
+      return false;
+    }
+    setTripData(nextData);
+    if (queued) setPendingCount((c) => c + 1);
+    return true;
+  }
+
   async function handleSaveFlight(input: NewFlightInput, editId: number | null): Promise<string | null> {
     if (!tripData) return 'Trip data not loaded.';
     const { nextData, queued, error } = await saveFlight(input, editId, tripData, useRemote);
@@ -376,6 +395,19 @@ export default function App() {
     setTripData(nextData);
     if (queued) setPendingCount((c) => c + 1);
     return null;
+  }
+
+  async function handleDeleteFlight(flight: Flight): Promise<boolean> {
+    if (!tripData) return false;
+    if (!window.confirm(`Delete flight "${flight.route}"?`)) return false;
+    const { nextData, queued, error } = await deleteFlight(flight.id, tripData, useRemote);
+    if (error) {
+      window.alert(error);
+      return false;
+    }
+    setTripData(nextData);
+    if (queued) setPendingCount((c) => c + 1);
+    return true;
   }
 
   async function handleToggleRsvp(item: ItineraryItem) {
@@ -652,7 +684,7 @@ export default function App() {
         {/* City Switcher Pills (hidden on Docs since checklists & admin tools are trip-wide) */}
         {activeTab !== 'docs' && (
           <div className="flex gap-1.5 overflow-x-auto max-w-full pb-0.5">
-            {activeTab === 'itinerary' && (
+            {(activeTab === 'itinerary' || activeTab === 'stays') && (
               <button
                 type="button"
                 onClick={() => setShowOverview(true)}
@@ -666,7 +698,9 @@ export default function App() {
               </button>
             )}
             {barCities.map((c) => {
-              const active = !(activeTab === 'itinerary' && showOverview) && c.id === activeCity.id;
+              const active =
+                !((activeTab === 'itinerary' || activeTab === 'stays') && showOverview) &&
+                c.id === activeCity.id;
               const isSideTrip = c.scope === 'individual';
               return (
                 <button
@@ -740,6 +774,7 @@ export default function App() {
                 setPlanModalOpen(true);
               }}
               onOpenFlights={() => {
+                setStaysSectionRequest({ section: 'flights', nonce: Date.now() });
                 setActiveTab('stays');
               }}
               onAddTravelDay={(suggestedDate) => {
@@ -822,14 +857,32 @@ export default function App() {
           </Suspense>
         )}
 
-        {activeTab === 'stays' && (
+        {activeTab === 'stays' && currentTraveler && (
           <StaysFlightsView
             city={activeCity}
+            cities={barCities}
+            allCities={tripData.cities}
+            showAllTrip={showOverview}
             stays={tripData.stays}
             flights={tripData.flights}
             travelers={tripData.travelers}
+            currentTravelerId={currentTraveler.id}
+            canEdit={canAddCity}
+            sectionRequest={staysSectionRequest}
+            onSelectCity={(cityId) => {
+              setActiveCityId(cityId);
+              setShowOverview(false);
+            }}
+            onOpenStayOnMap={(stay) => {
+              setActiveCityId(stay.city_id);
+              setShowOverview(false);
+              setFocusedPinKey(`stay-${stay.id}`);
+              setActiveTab('map');
+            }}
             onSaveStay={handleSaveStay}
+            onDeleteStay={handleDeleteStay}
             onSaveFlight={handleSaveFlight}
+            onDeleteFlight={handleDeleteFlight}
           />
         )}
 
