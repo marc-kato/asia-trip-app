@@ -20,6 +20,7 @@ import {
   Radio,
   RefreshCw,
   RotateCcw,
+  StickyNote,
   Volume2,
   VolumeX,
   X
@@ -46,6 +47,7 @@ export interface MapPinItem {
   kind: 'hotel' | 'food' | 'sight' | 'transit' | 'checkin';
   name: string;
   subtitle: string;
+  locationNote?: string | null;
   details: string | null;
   url?: string | null;
   lat: number;
@@ -235,8 +237,8 @@ export function CityMapView({
 
       locs.forEach((loc, idx) => {
         if (loc.lat === null || loc.lng === null) return;
+        const locationNote = loc.note?.trim() || null;
         const detailParts: string[] = [];
-        if (loc.note) detailParts.push(loc.note);
         if (!isMulti && it.title && it.title !== loc.name) {
           detailParts.push(it.title);
         }
@@ -247,6 +249,7 @@ export function CityMapView({
           kind,
           name: loc.name || it.title,
           subtitle: isMulti ? `${it.title} · ${dateTimeSubtitle}` : dateTimeSubtitle,
+          locationNote,
           details: detailParts.length > 0 ? detailParts.join(' — ') : null,
           url: safeHttpUrl(loc.url) ?? safeHttpUrl(it.url),
           lat: loc.lat,
@@ -1097,7 +1100,28 @@ export function CityMapView({
             )}
           </div>
 
-          {selectedPin.details && <p className="text-xs text-slate-500 leading-relaxed">{selectedPin.details}</p>}
+          {(selectedPin.locationNote || selectedPin.details) && (
+            <div className="space-y-2">
+              {selectedPin.locationNote && (
+                <div className="flex items-start gap-2 rounded-xl bg-teal-50 border border-teal-200 px-3 py-2">
+                  <StickyNote className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-teal-700">
+                      Location Note
+                    </span>
+                    <p className="text-xs font-semibold text-teal-900 leading-snug break-words">
+                      {selectedPin.locationNote}
+                    </p>
+                  </div>
+                </div>
+              )}
+              {selectedPin.details && (
+                <p className="text-xs text-slate-500 leading-relaxed break-words">
+                  {selectedPin.details}
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Active Directions & Step-by-Step Drawer */}
           {directionsOpen && activeOrigin.key !== selectedPin.key && (
