@@ -145,11 +145,15 @@ export async function addItineraryItem(
         error: 'Run supabase/migrations/011_optional_item_city.sql in Supabase SQL Editor first to save Travel / Transit plans without a city.'
       };
     }
-    if (error && input.transit_mode === 'train' && (error.code === '23514' || error.message.includes('transit_mode'))) {
+    if (
+      error &&
+      input.transit_mode &&
+      (error.code === '23514' || error.code === '42703' || error.code === 'PGRST204' || error.message.includes('transit_mode'))
+    ) {
       return {
         nextData: currentData,
         queued: false,
-        error: 'Run supabase/migrations/014_train_transit_mode.sql in Supabase SQL Editor first to save the Train icon.'
+        error: 'Run supabase/migrations/014_train_transit_mode.sql in Supabase SQL Editor first to save transport icons.'
       };
     }
   }
@@ -203,11 +207,15 @@ export async function updateItineraryItem(
         error: 'Run supabase/migrations/011_optional_item_city.sql in Supabase SQL Editor first to save Travel / Transit plans without a city.'
       };
     }
-    if (error && patch.transit_mode === 'train' && (error.code === '23514' || error.message.includes('transit_mode'))) {
+    if (
+      error &&
+      patch.transit_mode &&
+      (error.code === '23514' || error.code === '42703' || error.code === 'PGRST204' || error.message.includes('transit_mode'))
+    ) {
       return {
         nextData: currentData,
         queued: false,
-        error: 'Run supabase/migrations/014_train_transit_mode.sql in Supabase SQL Editor first to save the Train icon.'
+        error: 'Run supabase/migrations/014_train_transit_mode.sql in Supabase SQL Editor first to save transport icons.'
       };
     }
   }
@@ -1115,6 +1123,13 @@ export async function saveTravelDay(
     const { data, error } = await query;
     if (error || !data) {
       const msg = error?.message ?? 'Failed to save travel day.';
+      if (error?.code === '23505' || msg.includes('day_date')) {
+        return {
+          nextData: currentData,
+          savedDay: null,
+          error: 'A custom travel day card already exists for that date.'
+        };
+      }
       if (input.icon === 'train' && (error?.code === '23514' || msg.includes('travel_days_icon_check'))) {
         return {
           nextData: currentData,
@@ -1122,18 +1137,16 @@ export async function saveTravelDay(
           error: 'Run supabase/migrations/014_train_transit_mode.sql in Supabase SQL Editor first to save the Train icon.'
         };
       }
-      if (msg.includes('travel_days')) {
+      if (
+        error?.code === '42P01' ||
+        error?.code === 'PGRST205' ||
+        (msg.includes('travel_days') &&
+          (msg.includes('does not exist') || msg.includes('Could not find the table') || msg.includes('schema cache')))
+      ) {
         return {
           nextData: currentData,
           savedDay: null,
           error: 'Run supabase/migrations/012_travel_days.sql in Supabase SQL Editor first.'
-        };
-      }
-      if (error?.code === '23505' || msg.includes('day_date')) {
-        return {
-          nextData: currentData,
-          savedDay: null,
-          error: 'A custom travel day card already exists for that date.'
         };
       }
       return { nextData: currentData, savedDay: null, error: msg };

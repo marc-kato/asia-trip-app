@@ -420,7 +420,7 @@ export function TripOverviewView({
 
               const cellTitle =
                 dayCities.length > 0
-                  ? `${monthDay}: ${dayCities.map((c) => c.name).join(' → ')}`
+                  ? `${monthDay}: ${dayCities.map((c) => c.name).join(' → ')}${sum?.travelDay ? ` · ${sum.travelDay.title}` : ''}`
                   : sum?.travelDay
                     ? `${monthDay}: ${sum.travelDay.title}`
                     : sum?.inFlightFlights && sum.inFlightFlights.length > 0
@@ -601,10 +601,67 @@ export function TripOverviewView({
                     )}
                   </div>
 
-                  {/* Custom Travel Day Subtitle / Notes */}
+                  {/* Custom Travel Day Subtitle / Notes (non-city day) */}
                   {isNonCityDay && travelDay?.notes && (
                     <p className="text-[11px] text-slate-600 leading-snug">{travelDay.notes}</p>
                   )}
+
+                  {/* Custom Travel Day Highlight on City-Overlapping Days (e.g., Jan 21 Car Rental under Bangkok) */}
+                  {!isNonCityDay && travelDay && (() => {
+                    const TravelDayIcon =
+                      travelDay.icon === 'plane'
+                        ? Plane
+                        : travelDay.icon === 'car'
+                          ? Car
+                          : travelDay.icon === 'train'
+                            ? TrainFront
+                            : travelDay.icon === 'boat'
+                              ? Ship
+                              : CalendarDays;
+                    const inner = (
+                      <>
+                        <div className="flex items-center justify-between gap-2 min-w-0">
+                          <span className="inline-flex items-center gap-1.5 min-w-0 text-[11px] font-semibold text-teal-800">
+                            <TravelDayIcon className="w-3 h-3 shrink-0 text-teal-700" />
+                            <span className="truncate">{travelDay.title}</span>
+                            {travelDay.scope === 'individual' && (
+                              <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold shrink-0">
+                                Personal
+                              </span>
+                            )}
+                          </span>
+                          {canEdit && <Pencil className="w-3 h-3 text-teal-700/70 shrink-0" />}
+                        </div>
+                        {travelDay.notes && (
+                          <p className="text-[11px] text-slate-600 leading-snug mt-0.5 text-left">
+                            {travelDay.notes}
+                          </p>
+                        )}
+                      </>
+                    );
+
+                    return canEdit ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenTravelDay({
+                            dateIso: iso,
+                            travelDay,
+                            suggestedTitle: travelDay.title,
+                            suggestedIcon: travelDay.icon
+                          })
+                        }
+                        title={`Edit or remove "${travelDay.title}"`}
+                        className="w-full text-left rounded-xl bg-teal-50/70 hover:bg-teal-50 border border-teal-200/80 px-2.5 py-1.5 transition"
+                      >
+                        {inner}
+                      </button>
+                    ) : (
+                      <div className="w-full rounded-xl bg-teal-50/70 border border-teal-200/80 px-2.5 py-1.5">
+                        {inner}
+                      </div>
+                    );
+                  })()}
 
                   {/* Departing flights on this day */}
                   {dayFlights.length > 0 && (
@@ -708,7 +765,7 @@ export function TripOverviewView({
                   ) : (
                     dayFlights.length === 0 &&
                     inFlightFlights.length === 0 &&
-                    !(isNonCityDay && travelDay?.notes) && (
+                    !(travelDay && (!isNonCityDay || travelDay.notes)) && (
                       <div className="text-[11px] text-slate-400 italic">Open / travel day</div>
                     )
                   )}

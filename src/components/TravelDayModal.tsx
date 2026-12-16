@@ -166,7 +166,7 @@ export function TravelDayModal({
 
           {overlappingCity && (
             <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 leading-relaxed">
-              Note: <strong>{overlappingCity.name}</strong> covers {dayDate}, so {overlappingCity.name} will remain the main heading on All Trip for this date.
+              Note: <strong>{overlappingCity.name}</strong> covers {dayDate}. This day card will appear as a travel highlight under {overlappingCity.name} on All Trip.
             </p>
           )}
 

@@ -10,12 +10,19 @@ create table if not exists public.travel_days (
   day_date date not null unique,
   title text not null,
   notes text,
-  icon text check (icon is null or icon in ('plane', 'car', 'boat')),
+  icon text check (icon is null or icon in ('plane', 'car', 'train', 'boat')),
   scope text not null default 'all' check (scope in ('all', 'individual')),
   traveler_ids bigint[] not null default '{}',
   created_by bigint references public.travelers (id) on delete set null,
   updated_at timestamptz not null default now()
 );
+
+alter table public.travel_days
+  drop constraint if exists travel_days_icon_check;
+
+alter table public.travel_days
+  add constraint travel_days_icon_check
+  check (icon is null or icon in ('plane', 'car', 'train', 'boat'));
 
 create index if not exists travel_days_created_by_idx on public.travel_days (created_by);
 create index if not exists travel_days_scope_idx on public.travel_days (scope);
@@ -52,3 +59,5 @@ drop policy if exists "travel_days_delete_editors" on public.travel_days;
 create policy "travel_days_delete_editors" on public.travel_days
   for delete to authenticated
   using ((select private.is_trip_editor()));
+
+notify pgrst, 'reload schema';
