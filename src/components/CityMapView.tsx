@@ -9,6 +9,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Crosshair,
   Download,
   ExternalLink,
   Flag,
@@ -28,6 +29,7 @@ import {
 import type { CheckIn, City, ItineraryItem, Stay, Traveler } from '../data/types';
 import type { UpsertCheckInInput } from '../lib/tripService';
 import { CheckInModal } from './CheckInModal';
+import { SetStartAreaModal } from './SetStartAreaModal';
 import {
   fetchDirections,
   formatDistance,
@@ -40,6 +42,7 @@ import {
 } from '../lib/routing';
 import { getItemLocations, getLocationPinKey } from '../lib/itineraryLocations';
 import { cacheCityMapForOffline, loadCachedCityIds, markCityCached } from '../lib/mapCache';
+import { loadSavedMapOrigin, saveMapOrigin, type SavedMapOrigin } from '../lib/mapOriginPrefs';
 import { safeHttpUrl } from '../lib/url';
 
 export interface MapPinItem {
@@ -115,10 +118,12 @@ export function CityMapView({
   const mapLoadedRef = useRef(false);
   const markersRef = useRef<maplibregl.Marker[]>([]);
   const gpsMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const customOriginMarkerRef = useRef<maplibregl.Marker | null>(null);
   const watchIdRef = useRef<number | null>(null);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
   const lastSpokenStepRef = useRef<number>(-1);
   const lastAppliedFocusRef = useRef<string | null>(null);
+  const prevOriginScopeRef = useRef<string>(`${currentTravelerId}:${city.id}`);
   const followGpsRef = useRef(true);
   const routeRef = useRef<RouteResult | null>(null);
   const travelModeRef = useRef<TravelMode>('walking');
@@ -130,14 +135,27 @@ export function CityMapView({
   const [selectedKey, setSelectedKey] = useState<string | null>(focusedPinKey);
 
   // GPS & Directions state
+  const originScopeKey = `${currentTravelerId}:${city.id}`;
   const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [gpsStatus, setGpsStatus] = useState<string | null>(null);
-  const [originKey, setOriginKey] = useState<string>('auto');
+  const [savedOriginState, setSavedOriginState] = useState<{
+    scopeKey: string;
+    origin: SavedMapOrigin;
+  }>(() => ({
+    scopeKey: originScopeKey,
+    origin: loadSavedMapOrigin(currentTravelerId, city.id)
+  }));
+  const [useGpsOrigin, setUseGpsOrigin] = useState(false);
   const [travelMode, setTravelMode] = useState<TravelMode>('walking');
   const [directionsOpen, setDirectionsOpen] = useState(false);
   const [routeLoading, setRouteLoading] = useState(false);
   const [route, setRoute] = useState<RouteResult | null>(null);
   const [showSteps, setShowSteps] = useState(true);
+
+  const savedOrigin: SavedMapOrigin =
+    savedOriginState.scopeKey === originScopeKey
+      ? savedOriginState.origin
+      : loadSavedMapOrigin(currentTravelerId, city.id);
 
   // Live In-App Navigation state
   const [navigating, setNavigating] = useState(false);
@@ -189,6 +207,7 @@ export function CityMapView({
   const [cacheLabel, setCacheLabel] = useState<string | null>(null);
   const [cachedCityIds, setCachedCityIds] = useState<number[]>(() => loadCachedCityIds());
   const [checkInModalOpen, setCheckInModalOpen] = useState(false);
+  const [startAreaModalOpen, setStartAreaModalOpen] = useState(false);
 
   const travelerById = useMemo(() => new Map(travelers.map((t) => [t.id, t.display_name])), [travelers]);
   const travelerObjById = useMemo(() => new Map(travelers.map((t) => [t.id, t])), [travelers]);
@@ -280,29 +299,108 @@ export function CityMapView({
     [pins, filterKind]
   );
 
-  // Default origin: live GPS (if locked) > user's hotel in this city > first hotel > city center
-  const defaultOrigin = useMemo<{ key: string; name: string; lat: number; lng: number }>(() => {
-    if (gpsCoords) {
-      return { key: 'gps', name: 'My GPS Location', lat: gpsCoords.lat, lng: gpsCoords.lng };
-    }
+  const hotelPins = useMemo(() => pins.filter((p) => p.kind === 'hotel'), [pins]);
+  const planPins = useMemo(
+    () => pins.filter((p) => p.kind !== 'hotel' && p.kind !== 'checkin'),
+    [pins]
+  );
+  const checkInPins = useMemo(() => pins.filter((p) => p.kind === 'checkin'), [pins]);
+
+  // Automatic base origin: user's assigned hotel in this city > first hotel > city center
+  const autoBaseOrigin = useMemo<{
+    key: string;
+    name: string;
+    lat: number;
+    lng: number;
+    isFallbackCenter: boolean;
+  }>(() => {
     const myHotel = pins.find((p) => p.isUserHotel) ?? pins.find((p) => p.kind === 'hotel');
     if (myHotel) {
-      return { key: myHotel.key, name: myHotel.name, lat: myHotel.lat, lng: myHotel.lng };
+      return {
+        key: myHotel.key,
+        name: myHotel.name,
+        lat: myHotel.lat,
+        lng: myHotel.lng,
+        isFallbackCenter: false
+      };
     }
-    return { key: 'center', name: `${city.name} Center`, lat: city.center_lat, lng: city.center_lng };
-  }, [gpsCoords, pins, city]);
+    return {
+      key: 'center',
+      name: `${city.name} Center`,
+      lat: city.center_lat,
+      lng: city.center_lng,
+      isFallbackCenter: true
+    };
+  }, [pins, city]);
 
-  const activeOrigin = useMemo<{ key: string; name: string; lat: number; lng: number }>(() => {
-    if (originKey === 'auto') return defaultOrigin;
-    if (originKey === 'gps' && gpsCoords) {
-      return { key: 'gps', name: 'My GPS Location', lat: gpsCoords.lat, lng: gpsCoords.lng };
+  const activeOrigin = useMemo<{
+    key: string;
+    name: string;
+    lat: number;
+    lng: number;
+    isFallbackCenter: boolean;
+  }>(() => {
+    if (useGpsOrigin && gpsCoords) {
+      return {
+        key: 'gps',
+        name: 'My Live GPS Location',
+        lat: gpsCoords.lat,
+        lng: gpsCoords.lng,
+        isFallbackCenter: false
+      };
     }
-    const found = pins.find((p) => p.key === originKey);
-    if (found) {
-      return { key: found.key, name: found.name, lat: found.lat, lng: found.lng };
+    if (savedOrigin.type === 'custom') {
+      return {
+        key: 'custom',
+        name: savedOrigin.name,
+        lat: savedOrigin.lat,
+        lng: savedOrigin.lng,
+        isFallbackCenter: false
+      };
     }
-    return defaultOrigin;
-  }, [originKey, defaultOrigin, gpsCoords, pins]);
+    if (savedOrigin.type === 'pin') {
+      const found = pins.find((p) => p.key === savedOrigin.pinKey);
+      if (found) {
+        return {
+          key: found.key,
+          name: found.name,
+          lat: found.lat,
+          lng: found.lng,
+          isFallbackCenter: false
+        };
+      }
+    }
+    return autoBaseOrigin;
+  }, [useGpsOrigin, gpsCoords, savedOrigin, pins, autoBaseOrigin]);
+
+  function applySavedOrigin(next: SavedMapOrigin, flyToNew = true) {
+    saveMapOrigin(currentTravelerId, city.id, next);
+    setSavedOriginState({ scopeKey: originScopeKey, origin: next });
+    setUseGpsOrigin(false);
+
+    if (!flyToNew || navigatingRef.current) return;
+    const map = mapRef.current;
+    if (!map) return;
+
+    let targetLat = autoBaseOrigin.lat;
+    let targetLng = autoBaseOrigin.lng;
+    let targetZoom = autoBaseOrigin.isFallbackCenter ? 12.2 : 13.8;
+
+    if (next.type === 'custom') {
+      targetLat = next.lat;
+      targetLng = next.lng;
+      targetZoom = 13.8;
+    } else if (next.type === 'pin') {
+      const found = pins.find((p) => p.key === next.pinKey);
+      if (found) {
+        targetLat = found.lat;
+        targetLng = found.lng;
+        targetZoom = 13.8;
+      }
+    }
+
+    map.flyTo({ center: [targetLng, targetLat], zoom: targetZoom, duration: 500 });
+  }
 
   const sortedVisiblePins = useMemo(() => {
     return [...visiblePins]
@@ -321,7 +419,11 @@ export function CityMapView({
       });
   }, [visiblePins, activeOrigin]);
 
-  const selectedPin = visiblePins.find((p) => p.key === selectedKey) ?? visiblePins[0] ?? null;
+  const selectedPin =
+    visiblePins.find((p) => p.key === selectedKey) ??
+    sortedVisiblePins[0]?.pin ??
+    visiblePins[0] ??
+    null;
 
   const straightMeters =
     selectedPin && activeOrigin.key !== selectedPin.key
@@ -458,7 +560,7 @@ export function CityMapView({
   // Reset route & navigation when switching cities
   useEffect(() => {
     stopNavigation();
-    setOriginKey('auto');
+    setUseGpsOrigin(false);
     setDirectionsOpen(false);
     setRoute(null);
     setCacheLabel(null);
@@ -514,9 +616,9 @@ export function CityMapView({
 
   useEffect(() => {
     if (pins.length > 0 && !pins.some((p) => p.key === selectedKey)) {
-      setSelectedKey(pins[0].key);
+      setSelectedKey(sortedVisiblePins[0]?.pin.key ?? pins[0].key);
     }
-  }, [city.id, pins, selectedKey]);
+  }, [city.id, pins, sortedVisiblePins, selectedKey]);
 
   function drawRouteOnMap(nextRoute: RouteResult | null, mode: TravelMode, fitToBounds = true) {
     const map = mapRef.current;
@@ -567,18 +669,22 @@ export function CityMapView({
     }
   }
 
-  // Initialize MapLibre once
+  // Initialize MapLibre once (starting on focused pin or the user's saved/default starting location)
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
 
     let map: maplibregl.Map;
     const initialTarget = focusedPinKey ? pins.find((p) => p.key === focusedPinKey) : null;
+    const initialCenter: [number, number] = initialTarget
+      ? [initialTarget.lng, initialTarget.lat]
+      : [activeOrigin.lng, activeOrigin.lat];
+    const initialZoom = initialTarget ? 14 : activeOrigin.isFallbackCenter ? 12.2 : 13.8;
     try {
       map = new maplibregl.Map({
         container: mapContainerRef.current,
         style: 'https://tiles.openfreemap.org/styles/liberty',
-        center: initialTarget ? [initialTarget.lng, initialTarget.lat] : [city.center_lng, city.center_lat],
-        zoom: initialTarget ? 14 : 12.2,
+        center: initialCenter,
+        zoom: initialZoom,
         attributionControl: { compact: true }
       });
     } catch {
@@ -606,6 +712,8 @@ export function CityMapView({
       markersRef.current = [];
       gpsMarkerRef.current?.remove();
       gpsMarkerRef.current = null;
+      customOriginMarkerRef.current?.remove();
+      customOriginMarkerRef.current = null;
       mapLoadedRef.current = false;
       map.remove();
       mapRef.current = null;
@@ -613,14 +721,29 @@ export function CityMapView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Fly to city when city changes
+  // Fly to the traveler's default/saved starting location when switching cities or travelers
   useEffect(() => {
+    if (prevOriginScopeRef.current === originScopeKey) return;
+    prevOriginScopeRef.current = originScopeKey;
+
+    setSavedOriginState({
+      scopeKey: originScopeKey,
+      origin: loadSavedMapOrigin(currentTravelerId, city.id)
+    });
+    setUseGpsOrigin(false);
+
     const map = mapRef.current;
     if (!map) return;
     drawRouteOnMap(null, travelMode);
-    map.flyTo({ center: [city.center_lng, city.center_lat], zoom: 12.2, duration: 700 });
+
+    if (focusedPinKey && pins.some((p) => p.key === focusedPinKey)) return;
+    map.flyTo({
+      center: [activeOrigin.lng, activeOrigin.lat],
+      zoom: activeOrigin.isFallbackCenter ? 12.2 : 13.8,
+      duration: 650
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [city.center_lat, city.center_lng]);
+  }, [originScopeKey]);
 
   // Fetch route when Directions panel is open
   useEffect(() => {
@@ -657,7 +780,7 @@ export function CityMapView({
 
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [directionsOpen, selectedPin?.key, activeOrigin.key, travelMode, rerouteTick]);
+  }, [directionsOpen, selectedPin?.key, activeOrigin.key, activeOrigin.lat, activeOrigin.lng, travelMode, rerouteTick]);
 
   // Render markers whenever visiblePins or selectedPin changes
   useEffect(() => {
@@ -714,6 +837,40 @@ export function CityMapView({
     }
   }, [visiblePins, selectedPin?.key]);
 
+  // Render a distinct anchor marker when a custom starting area is active
+  useEffect(() => {
+    const map = mapRef.current;
+    customOriginMarkerRef.current?.remove();
+    customOriginMarkerRef.current = null;
+    if (!map || activeOrigin.key !== 'custom') return;
+
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.title = `Start Area: ${activeOrigin.name}`;
+    el.setAttribute('aria-label', `Start Area: ${activeOrigin.name}`);
+    el.textContent = '★';
+    el.style.width = '28px';
+    el.style.height = '28px';
+    el.style.borderRadius = '9999px';
+    el.style.backgroundColor = '#0f172a';
+    el.style.color = '#ffffff';
+    el.style.fontSize = '13px';
+    el.style.fontWeight = '700';
+    el.style.display = 'flex';
+    el.style.alignItems = 'center';
+    el.style.justifyContent = 'center';
+    el.style.border = '3px solid #ffffff';
+    el.style.boxShadow = '0 0 0 4px rgba(15, 118, 110, 0.35), 0 3px 10px rgba(0,0,0,0.3)';
+    el.style.cursor = 'pointer';
+    el.addEventListener('click', () => {
+      setStartAreaModalOpen(true);
+    });
+
+    customOriginMarkerRef.current = new maplibregl.Marker({ element: el })
+      .setLngLat([activeOrigin.lng, activeOrigin.lat])
+      .addTo(map);
+  }, [activeOrigin.key, activeOrigin.lat, activeOrigin.lng, activeOrigin.name]);
+
   function handleLocateMe() {
     if (!('geolocation' in navigator)) {
       setGpsStatus('GPS not supported on this device.');
@@ -724,7 +881,7 @@ export function CityMapView({
       (pos) => {
         const { latitude, longitude } = pos.coords;
         setGpsCoords({ lat: latitude, lng: longitude });
-        setOriginKey('gps');
+        setUseGpsOrigin(true);
         setGpsStatus('GPS locked — distances now measured from your location');
         placeOrMoveGpsDot(latitude, longitude);
         mapRef.current?.flyTo({ center: [longitude, latitude], zoom: 14, duration: 600 });
@@ -806,7 +963,7 @@ export function CityMapView({
                 <button
                   type="button"
                   onClick={() => {
-                    setOriginKey('gps');
+                    setUseGpsOrigin(true);
                     updateFollowGps(true);
                     setRerouteTick((n) => n + 1);
                   }}
@@ -1026,24 +1183,99 @@ export function CityMapView({
         )}
       </div>
 
-      {/* Starting Point Selector for Distances & Directions (under the map) */}
+      {/* Starting Point Selector for Distances, Directions & Map Default (under the map) */}
       {!navigating && (
         <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
           <span className="text-slate-500 font-medium shrink-0">From:</span>
           <select
-            aria-label="Starting point for distances and directions"
-            value={activeOrigin.key}
-            onChange={(e) => setOriginKey(e.target.value)}
+            aria-label="Default starting point for map, distances, and directions"
+            value={
+              useGpsOrigin && gpsCoords
+                ? 'gps'
+                : savedOrigin.type === 'auto'
+                  ? 'auto'
+                  : savedOrigin.type === 'custom'
+                    ? 'custom'
+                    : pins.some((p) => p.key === savedOrigin.pinKey)
+                      ? savedOrigin.pinKey
+                      : 'auto'
+            }
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === 'gps') {
+                setUseGpsOrigin(true);
+                if (gpsCoords && mapRef.current) {
+                  mapRef.current.flyTo({ center: [gpsCoords.lng, gpsCoords.lat], zoom: 14, duration: 500 });
+                }
+              } else if (val === 'auto') {
+                applySavedOrigin({ type: 'auto' });
+              } else if (val === 'custom') {
+                setUseGpsOrigin(false);
+                if (savedOrigin.type === 'custom' && mapRef.current) {
+                  mapRef.current.flyTo({ center: [savedOrigin.lng, savedOrigin.lat], zoom: 13.8, duration: 500 });
+                }
+              } else {
+                applySavedOrigin({ type: 'pin', pinKey: val });
+              }
+            }}
             className="flex-1 min-w-0 bg-transparent font-semibold text-slate-800 text-xs focus:outline-none truncate"
           >
             {gpsCoords && <option value="gps">My Live GPS Location</option>}
-            {activeOrigin.key === 'center' && <option value="center">{city.name} Center</option>}
-            {pins.map((p) => (
-              <option key={p.key} value={p.key}>
-                {p.name}
-              </option>
-            ))}
+            <option value="auto">Auto ({autoBaseOrigin.name})</option>
+            {savedOrigin.type === 'custom' && (
+              <option value="custom">Area: {savedOrigin.name}</option>
+            )}
+            {hotelPins.length > 0 && (
+              <optgroup label="Hotels & Stays">
+                {hotelPins.map((p) => (
+                  <option key={p.key} value={p.key}>
+                    {p.name}
+                    {p.isUserHotel ? ' (My Stay)' : ''}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {planPins.length > 0 && (
+              <optgroup label="Saved Places">
+                {planPins.map((p) => (
+                  <option key={p.key} value={p.key}>
+                    {p.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {checkInPins.length > 0 && (
+              <optgroup label="Check-Ins">
+                {checkInPins.map((p) => (
+                  <option key={p.key} value={p.key}>
+                    {p.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
+          <div className="flex items-center gap-1 shrink-0">
+            {(savedOrigin.type !== 'auto' || useGpsOrigin) && (
+              <button
+                type="button"
+                onClick={() => applySavedOrigin({ type: 'auto' })}
+                title={`Reset starting location to ${autoBaseOrigin.name}`}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:border-teal-600 text-[11px] font-semibold text-slate-600 hover:text-teal-700 transition"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Reset
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setStartAreaModalOpen(true)}
+              title="Choose a hotel, GPS, or custom area as your default starting location"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 border border-teal-200 text-[11px] font-semibold text-teal-700 transition"
+            >
+              <Crosshair className="w-3 h-3" />
+              Area
+            </button>
+          </div>
         </div>
       )}
 
@@ -1052,7 +1284,7 @@ export function CityMapView({
         <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-2xs">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <span
                   className="w-2.5 h-2.5 rounded-full inline-block shrink-0"
                   style={{
@@ -1071,32 +1303,51 @@ export function CityMapView({
                       : 'Here Now'
                     : selectedPin.kind}
                 </span>
-                {straightMeters !== null && !directionsOpen && (
-                  <span className="text-[11px] font-semibold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-full">
-                    {formatShortDistance(straightMeters)} away
+                {activeOrigin.key === selectedPin.key ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-full">
+                    <Crosshair className="w-3 h-3" />
+                    Start
                   </span>
+                ) : (
+                  straightMeters !== null &&
+                  !directionsOpen && (
+                    <span className="text-[11px] font-semibold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-full">
+                      {formatShortDistance(straightMeters)} away
+                    </span>
+                  )
                 )}
               </div>
               <h3 className="text-sm font-bold text-slate-900 mt-0.5">{selectedPin.name}</h3>
               <p className="text-xs text-slate-600">{selectedPin.subtitle}</p>
             </div>
 
-            {activeOrigin.key !== selectedPin.key && !navigating && (
-              <button
-                type="button"
-                onClick={() => {
-                  setDirectionsOpen((v) => !v);
-                  setShowSteps(true);
-                }}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold shrink-0 transition ${
-                  directionsOpen
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-teal-700 hover:bg-teal-800 text-white'
-                }`}
-              >
-                <Navigation className="w-3.5 h-3.5" />
-                {directionsOpen ? 'Hide Route' : 'Directions'}
-              </button>
+            {!navigating && activeOrigin.key !== selectedPin.key && (
+              <div className="flex flex-col items-end gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDirectionsOpen((v) => !v);
+                    setShowSteps(true);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition ${
+                    directionsOpen
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-teal-700 hover:bg-teal-800 text-white'
+                  }`}
+                >
+                  <Navigation className="w-3.5 h-3.5" />
+                  {directionsOpen ? 'Hide Route' : 'Directions'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applySavedOrigin({ type: 'pin', pinKey: selectedPin.key }, false)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:underline"
+                  title={`Use ${selectedPin.name} as your default starting point in ${city.name}`}
+                >
+                  <Crosshair className="w-3 h-3" />
+                  Set as Start
+                </button>
+              </div>
             )}
           </div>
 
@@ -1330,6 +1581,29 @@ export function CityMapView({
           onSave={onSaveCheckIn}
           onMarkLeft={onMarkCheckInLeft}
           onClear={onClearCheckIn}
+        />
+      )}
+      {/* Default Starting Location / Custom Area Modal */}
+      {startAreaModalOpen && (
+        <SetStartAreaModal
+          city={city}
+          autoLabel={autoBaseOrigin.name}
+          currentSavedOrigin={savedOrigin}
+          hotelPins={hotelPins.map((p) => ({
+            key: p.key,
+            name: p.name,
+            isUserHotel: p.isUserHotel
+          }))}
+          mapCenter={
+            mapRef.current
+              ? (() => {
+                  const c = mapRef.current.getCenter();
+                  return { lat: c.lat, lng: c.lng };
+                })()
+              : null
+          }
+          onClose={() => setStartAreaModalOpen(false)}
+          onSelectOrigin={(next) => applySavedOrigin(next)}
         />
       )}
     </div>
