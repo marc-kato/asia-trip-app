@@ -9,25 +9,12 @@ import type { ItineraryItem } from '../data/types';
 export const CUSTOM_SORT_BASE = 100000;
 
 /**
- * Parses a human time label ("8:00 AM", "4:30 PM", "14:00", "Morning", "Afternoon",
- * "Daytime", "Sunset", "All Day", "Flexible", etc.) into tenths of a minute from midnight
- * (0 to 14400) so exact times and fuzzy times interleave naturally.
- *
- * Examples:
- * - "All Day"     -> 0     (top of day)
- * - "8:00 AM"     -> 4800  (8:00 AM)
- * - "Morning"     -> 5400  (9:00 AM — naturally sits between 8:00 AM and 10:00 AM)
- * - "10:00 AM"    -> 6000  (10:00 AM)
- * - "Daytime"     -> 7500  (12:30 PM)
- * - "Afternoon"   -> 8400  (2:00 PM)
- * - "4:30 PM"     -> 9900  (4:30 PM)
- * - "Evening"     -> 11400 (7:00 PM)
- * - "Night"       -> 12600 (9:00 PM)
- * - "Flexible"/"" -> 14400 (bottom of day)
+ * Parses a human time label into tenths of a minute from midnight (0..14390),
+ * or returns `null` if the label is empty, flexible/TBD, or contains no recognizable time.
  */
-export function parseTimeSlot(timeLabel: string | null | undefined): number {
+export function tryParseTimeSlot(timeLabel: string | null | undefined): number | null {
   const raw = (timeLabel ?? '').trim().toLowerCase();
-  if (!raw) return 14400;
+  if (!raw) return null;
 
   if (/\ball\s*day\b/.test(raw)) return 0;
 
@@ -61,6 +48,34 @@ export function parseTimeSlot(timeLabel: string | null | undefined): number {
   if (/\b(evening|dinner)\b/.test(raw)) return 11400; // 7:00 PM
   if (/\b(late\s*night|midnight)\b/.test(raw)) return 13200; // 10:00 PM
   if (/\b(night|drinks|bars)\b/.test(raw)) return 12600; // 9:00 PM
+
+  return null;
+}
+
+/**
+ * Parses a human time label ("8:00 AM", "4:30 PM", "14:00", "Morning", "Afternoon",
+ * "Daytime", "Sunset", "All Day", "Flexible", etc.) into tenths of a minute from midnight
+ * (0 to 14400) so exact times and fuzzy times interleave naturally.
+ *
+ * Examples:
+ * - "All Day"     -> 0     (top of day)
+ * - "8:00 AM"     -> 4800  (8:00 AM)
+ * - "Morning"     -> 5400  (9:00 AM — naturally sits between 8:00 AM and 10:00 AM)
+ * - "10:00 AM"    -> 6000  (10:00 AM)
+ * - "Daytime"     -> 7500  (12:30 PM)
+ * - "Afternoon"   -> 8400  (2:00 PM)
+ * - "4:30 PM"     -> 9900  (4:30 PM)
+ * - "Evening"     -> 11400 (7:00 PM)
+ * - "Night"       -> 12600 (9:00 PM)
+ * - "Flexible"/"" -> 14400 (bottom of day)
+ */
+export function parseTimeSlot(timeLabel: string | null | undefined): number {
+  const raw = (timeLabel ?? '').trim().toLowerCase();
+  if (!raw) return 14400;
+
+  const parsed = tryParseTimeSlot(raw);
+  if (parsed !== null) return parsed;
+
   if (/\b(flexible|tbd|anytime)\b/.test(raw)) return 14400;
 
   return 14000;

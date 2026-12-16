@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Building2, CalendarDays, Car, ChevronRight, Pencil, Plane, Plus, Ship, Sparkles } from 'lucide-react';
 import type { City, Flight, ItineraryItem, Stay, TransitMode, TravelDay, Traveler } from '../data/types';
 import { compareItineraryItems } from '../lib/itinerarySort';
-import { resolveTransitMode } from '../lib/transitMode';
+import { resolveDayTransitModes } from '../lib/transitMode';
 
 export interface OpenTravelDayRequest {
   dateIso: string;
@@ -240,18 +240,13 @@ export function TripOverviewView({
       // 3. Destination / overnight city at the end if not already added
       pushCity(city);
 
-      // Collect unique transport modes for this day (flights + custom travel day icon + transit plans, max 2 for calendar clarity)
-      const transitModes: TransitMode[] = [];
-      const pushMode = (m: TransitMode | null) => {
-        if (m && !transitModes.includes(m)) {
-          transitModes.push(m);
-        }
-      };
-      if (dayFlights.length > 0 || inFlightFlights.length > 0) pushMode('plane');
-      if (travelDay?.icon) pushMode(travelDay.icon);
-      for (const p of dayPlans) {
-        pushMode(resolveTransitMode(p));
-      }
+      // Collect unique transport modes for this day in chronological order (max 2 for calendar clarity)
+      const transitModes = resolveDayTransitModes({
+        dayFlights,
+        inFlightFlights,
+        dayPlans,
+        travelDayIcon: travelDay?.icon ?? null
+      });
 
       return {
         iso,
@@ -260,7 +255,7 @@ export function TripOverviewView({
         dayCities: orderedCities,
         dayFlights,
         inFlightFlights,
-        transitModes: transitModes.slice(0, 2),
+        transitModes,
         shownStays,
         dayPlans
       };
