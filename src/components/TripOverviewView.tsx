@@ -730,6 +730,16 @@ export function TripOverviewView({
                     )}
                   </div>
 
+                  {/* Hotel that night (pinned at top of day card under the city header) */}
+                  {shownStays.length > 0 && (
+                    <div className="flex items-center gap-1 text-[11px] text-slate-600">
+                      <Building2 className="w-3 h-3 text-teal-700 shrink-0" />
+                      <span className="truncate font-medium">
+                        {shownStays.map((s) => s.name).join(' · ')}
+                      </span>
+                    </div>
+                  )}
+
                   {/* Custom Travel Day Subtitle / Notes (non-city day) */}
                   {isNonCityDay && travelDay?.notes && (
                     <p className="text-[11px] text-slate-600 leading-snug">{travelDay.notes}</p>
@@ -985,16 +995,6 @@ export function TripOverviewView({
                     !(isNonCityDay && travelDay?.notes) && (
                       <div className="text-[11px] text-slate-400 italic">Open / travel day</div>
                     )
-                  )}
-
-                  {/* Hotel that night (fixed summary line at bottom of day card) */}
-                  {shownStays.length > 0 && (
-                    <div className="flex items-center gap-1 text-[11px] text-slate-500 pt-0.5">
-                      <Building2 className="w-3 h-3 text-teal-700 shrink-0" />
-                      <span className="truncate font-medium">
-                        {shownStays.map((s) => s.name).join(' · ')}
-                      </span>
-                    </div>
                   )}
                 </div>
               </div>
