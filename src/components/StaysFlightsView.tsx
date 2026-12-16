@@ -1051,29 +1051,13 @@ export function StaysFlightsView({
       {/* All-Trip Lodging Chain Strip */}
       {showAllTrip && sectionTab !== 'flights' && cities.length > 0 && focusTraveler && (
         <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5 shadow-2xs">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                {focusTraveler.display_name}'s Lodging Coverage
-              </div>
-              <div className="text-sm font-bold text-slate-900 mt-0.5">
-                {focusTotalNights} {focusTotalNights === 1 ? 'night' : 'nights'} ·{' '}
-                {coveredCityIds.size}/{cities.length} cities
-              </div>
+          <div className="min-w-0">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              {focusTraveler.display_name}'s Lodging Coverage
             </div>
-            <span
-              className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border shrink-0 ${
-                coveredCityIds.size >= cities.length
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : 'bg-amber-50 text-amber-800 border-amber-200'
-              }`}
-            >
-              {coveredCityIds.size >= cities.length
-                ? 'All cities covered'
-                : `${cities.length - coveredCityIds.size} ${
-                    cities.length - coveredCityIds.size === 1 ? 'city gap' : 'city gaps'
-                  }`}
-            </span>
+            <div className="text-sm font-bold text-slate-900 mt-0.5">
+              {focusTotalNights} {focusTotalNights === 1 ? 'night' : 'nights'}
+            </div>
           </div>
 
           <div className="flex gap-1.5 overflow-x-auto pb-0.5">
