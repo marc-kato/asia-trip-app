@@ -239,15 +239,15 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
     <div className="space-y-5 pb-20">
       {/* Hotels / Stays Section */}
       <section className="space-y-2.5">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-            <Building2 className="w-4 h-4 text-teal-700" />
+            <Building2 className="w-4 h-4 text-teal-700 shrink-0" />
             {city.name} Hotels &amp; Stays
           </h2>
           <button
             type="button"
             onClick={openAddStay}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-900"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold shrink-0 transition"
           >
             <Plus className="w-3.5 h-3.5" />
             Add Stay
@@ -329,10 +329,10 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
       <section className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-            <Plane className="w-4 h-4 text-teal-700" />
+            <Plane className="w-4 h-4 text-teal-700 shrink-0" />
             Group Flights &amp; Seats
           </h2>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-medium">
               <Luggage className="w-3 h-3" />
               7 kg limit
@@ -340,7 +340,7 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
             <button
               type="button"
               onClick={openAddFlight}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-900"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold shrink-0 transition"
             >
               <Plus className="w-3.5 h-3.5" />
               Add
