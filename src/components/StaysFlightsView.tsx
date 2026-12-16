@@ -208,7 +208,6 @@ export function StaysFlightsView({
   const [scopeMode, setScopeMode] = useState<'mine' | 'everyone'>('everyone');
   const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
   const [expandedSeatFlightIds, setExpandedSeatFlightIds] = useState<Record<number, boolean>>({});
-  const [expandedUnassignedCityIds, setExpandedUnassignedCityIds] = useState<Record<number, boolean>>({});
   const [copiedId, setCopiedId] = useState<number | null>(null);
 
   // Stay editor modal state
@@ -1130,10 +1129,6 @@ export function StaysFlightsView({
                     return bFocus - aFocus;
                   });
 
-            const assignedIds = new Set(allCityStays.flatMap((s) => s.traveler_ids));
-            const unassigned = travelers.filter((t) => !assignedIds.has(t.id));
-            const unassignedExpanded = Boolean(expandedUnassignedCityIds[c.id]);
-
             return (
               <div key={c.id} className="space-y-2.5">
                 {staysToRender.length === 0 ? (
@@ -1173,48 +1168,6 @@ export function StaysFlightsView({
                   </div>
                 ) : (
                   staysToRender.map((stay) => renderStayCard(stay, focusCityStay, showAllTrip))
-                )}
-
-                {/* Unassigned travelers summary (single-city Everyone mode) */}
-                {!showAllTrip && !isFilteringToSinglePerson && allCityStays.length > 0 && unassigned.length > 0 && (
-                  <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedUnassignedCityIds((prev) => ({
-                          ...prev,
-                          [c.id]: !prev[c.id]
-                        }))
-                      }
-                      className="w-full flex items-center justify-between gap-2 text-left"
-                    >
-                      <span className="text-slate-600">
-                        <strong className="text-slate-900">
-                          {assignedIds.size}/{travelers.length}
-                        </strong>{' '}
-                        travelers assigned in {c.name}
-                      </span>
-                      <span className="font-semibold text-teal-700 shrink-0">
-                        {unassignedExpanded ? 'Hide' : `${unassigned.length} unassigned`}
-                      </span>
-                    </button>
-                    {unassignedExpanded && (
-                      <div className="flex flex-wrap gap-1.5 pt-2 mt-2 border-t border-slate-100">
-                        {unassigned.map((t) => (
-                          <span
-                            key={t.id}
-                            className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-full bg-slate-50 border border-slate-200 text-slate-600 font-medium"
-                          >
-                            <span
-                              className="w-2 h-2 rounded-full shrink-0"
-                              style={{ backgroundColor: t.color }}
-                            />
-                            {t.display_name}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
                 )}
               </div>
             );
