@@ -18,6 +18,7 @@ import {
   addCity,
   addItineraryItem,
   addShoppingItem,
+  batchUpdateDayEntrySortOrder,
   batchUpdateItinerarySortOrder,
   clearCheckIn,
   deleteCity,
@@ -45,6 +46,7 @@ import {
   type SaveTicketInput,
   type UpsertCheckInInput
 } from './lib/tripService';
+import type { DayEntrySortUpdate } from './lib/itinerarySort';
 import type { TripData } from './data/fallbackSeed';
 import type { City, DocItem, ItineraryItem, TransitMode, TravelDay, TravelerRole } from './data/types';
 import { AuthGate } from './components/AuthGate';
@@ -325,6 +327,17 @@ export default function App() {
   async function handleReorderItinerary(updates: Array<{ id: number; sort_order: number }>) {
     if (!tripData || updates.length === 0) return;
     const { nextData, queued } = await batchUpdateItinerarySortOrder(updates, tripData, useRemote);
+    setTripData(nextData);
+    if (queued) setPendingCount((c) => c + 1);
+  }
+
+  async function handleReorderDayEntries(updates: DayEntrySortUpdate[]) {
+    if (!tripData || updates.length === 0) return;
+    const { nextData, queued, error } = await batchUpdateDayEntrySortOrder(updates, tripData, useRemote);
+    if (error) {
+      window.alert(error);
+      return;
+    }
     setTripData(nextData);
     if (queued) setPendingCount((c) => c + 1);
   }
@@ -697,6 +710,7 @@ export default function App() {
                 setTravelDayModalOpen(true);
               }}
               onOpenTravelDay={handleOpenTravelDay}
+              onReorderDayEntries={handleReorderDayEntries}
             />
           ) : (
             <ItineraryView

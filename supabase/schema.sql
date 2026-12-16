@@ -150,6 +150,8 @@ create index if not exists check_ins_city_id_idx on public.check_ins (city_id);
 create table if not exists public.travel_days (
   id bigint generated always as identity primary key,
   day_date date not null unique,
+  time_label text,
+  sort_order integer not null default 0,
   title text not null,
   notes text,
   icon text check (icon is null or icon in ('plane', 'car', 'train', 'boat')),

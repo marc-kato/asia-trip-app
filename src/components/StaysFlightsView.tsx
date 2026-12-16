@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Building2, Check, Copy, ExternalLink, Luggage, Pencil, Plane, Plus, Trash2, X } from 'lucide-react';
 import type { City, Flight, FlightSeat, Stay, Traveler } from '../data/types';
+import { compareFlights } from '../lib/itinerarySort';
 import type { NewFlightInput, NewStayInput } from '../lib/tripService';
 import type { PlaceResult } from '../lib/placeSearch';
 import { PlaceSearchBox } from './PlaceSearchBox';
@@ -45,6 +46,7 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
 
   const travelerById = new Map(travelers.map((t) => [t.id, t]));
   const cityStays = stays.filter((s) => s.city_id === city.id);
+  const sortedFlights = [...flights].sort(compareFlights);
 
   function openAddFlight() {
     setEditingFlight(null);
@@ -81,18 +83,23 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
     const cleanedSeats = fSeats
       .map((s) => ({ name: s.name.trim(), seat: s.seat.trim() || 'TBD' }))
       .filter((s) => s.name.length > 0);
+    const nextDepart = fDepart.trim() || fDate;
+    const timingChanged =
+      !editingFlight ||
+      editingFlight.flight_date !== fDate ||
+      editingFlight.depart_label.trim() !== nextDepart;
     await onSaveFlight(
       {
         route: fRoute.trim(),
         flight_date: fDate,
         airline: fAirline.trim(),
         flight_no: fNo.trim() || null,
-        depart_label: fDepart.trim() || fDate,
+        depart_label: nextDepart,
         arrive_label: fArrive.trim() || 'TBD',
         seats: cleanedSeats,
         baggage_note: fBaggage.trim() || null,
         notes: fNotes.trim() || null,
-        sort_order: editingFlight?.sort_order ?? flights.length + 1
+        sort_order: timingChanged ? 0 : editingFlight.sort_order
       },
       editingFlight?.id ?? null
     );
@@ -285,7 +292,7 @@ export function StaysFlightsView({ city, stays, flights, travelers, onSaveStay, 
           </div>
         </div>
 
-        {flights.map((f) => (
+        {sortedFlights.map((f) => (
           <article key={f.id} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2 shadow-2xs">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900">{f.route}</h3>

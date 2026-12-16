@@ -1,8 +1,10 @@
-import type { Flight, ItineraryItem, TransitMode } from '../data/types';
-import { getEffectiveSortSlot, isCustomSorted, tryParseTimeSlot } from './itinerarySort';
+import type { Flight, ItineraryItem, TransitMode, TravelDay } from '../data/types';
+import {
+  getDayEntryEffectiveSortSlot,
+  getTravelDayEffectiveSortSlot,
+  type DayEntry
+} from './itinerarySort';
 
-const UNTIMED_PLAN_SLOT = 7200; // 12:00 PM — sits before afternoon/evening/late-night flights and after morning flights
-const UNTIMED_FLIGHT_SLOT = 7500; // 12:30 PM — fallback if a flight depart_label has no parseable time
 const MAX_CALENDAR_TRANSIT_MODES = 2;
 
 /**
@@ -42,19 +44,18 @@ export function resolveTransitMode(item: ItineraryItem): TransitMode | null {
 }
 
 /**
- * Returns up to 2 unique transport icons for a calendar day, ordered chronologically
- * across overnight in-flight legs, transit plans, departing flights, and custom travel day icons.
+ * Returns up to 2 unique transport icons for a calendar day, ordered to match
+ * the exact order shown on the All Trip day card (overnight in-flight legs first,
+ * followed by the sorted unified day entries and any non-city header travel day icon).
  */
 export function resolveDayTransitModes({
-  dayFlights,
   inFlightFlights,
-  dayPlans,
-  travelDayIcon
+  dayEntries,
+  headerTravelDay
 }: {
-  dayFlights: Flight[];
   inFlightFlights: Flight[];
-  dayPlans: ItineraryItem[];
-  travelDayIcon: TransitMode | null;
+  dayEntries: DayEntry[];
+  headerTravelDay: TravelDay | null;
 }): TransitMode[] {
   const events: Array<{ mode: TransitMode; slot: number; order: number }> = [];
   let seq = 0;
@@ -64,35 +65,32 @@ export function resolveDayTransitModes({
     events.push({ mode: 'plane', slot: -1, order: seq++ });
   }
 
-  // Transit itinerary plans (dayPlans is already sorted chronologically).
-  let prevTransitPlanSlot = 0;
-  for (const plan of dayPlans) {
-    const mode = resolveTransitMode(plan);
+  // Unified day entries are already sorted by compareDayEntries (respecting both time & custom Reorder).
+  for (const entry of dayEntries) {
+    let mode: TransitMode | null = null;
+    if (entry.kind === 'flight') {
+      mode = 'plane';
+    } else if (entry.kind === 'travel_day') {
+      mode = entry.travelDay.icon;
+    } else {
+      mode = resolveTransitMode(entry.item);
+    }
     if (!mode) continue;
 
-    let slot: number;
-    if (isCustomSorted(plan)) {
-      slot = getEffectiveSortSlot(plan);
-    } else {
-      const parsed = tryParseTimeSlot(plan.time_label);
-      slot = parsed === null ? Math.max(UNTIMED_PLAN_SLOT, prevTransitPlanSlot + 1) : parsed;
-    }
-
-    prevTransitPlanSlot = slot;
-    events.push({ mode, slot, order: seq++ });
+    events.push({
+      mode,
+      slot: getDayEntryEffectiveSortSlot(entry),
+      order: seq++
+    });
   }
 
-  // Flights departing on this day, ordered by their parsed departure time.
-  for (const flight of dayFlights) {
-    const parsed = tryParseTimeSlot(flight.depart_label);
-    const slot = parsed === null ? UNTIMED_FLIGHT_SLOT : parsed;
-    events.push({ mode: 'plane', slot, order: seq++ });
-  }
-
-  // Custom Travel Day card icon (only if that mode isn't already represented by a flight or plan,
-  // so a default 'plane' icon on a travel day card doesn't override a flight's actual departure time).
-  if (travelDayIcon && !events.some((e) => e.mode === travelDayIcon)) {
-    events.push({ mode: travelDayIcon, slot: UNTIMED_PLAN_SLOT, order: seq++ });
+  // Non-city Travel Day card header icon (only when not already included in dayEntries or represented).
+  if (headerTravelDay?.icon && !events.some((e) => e.mode === headerTravelDay.icon)) {
+    events.push({
+      mode: headerTravelDay.icon,
+      slot: getTravelDayEffectiveSortSlot(headerTravelDay),
+      order: seq++
+    });
   }
 
   events.sort((a, b) => a.slot - b.slot || a.order - b.order);

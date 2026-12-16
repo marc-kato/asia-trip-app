@@ -1,7 +1,30 @@
 import { useMemo, useState } from 'react';
-import { Building2, CalendarDays, Car, ChevronRight, Pencil, Plane, Plus, Ship, Sparkles, TrainFront } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Building2,
+  CalendarDays,
+  Car,
+  ChevronRight,
+  Pencil,
+  Plane,
+  Plus,
+  RotateCcw,
+  Ship,
+  Sparkles,
+  TrainFront
+} from 'lucide-react';
 import type { City, Flight, ItineraryItem, Stay, TransitMode, TravelDay, Traveler } from '../data/types';
-import { compareItineraryItems } from '../lib/itinerarySort';
+import {
+  compareDayEntries,
+  compareItineraryItems,
+  computeReorderedDayEntryUpdates,
+  extractShortTimeLabel,
+  isDayEntryCustomSorted,
+  type DayEntry,
+  type DayEntrySortUpdate
+} from '../lib/itinerarySort';
 import { resolveDayTransitModes } from '../lib/transitMode';
 
 export interface OpenTravelDayRequest {
@@ -26,6 +49,7 @@ interface TripOverviewViewProps {
   onOpenFlights: () => void;
   onAddTravelDay: (suggestedDate: string) => void;
   onOpenTravelDay: (req: OpenTravelDayRequest) => void;
+  onReorderDayEntries: (updates: DayEntrySortUpdate[]) => Promise<void>;
 }
 
 interface CityAccent {
@@ -95,6 +119,38 @@ function formatDayParts(iso: string): { weekday: string; monthDay: string; dayNu
   };
 }
 
+function getTravelDayIcon(icon: TransitMode | null) {
+  if (icon === 'plane') return Plane;
+  if (icon === 'car') return Car;
+  if (icon === 'train') return TrainFront;
+  if (icon === 'boat') return Ship;
+  return CalendarDays;
+}
+
+type RenderSegment =
+  | { kind: 'flight'; flight: Flight }
+  | { kind: 'travel_day'; travelDay: TravelDay }
+  | { kind: 'plans'; plans: ItineraryItem[] };
+
+function groupEntriesForDisplay(entries: DayEntry[]): RenderSegment[] {
+  const segments: RenderSegment[] = [];
+  for (const entry of entries) {
+    if (entry.kind === 'plan') {
+      const last = segments[segments.length - 1];
+      if (last && last.kind === 'plans') {
+        last.plans.push(entry.item);
+      } else {
+        segments.push({ kind: 'plans', plans: [entry.item] });
+      }
+    } else if (entry.kind === 'flight') {
+      segments.push({ kind: 'flight', flight: entry.flight });
+    } else {
+      segments.push({ kind: 'travel_day', travelDay: entry.travelDay });
+    }
+  }
+  return segments;
+}
+
 export function TripOverviewView({
   cities,
   stays,
@@ -109,10 +165,12 @@ export function TripOverviewView({
   onEditPlan,
   onOpenFlights,
   onAddTravelDay,
-  onOpenTravelDay
+  onOpenTravelDay,
+  onReorderDayEntries
 }: TripOverviewViewProps) {
   const [scopeMode, setScopeMode] = useState<'mine' | 'everyone'>('mine');
   const [showCalendar, setShowCalendar] = useState(true);
+  const [reorderMode, setReorderMode] = useState(false);
 
   const cityById = useMemo(() => new Map(cities.map((c) => [c.id, c])), [cities]);
   const travelerName = travelers.find((t) => t.id === currentTravelerId)?.display_name ?? 'You';
@@ -210,6 +268,26 @@ export function TripOverviewView({
         .filter((it) => (scopeMode === 'everyone' ? true : matchesCurrentTraveler(it)))
         .sort(compareItineraryItems);
 
+      const targetCityId =
+        city?.id ??
+        dayPlans.find((p) => p.city_id !== null)?.city_id ??
+        shownStays[0]?.city_id ??
+        null;
+      const isNonCityDay = targetCityId === null;
+
+      // Build unified, chronologically-sorted & user-reorderable entries for this day
+      const dayEntries: DayEntry[] = [];
+      for (const f of dayFlights) {
+        dayEntries.push({ kind: 'flight', id: f.id, flight: f });
+      }
+      if (!isNonCityDay && travelDay) {
+        dayEntries.push({ kind: 'travel_day', id: travelDay.id, travelDay });
+      }
+      for (const p of dayPlans) {
+        dayEntries.push({ kind: 'plan', id: p.id, item: p });
+      }
+      dayEntries.sort(compareDayEntries);
+
       // Build ordered city transition chain for multi-city days (e.g., "Macau → Hong Kong")
       const orderedCities: City[] = [];
       const seenCityIds = new Set<number>();
@@ -240,21 +318,23 @@ export function TripOverviewView({
       // 3. Destination / overnight city at the end if not already added
       pushCity(city);
 
-      // Collect unique transport modes for this day in chronological order (max 2 for calendar clarity)
+      // Collect unique transport modes in the exact order shown on this day card (max 2 for calendar clarity)
       const transitModes = resolveDayTransitModes({
-        dayFlights,
         inFlightFlights,
-        dayPlans,
-        travelDayIcon: travelDay?.icon ?? null
+        dayEntries,
+        headerTravelDay: isNonCityDay ? travelDay : null
       });
 
       return {
         iso,
         city,
+        targetCityId,
+        isNonCityDay,
         travelDay,
         dayCities: orderedCities,
         dayFlights,
         inFlightFlights,
+        dayEntries,
         transitModes,
         shownStays,
         dayPlans
@@ -310,7 +390,7 @@ export function TripOverviewView({
     <div className="space-y-3 pb-24 min-w-0 max-w-full">
       {/* Header & Controls */}
       <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5 shadow-2xs">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
             <h2 className="text-sm font-bold text-slate-900">Whole Trip at a Glance</h2>
             <p className="text-xs text-slate-500">
@@ -319,17 +399,32 @@ export function TripOverviewView({
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             {canEdit && (
-              <button
-                type="button"
-                onClick={() =>
-                  onAddTravelDay(tripDates.length > 0 ? addDaysIso(tripDates[0], -1) : '2027-01-03')
-                }
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 shrink-0 transition"
-                title="Add a custom non-city travel day card"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Day
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setReorderMode((v) => !v)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-semibold shrink-0 transition ${
+                    reorderMode
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-teal-600'
+                  }`}
+                  title="Reorder flights, travel highlights, and plans within a day"
+                >
+                  <ArrowUpDown className="w-3.5 h-3.5" />
+                  {reorderMode ? 'Done' : 'Reorder'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAddTravelDay(tripDates.length > 0 ? addDaysIso(tripDates[0], -1) : '2027-01-03')
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 shrink-0 transition"
+                  title="Add a custom travel day card"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Day
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -393,6 +488,12 @@ export function TripOverviewView({
           )}
         </div>
       </div>
+
+      {reorderMode && canEdit && (
+        <div className="bg-teal-50 border border-teal-200 rounded-xl px-3 py-2 text-xs text-teal-800">
+          Tap <strong>↑</strong> or <strong>↓</strong> on any item to adjust its order in the day (updates mini-calendar icons too). Saves for everyone.
+        </div>
+      )}
 
       {/* Compact 3-Week Mini Calendar Strip (Tap any date to jump) */}
       {showCalendar && calendarCells.length > 0 && (
@@ -485,7 +586,18 @@ export function TripOverviewView({
       {/* Compact Day-by-Day Full Trip Timeline */}
       <div className="space-y-2">
         {daySummaries.map(
-          ({ iso, city, travelDay, dayCities, dayFlights, inFlightFlights, shownStays, dayPlans }) => {
+          ({
+            iso,
+            city,
+            targetCityId,
+            isNonCityDay,
+            travelDay,
+            dayCities,
+            dayFlights,
+            inFlightFlights,
+            dayEntries,
+            shownStays
+          }) => {
             const { weekday, monthDay } = formatDayParts(iso);
             const isMultiCityCard = dayCities.length >= 2;
             const cardFromDot = isMultiCityCard ? getCityStyle(dayCities[0].slug).dot : null;
@@ -494,11 +606,7 @@ export function TripOverviewView({
               : null;
             const cardSingleDot = getCityStyle(city?.slug).dot;
             const isToday = iso === todayIso;
-            const targetCityId =
-              city?.id ??
-              dayPlans.find((p) => p.city_id !== null)?.city_id ??
-              shownStays[0]?.city_id ??
-              null;
+            const hasCustomOrder = dayEntries.some(isDayEntryCustomSorted);
 
             const defaultTravelLabel =
               dayFlights.length > 0
@@ -518,7 +626,7 @@ export function TripOverviewView({
                     ? travelDay.title
                     : defaultTravelLabel;
 
-            const isNonCityDay = targetCityId === null;
+            const segments = groupEntriesForDisplay(dayEntries);
 
             return (
               <div
@@ -565,10 +673,12 @@ export function TripOverviewView({
                       <button
                         type="button"
                         onClick={() => onOpenCity(targetCityId)}
-                        className="w-full flex items-center justify-between gap-2 min-w-0 text-xs font-bold text-slate-900 hover:text-teal-700 transition"
+                        className="flex-1 flex items-center justify-between gap-2 min-w-0 text-xs font-bold text-slate-900 hover:text-teal-700 transition"
                       >
                         <span className="truncate">{headerCityLabel}</span>
-                        <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        {!(reorderMode && canEdit && dayEntries.length > 1 && hasCustomOrder) && (
+                          <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        )}
                       </button>
                     ) : canEdit ? (
                       <button
@@ -582,7 +692,7 @@ export function TripOverviewView({
                           })
                         }
                         title={`Edit or manage ${monthDay}`}
-                        className="w-full flex items-center justify-between gap-2 min-w-0 text-xs font-bold text-slate-800 hover:text-teal-700 transition"
+                        className="flex-1 flex items-center justify-between gap-2 min-w-0 text-xs font-bold text-slate-800 hover:text-teal-700 transition"
                       >
                         <span className="truncate flex items-center gap-1.5">
                           <span className="truncate">{headerCityLabel}</span>
@@ -592,95 +702,37 @@ export function TripOverviewView({
                             </span>
                           )}
                         </span>
-                        <Pencil className="w-3 h-3 text-slate-400 shrink-0" />
+                        {!(reorderMode && dayEntries.length > 1 && hasCustomOrder) && (
+                          <Pencil className="w-3 h-3 text-slate-400 shrink-0" />
+                        )}
                       </button>
                     ) : (
                       <span className="text-xs font-bold text-slate-700 truncate">
                         {headerCityLabel}
                       </span>
                     )}
+
+                    {reorderMode && canEdit && dayEntries.length > 1 && hasCustomOrder && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const resets: DayEntrySortUpdate[] = dayEntries
+                            .filter(isDayEntryCustomSorted)
+                            .map((entry) => ({ kind: entry.kind, id: entry.id, sort_order: 0 }));
+                          void onReorderDayEntries(resets);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[10px] font-semibold text-slate-600 hover:text-teal-700 hover:border-teal-600 shrink-0 transition"
+                        title="Snap this day back to chronological time order"
+                      >
+                        <RotateCcw className="w-2.5 h-2.5" />
+                        Sort by Time
+                      </button>
+                    )}
                   </div>
 
                   {/* Custom Travel Day Subtitle / Notes (non-city day) */}
                   {isNonCityDay && travelDay?.notes && (
                     <p className="text-[11px] text-slate-600 leading-snug">{travelDay.notes}</p>
-                  )}
-
-                  {/* Custom Travel Day Highlight on City-Overlapping Days (e.g., Jan 21 Car Rental under Bangkok) */}
-                  {!isNonCityDay && travelDay && (() => {
-                    const TravelDayIcon =
-                      travelDay.icon === 'plane'
-                        ? Plane
-                        : travelDay.icon === 'car'
-                          ? Car
-                          : travelDay.icon === 'train'
-                            ? TrainFront
-                            : travelDay.icon === 'boat'
-                              ? Ship
-                              : CalendarDays;
-                    const inner = (
-                      <>
-                        <div className="flex items-center justify-between gap-2 min-w-0">
-                          <span className="inline-flex items-center gap-1.5 min-w-0 text-[11px] font-semibold text-teal-800">
-                            <TravelDayIcon className="w-3 h-3 shrink-0 text-teal-700" />
-                            <span className="truncate">{travelDay.title}</span>
-                            {travelDay.scope === 'individual' && (
-                              <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold shrink-0">
-                                Personal
-                              </span>
-                            )}
-                          </span>
-                          {canEdit && <Pencil className="w-3 h-3 text-teal-700/70 shrink-0" />}
-                        </div>
-                        {travelDay.notes && (
-                          <p className="text-[11px] text-slate-600 leading-snug mt-0.5 text-left">
-                            {travelDay.notes}
-                          </p>
-                        )}
-                      </>
-                    );
-
-                    return canEdit ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenTravelDay({
-                            dateIso: iso,
-                            travelDay,
-                            suggestedTitle: travelDay.title,
-                            suggestedIcon: travelDay.icon
-                          })
-                        }
-                        title={`Edit or remove "${travelDay.title}"`}
-                        className="w-full text-left rounded-xl bg-teal-50/70 hover:bg-teal-50 border border-teal-200/80 px-2.5 py-1.5 transition"
-                      >
-                        {inner}
-                      </button>
-                    ) : (
-                      <div className="w-full rounded-xl bg-teal-50/70 border border-teal-200/80 px-2.5 py-1.5">
-                        {inner}
-                      </div>
-                    );
-                  })()}
-
-                  {/* Departing flights on this day */}
-                  {dayFlights.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
-                      {dayFlights.map((f) => (
-                        <button
-                          key={f.id}
-                          type="button"
-                          onClick={onOpenFlights}
-                          title="View or edit flight in Stays & Flights"
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-semibold transition max-w-full"
-                        >
-                          <Plane className="w-3 h-3 shrink-0" />
-                          <span className="truncate">
-                            {f.route} {f.flight_no ? `(${f.flight_no})` : ''}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
                   )}
 
                   {/* Overnight / Date-Line in-flight badge on intermediate days */}
@@ -703,71 +755,246 @@ export function TripOverviewView({
                     </div>
                   )}
 
-                  {/* Hotel that night */}
+                  {/* Unified Chronological / Reorderable Day Entries (Flights, Travel Highlights, Plans) */}
+                  {dayEntries.length > 0 ? (
+                    reorderMode && canEdit ? (
+                      <div className="space-y-1">
+                        {dayEntries.map((entry, idx) => {
+                          let label = '';
+                          let timeHint: string | null = null;
+                          let badge = null;
+
+                          if (entry.kind === 'flight') {
+                            const f = entry.flight;
+                            label = `${f.route}${f.flight_no ? ` (${f.flight_no})` : ''}`;
+                            timeHint = extractShortTimeLabel(f.depart_label);
+                            badge = <Plane className="w-3 h-3 shrink-0 text-indigo-600" />;
+                          } else if (entry.kind === 'travel_day') {
+                            const td = entry.travelDay;
+                            const Icon = getTravelDayIcon(td.icon);
+                            label = td.title;
+                            timeHint = td.time_label ?? null;
+                            badge = <Icon className="w-3 h-3 shrink-0 text-teal-700" />;
+                          } else {
+                            const p = entry.item;
+                            const planCity = p.city_id !== null ? cityById.get(p.city_id) : undefined;
+                            const showCityHint = city && planCity && planCity.id !== city.id;
+                            const showTravelHint = Boolean(city && p.city_id === null);
+                            const prefix = showCityHint
+                              ? `[${planCity.name}] `
+                              : showTravelHint
+                                ? '[Travel] '
+                                : '';
+                            label = `${prefix}${p.title}`;
+                            timeHint = p.time_label;
+                            const dotColor =
+                              p.status === 'confirmed'
+                                ? 'bg-emerald-600'
+                                : p.status === 'tentative'
+                                  ? 'bg-amber-600'
+                                  : 'bg-slate-400';
+                            badge = <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} />;
+                          }
+
+                          const rowTone =
+                            entry.kind === 'flight'
+                              ? 'bg-indigo-50/70 border-indigo-200/80 text-indigo-900'
+                              : entry.kind === 'travel_day'
+                                ? 'bg-teal-50/70 border-teal-200/80 text-teal-900'
+                                : 'bg-slate-50 border-slate-200 text-slate-800';
+
+                          return (
+                            <div
+                              key={`${entry.kind}-${entry.id}`}
+                              className={`flex items-center justify-between gap-2 rounded-xl border px-2 py-1.5 ${rowTone}`}
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                {badge}
+                                <span className="text-[11px] font-semibold truncate">{label}</span>
+                                {timeHint && (
+                                  <span className="text-[10px] font-medium opacity-70 shrink-0">
+                                    · {timeHint}
+                                  </span>
+                                )}
+                              </div>
+                              {dayEntries.length > 1 && (
+                                <div className="inline-flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0}
+                                    onClick={() => {
+                                      const updates = computeReorderedDayEntryUpdates(dayEntries, idx, idx - 1);
+                                      void onReorderDayEntries(updates);
+                                    }}
+                                    aria-label={`Move ${label} up`}
+                                    className="p-1 rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-teal-600 hover:text-teal-700 disabled:opacity-35 transition"
+                                  >
+                                    <ArrowUp className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={idx === dayEntries.length - 1}
+                                    onClick={() => {
+                                      const updates = computeReorderedDayEntryUpdates(dayEntries, idx, idx + 1);
+                                      void onReorderDayEntries(updates);
+                                    }}
+                                    aria-label={`Move ${label} down`}
+                                    className="p-1 rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-teal-600 hover:text-teal-700 disabled:opacity-35 transition"
+                                  >
+                                    <ArrowDown className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {segments.map((seg, segIdx) => {
+                          if (seg.kind === 'flight') {
+                            const f = seg.flight;
+                            const departTime = extractShortTimeLabel(f.depart_label);
+                            return (
+                              <div key={`flight-${f.id}`} className="flex flex-wrap gap-1">
+                                <button
+                                  type="button"
+                                  onClick={onOpenFlights}
+                                  title="View or edit flight in Stays & Flights"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-semibold transition max-w-full"
+                                >
+                                  <Plane className="w-3 h-3 shrink-0" />
+                                  <span className="truncate">
+                                    {f.route} {f.flight_no ? `(${f.flight_no})` : ''}
+                                    {departTime ? ` · ${departTime}` : ''}
+                                  </span>
+                                </button>
+                              </div>
+                            );
+                          }
+
+                          if (seg.kind === 'travel_day') {
+                            const td = seg.travelDay;
+                            const TravelDayIcon = getTravelDayIcon(td.icon);
+                            const inner = (
+                              <>
+                                <div className="flex items-center justify-between gap-2 min-w-0">
+                                  <span className="inline-flex items-center gap-1.5 min-w-0 text-[11px] font-semibold text-teal-800">
+                                    <TravelDayIcon className="w-3 h-3 shrink-0 text-teal-700" />
+                                    <span className="truncate">
+                                      {td.title}
+                                      {td.time_label ? ` · ${td.time_label}` : ''}
+                                    </span>
+                                    {td.scope === 'individual' && (
+                                      <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold shrink-0">
+                                        Personal
+                                      </span>
+                                    )}
+                                  </span>
+                                  {canEdit && <Pencil className="w-3 h-3 text-teal-700/70 shrink-0" />}
+                                </div>
+                                {td.notes && (
+                                  <p className="text-[11px] text-slate-600 leading-snug mt-0.5 text-left">
+                                    {td.notes}
+                                  </p>
+                                )}
+                              </>
+                            );
+
+                            return canEdit ? (
+                              <button
+                                key={`travel-day-${td.id}`}
+                                type="button"
+                                onClick={() =>
+                                  onOpenTravelDay({
+                                    dateIso: iso,
+                                    travelDay: td,
+                                    suggestedTitle: td.title,
+                                    suggestedIcon: td.icon
+                                  })
+                                }
+                                title={`Edit or remove "${td.title}"`}
+                                className="w-full text-left rounded-xl bg-teal-50/70 hover:bg-teal-50 border border-teal-200/80 px-2.5 py-1.5 transition"
+                              >
+                                {inner}
+                              </button>
+                            ) : (
+                              <div
+                                key={`travel-day-${td.id}`}
+                                className="w-full rounded-xl bg-teal-50/70 border border-teal-200/80 px-2.5 py-1.5"
+                              >
+                                {inner}
+                              </div>
+                            );
+                          }
+
+                          return (
+                            <div key={`plans-${segIdx}`} className="flex flex-wrap gap-1">
+                              {seg.plans.map((p) => {
+                                const dotColor =
+                                  p.status === 'confirmed'
+                                    ? 'bg-emerald-600'
+                                    : p.status === 'tentative'
+                                      ? 'bg-amber-600'
+                                      : 'bg-slate-400';
+                                const planCity = p.city_id !== null ? cityById.get(p.city_id) : undefined;
+                                const showCityHint = city && planCity && planCity.id !== city.id;
+                                const showTravelHint = Boolean(city && p.city_id === null);
+                                const labelPrefix = showCityHint
+                                  ? `[${planCity.name}] `
+                                  : showTravelHint
+                                    ? '[Travel] '
+                                    : '';
+                                if (canEdit) {
+                                  return (
+                                    <button
+                                      key={p.id}
+                                      type="button"
+                                      onClick={() => onEditPlan(p)}
+                                      title="Tap to edit plan"
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 hover:bg-teal-50 border border-transparent hover:border-teal-600/40 text-slate-700 text-[11px] max-w-full transition text-left"
+                                    >
+                                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} />
+                                      <span className="truncate">
+                                        {labelPrefix}
+                                        {p.title}
+                                      </span>
+                                    </button>
+                                  );
+                                }
+                                return (
+                                  <span
+                                    key={p.id}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] max-w-full"
+                                  >
+                                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} />
+                                    <span className="truncate">
+                                      {labelPrefix}
+                                      {p.title}
+                                    </span>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )
+                  ) : (
+                    inFlightFlights.length === 0 &&
+                    !(isNonCityDay && travelDay?.notes) && (
+                      <div className="text-[11px] text-slate-400 italic">Open / travel day</div>
+                    )
+                  )}
+
+                  {/* Hotel that night (fixed summary line at bottom of day card) */}
                   {shownStays.length > 0 && (
-                    <div className="flex items-center gap-1 text-[11px] text-slate-600">
+                    <div className="flex items-center gap-1 text-[11px] text-slate-500 pt-0.5">
                       <Building2 className="w-3 h-3 text-teal-700 shrink-0" />
                       <span className="truncate font-medium">
                         {shownStays.map((s) => s.name).join(' · ')}
                       </span>
                     </div>
-                  )}
-
-                  {/* Compact Plan Chips (tap any plan to edit directly) */}
-                  {dayPlans.length > 0 ? (
-                    <div className="flex flex-wrap gap-1 pt-0.5">
-                      {dayPlans.map((p) => {
-                        const dotColor =
-                          p.status === 'confirmed'
-                            ? 'bg-emerald-600'
-                            : p.status === 'tentative'
-                              ? 'bg-amber-600'
-                              : 'bg-slate-400';
-                        const planCity = p.city_id !== null ? cityById.get(p.city_id) : undefined;
-                        const showCityHint = city && planCity && planCity.id !== city.id;
-                        const showTravelHint = Boolean(city && p.city_id === null);
-                        const labelPrefix = showCityHint
-                          ? `[${planCity.name}] `
-                          : showTravelHint
-                            ? '[Travel] '
-                            : '';
-                        if (canEdit) {
-                          return (
-                            <button
-                              key={p.id}
-                              type="button"
-                              onClick={() => onEditPlan(p)}
-                              title="Tap to edit plan"
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 hover:bg-teal-50 border border-transparent hover:border-teal-600/40 text-slate-700 text-[11px] max-w-full transition text-left"
-                            >
-                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} />
-                              <span className="truncate">
-                                {labelPrefix}
-                                {p.title}
-                              </span>
-                            </button>
-                          );
-                        }
-                        return (
-                          <span
-                            key={p.id}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] max-w-full"
-                          >
-                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} />
-                            <span className="truncate">
-                              {labelPrefix}
-                              {p.title}
-                            </span>
-                          </span>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    dayFlights.length === 0 &&
-                    inFlightFlights.length === 0 &&
-                    !(travelDay && (!isNonCityDay || travelDay.notes)) && (
-                      <div className="text-[11px] text-slate-400 italic">Open / travel day</div>
-                    )
                   )}
                 </div>
               </div>

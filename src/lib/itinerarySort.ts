@@ -1,12 +1,24 @@
-import type { ItineraryItem } from '../data/types';
+import type { Flight, ItineraryItem, TravelDay } from '../data/types';
 
 /**
  * Any sort_order >= CUSTOM_SORT_BASE represents an explicit user-positioned slot
  * on a tenths-of-a-minute scale (0..14400+).
  * Any sort_order < CUSTOM_SORT_BASE (e.g., 0 for auto or legacy seed 1, 2, 3, 10)
- * automatically sorts chronologically by parsing `time_label`.
+ * automatically sorts chronologically by parsing the item's time label.
  */
 export const CUSTOM_SORT_BASE = 100000;
+export const UNTIMED_FLIGHT_SLOT = 7500; // 12:30 PM fallback when a flight depart_label has no parseable time
+
+export type DayEntry =
+  | { kind: 'flight'; id: number; flight: Flight }
+  | { kind: 'travel_day'; id: number; travelDay: TravelDay }
+  | { kind: 'plan'; id: number; item: ItineraryItem };
+
+export interface DayEntrySortUpdate {
+  kind: DayEntry['kind'];
+  id: number;
+  sort_order: number;
+}
 
 /**
  * Parses a human time label into tenths of a minute from midnight (0..14390),
@@ -53,6 +65,28 @@ export function tryParseTimeSlot(timeLabel: string | null | undefined): number |
 }
 
 /**
+ * Extracts a short human-readable departure time snippet (e.g. "5:15 PM") from a flight's depart_label.
+ */
+export function extractShortTimeLabel(label: string | null | undefined): string | null {
+  const raw = (label ?? '').trim();
+  if (!raw) return null;
+
+  const match12 = raw.match(/\b(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)\b/i);
+  if (match12) {
+    const mins = match12[2] ? `:${match12[2]}` : '';
+    const ampm = match12[3].replace(/\./g, '').toUpperCase();
+    return `${match12[1]}${mins} ${ampm}`;
+  }
+
+  const match24 = raw.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+  if (match24) {
+    return `${match24[1]}:${match24[2]}`;
+  }
+
+  return null;
+}
+
+/**
  * Parses a human time label ("8:00 AM", "4:30 PM", "14:00", "Morning", "Afternoon",
  * "Daytime", "Sunset", "All Day", "Flexible", etc.) into tenths of a minute from midnight
  * (0 to 14400) so exact times and fuzzy times interleave naturally.
@@ -92,6 +126,71 @@ export function isCustomSorted(item: ItineraryItem): boolean {
   return item.sort_order >= CUSTOM_SORT_BASE;
 }
 
+export function getFlightEffectiveSortSlot(flight: Flight): number {
+  if ((flight.sort_order ?? 0) >= CUSTOM_SORT_BASE) {
+    return flight.sort_order - CUSTOM_SORT_BASE;
+  }
+  return tryParseTimeSlot(flight.depart_label) ?? UNTIMED_FLIGHT_SLOT;
+}
+
+export function isFlightCustomSorted(flight: Flight): boolean {
+  return (flight.sort_order ?? 0) >= CUSTOM_SORT_BASE;
+}
+
+export function compareFlights(a: Flight, b: Flight): number {
+  const dateCmp = a.flight_date.localeCompare(b.flight_date);
+  if (dateCmp !== 0) return dateCmp;
+
+  const slotCmp = getFlightEffectiveSortSlot(a) - getFlightEffectiveSortSlot(b);
+  if (slotCmp !== 0) return slotCmp;
+
+  return (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.id - b.id;
+}
+
+export function getTravelDayEffectiveSortSlot(day: TravelDay): number {
+  const sortOrder = day.sort_order ?? 0;
+  if (sortOrder >= CUSTOM_SORT_BASE) {
+    return sortOrder - CUSTOM_SORT_BASE;
+  }
+  return parseTimeSlot(day.time_label);
+}
+
+export function isTravelDayCustomSorted(day: TravelDay): boolean {
+  return (day.sort_order ?? 0) >= CUSTOM_SORT_BASE;
+}
+
+export function getDayEntryEffectiveSortSlot(entry: DayEntry): number {
+  if (entry.kind === 'flight') return getFlightEffectiveSortSlot(entry.flight);
+  if (entry.kind === 'travel_day') return getTravelDayEffectiveSortSlot(entry.travelDay);
+  return getEffectiveSortSlot(entry.item);
+}
+
+export function getDayEntrySortOrder(entry: DayEntry): number {
+  if (entry.kind === 'flight') return entry.flight.sort_order ?? 0;
+  if (entry.kind === 'travel_day') return entry.travelDay.sort_order ?? 0;
+  return entry.item.sort_order ?? 0;
+}
+
+export function isDayEntryCustomSorted(entry: DayEntry): boolean {
+  return getDayEntrySortOrder(entry) >= CUSTOM_SORT_BASE;
+}
+
+const DAY_ENTRY_KIND_ORDER: Record<DayEntry['kind'], number> = {
+  flight: 0,
+  travel_day: 1,
+  plan: 2
+};
+
+export function compareDayEntries(a: DayEntry, b: DayEntry): number {
+  const slotCmp = getDayEntryEffectiveSortSlot(a) - getDayEntryEffectiveSortSlot(b);
+  if (slotCmp !== 0) return slotCmp;
+
+  const kindCmp = DAY_ENTRY_KIND_ORDER[a.kind] - DAY_ENTRY_KIND_ORDER[b.kind];
+  if (kindCmp !== 0) return kindCmp;
+
+  return getDayEntrySortOrder(a) - getDayEntrySortOrder(b) || a.id - b.id;
+}
+
 export function compareItineraryItems(a: ItineraryItem, b: ItineraryItem): number {
   if (a.item_date === null && b.item_date === null) {
     return getEffectiveSortSlot(a) - getEffectiveSortSlot(b) || a.sort_order - b.sort_order || a.id - b.id;
@@ -108,31 +207,28 @@ export function compareItineraryItems(a: ItineraryItem, b: ItineraryItem): numbe
   return a.sort_order - b.sort_order || a.id - b.id;
 }
 
-/**
- * Given a day's currently displayed (already sorted) items, moves the item at
- * `fromIndex` to `toIndex` and returns the minimal `{ id, sort_order }` updates
- * needed so the new order persists cleanly while staying anchored to clock-time slots.
- */
-export function computeReorderedDayUpdates(
-  dayItems: ItineraryItem[],
+function computeReorderedSlots<T>(
+  entries: T[],
   fromIndex: number,
-  toIndex: number
-): Array<{ id: number; sort_order: number }> {
+  toIndex: number,
+  getSlot: (entry: T) => number,
+  getSortOrder: (entry: T) => number
+): Array<{ entry: T; sort_order: number }> {
   if (
     fromIndex === toIndex ||
     fromIndex < 0 ||
     toIndex < 0 ||
-    fromIndex >= dayItems.length ||
-    toIndex >= dayItems.length
+    fromIndex >= entries.length ||
+    toIndex >= entries.length
   ) {
     return [];
   }
 
-  const reordered = [...dayItems];
+  const reordered = [...entries];
   const [moved] = reordered.splice(fromIndex, 1);
   reordered.splice(toIndex, 0, moved);
 
-  const slots = reordered.map(getEffectiveSortSlot);
+  const slots = reordered.map(getSlot);
   const prev = toIndex > 0 ? slots[toIndex - 1] : null;
   const next = toIndex < reordered.length - 1 ? slots[toIndex + 1] : null;
 
@@ -140,10 +236,10 @@ export function computeReorderedDayUpdates(
   if (prev === null && next !== null && next >= 1) {
     const newSlot = Math.max(0, next - 10);
     if (newSlot < next) {
-      return [{ id: moved.id, sort_order: CUSTOM_SORT_BASE + newSlot }];
+      return [{ entry: moved, sort_order: CUSTOM_SORT_BASE + newSlot }];
     }
   } else if (next === null && prev !== null) {
-    return [{ id: moved.id, sort_order: CUSTOM_SORT_BASE + prev + 10 }];
+    return [{ entry: moved, sort_order: CUSTOM_SORT_BASE + prev + 10 }];
   } else if (prev !== null && next !== null && next - prev >= 2) {
     let newSlot: number;
     if (toIndex < fromIndex) {
@@ -153,7 +249,7 @@ export function computeReorderedDayUpdates(
       // Moved DOWN: tuck snugly just after `prev` so later times stay free
       newSlot = next - prev > 20 ? prev + 10 : Math.floor((prev + next) / 2);
     }
-    return [{ id: moved.id, sort_order: CUSTOM_SORT_BASE + newSlot }];
+    return [{ entry: moved, sort_order: CUSTOM_SORT_BASE + newSlot }];
   }
 
   // Fallback when neighbors have equal or adjacent slots (e.g., 3 "Afternoon" items):
@@ -169,12 +265,54 @@ export function computeReorderedDayUpdates(
     finalSlots.push(i === 0 ? Math.max(0, base) : Math.max(base, finalSlots[i - 1] + 10));
   }
 
-  const updates: Array<{ id: number; sort_order: number }> = [];
+  const updates: Array<{ entry: T; sort_order: number }> = [];
   for (let i = 0; i < reordered.length; i++) {
     const targetSort = CUSTOM_SORT_BASE + finalSlots[i];
-    if (reordered[i].sort_order !== targetSort) {
-      updates.push({ id: reordered[i].id, sort_order: targetSort });
+    if (getSortOrder(reordered[i]) !== targetSort) {
+      updates.push({ entry: reordered[i], sort_order: targetSort });
     }
   }
   return updates;
+}
+
+/**
+ * Given a day's currently displayed (already sorted) items, moves the item at
+ * `fromIndex` to `toIndex` and returns the minimal `{ id, sort_order }` updates
+ * needed so the new order persists cleanly while staying anchored to clock-time slots.
+ */
+export function computeReorderedDayUpdates(
+  dayItems: ItineraryItem[],
+  fromIndex: number,
+  toIndex: number
+): Array<{ id: number; sort_order: number }> {
+  return computeReorderedSlots(
+    dayItems,
+    fromIndex,
+    toIndex,
+    getEffectiveSortSlot,
+    (it) => it.sort_order
+  ).map(({ entry, sort_order }) => ({ id: entry.id, sort_order }));
+}
+
+/**
+ * Given a day's unified (already sorted) All Trip entries (flights, travel day highlight,
+ * and itinerary plans), moves the entry at `fromIndex` to `toIndex` and returns the minimal
+ * cross-table `{ kind, id, sort_order }` updates needed to persist the new order.
+ */
+export function computeReorderedDayEntryUpdates(
+  entries: DayEntry[],
+  fromIndex: number,
+  toIndex: number
+): DayEntrySortUpdate[] {
+  return computeReorderedSlots(
+    entries,
+    fromIndex,
+    toIndex,
+    getDayEntryEffectiveSortSlot,
+    getDayEntrySortOrder
+  ).map(({ entry, sort_order }) => ({
+    kind: entry.kind,
+    id: entry.id,
+    sort_order
+  }));
 }

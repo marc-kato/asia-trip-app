@@ -117,6 +117,8 @@ export interface CheckIn {
 export interface TravelDay {
   id: number;
   day_date: string;
+  time_label?: string | null;
+  sort_order?: number;
   title: string;
   notes: string | null;
   icon: TransitMode | null;

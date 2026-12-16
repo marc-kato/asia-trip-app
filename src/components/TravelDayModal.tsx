@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { CalendarDays, Car, Plane, Plus, Ship, TrainFront, Trash2, User, Users, X } from 'lucide-react';
 import type { City, ItemScope, ItineraryItem, TransitMode, TravelDay, Traveler } from '../data/types';
+import { compareItineraryItems } from '../lib/itinerarySort';
 import type { NewTravelDayInput } from '../lib/tripService';
 
 interface TravelDayModalProps {
@@ -41,6 +42,7 @@ export function TravelDayModal({
   const [dayDate, setDayDate] = useState(
     editingTravelDay?.day_date ?? initialDate ?? '2027-01-03'
   );
+  const [timeLabel, setTimeLabel] = useState(editingTravelDay?.time_label ?? '');
   const [title, setTitle] = useState(editingTravelDay?.title ?? suggestedTitle);
   const [notes, setNotes] = useState(editingTravelDay?.notes ?? '');
   const [icon, setIcon] = useState<TransitMode | null>(
@@ -58,7 +60,9 @@ export function TravelDayModal({
   const [formError, setFormError] = useState<string | null>(null);
 
   const overlappingCity = cities.find((c) => dayDate >= c.start_date && dayDate <= c.end_date) ?? null;
-  const dayPlans = items.filter((it) => it.item_date === dayDate);
+  const dayPlans = items
+    .filter((it) => it.item_date === dayDate)
+    .sort(compareItineraryItems);
 
   function toggleTraveler(id: number) {
     setSelectedTravelers((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -82,10 +86,18 @@ export function TravelDayModal({
       return;
     }
 
+    const nextTimeLabel = timeLabel.trim() || null;
+    const timingChanged =
+      !editingTravelDay ||
+      editingTravelDay.day_date !== dayDate ||
+      (editingTravelDay.time_label ?? '').trim() !== (nextTimeLabel ?? '');
+
     setSaving(true);
     const err = await onSave(
       {
         day_date: dayDate,
+        time_label: nextTimeLabel,
+        sort_order: timingChanged ? 0 : (editingTravelDay.sort_order ?? 0),
         title: trimmedTitle,
         notes: notes.trim() || null,
         icon,
@@ -162,6 +174,20 @@ export function TravelDayModal({
               onChange={(e) => setDayDate(e.target.value)}
               className="block w-full min-w-0 max-w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-white"
             />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-semibold text-slate-700">Time (optional)</label>
+            <input
+              type="text"
+              value={timeLabel}
+              onChange={(e) => setTimeLabel(e.target.value)}
+              placeholder="e.g., 7:00 PM, Morning, Evening"
+              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+            />
+            <p className="text-[11px] text-slate-400">
+              Used to auto-order alongside flights and plans on All Trip.
+            </p>
           </div>
 
           {overlappingCity && (

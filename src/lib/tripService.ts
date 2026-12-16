@@ -9,6 +9,7 @@ import {
 } from './offlineStore';
 import { createFallbackTripData, type TripData } from '../data/fallbackSeed';
 import type { CheckIn, CheckInStatus, City, DocItem, Flight, ItineraryItem, Stay, TravelDay, Traveler, TravelerRole } from '../data/types';
+import type { DayEntrySortUpdate } from './itinerarySort';
 
 export type NewCityInput = Omit<City, 'id'>;
 export type NewItineraryInput = Omit<ItineraryItem, 'id' | 'updated_at'>;
@@ -68,7 +69,7 @@ export async function fetchTripData(useRemote: boolean): Promise<{ data: TripDat
       supabase.from('cities').select('*').order('start_date').order('sort_order'),
       supabase.from('stays').select('*').order('check_in'),
       supabase.from('itinerary_items').select('*').order('item_date', { ascending: true, nullsFirst: false }).order('sort_order').order('id'),
-      supabase.from('flights').select('*').order('sort_order'),
+      supabase.from('flights').select('*').order('flight_date').order('sort_order').order('id'),
       supabase.from('docs_and_lists').select('*').order('sort_order').order('id'),
       supabase.from('check_ins').select('*').order('updated_at', { ascending: false }),
       supabase.from('travel_days').select('*').order('day_date')
@@ -290,6 +291,105 @@ export async function batchUpdateItinerarySortOrder(
   }
 
   return { nextData, queued: false };
+}
+
+function isMissingTravelDayOrderColumnError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  const msg = error.message ?? '';
+  return (
+    (error.code === '42703' || error.code === 'PGRST204') &&
+    (msg.includes('sort_order') || msg.includes('time_label'))
+  );
+}
+
+export async function batchUpdateDayEntrySortOrder(
+  updates: DayEntrySortUpdate[],
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; queued: boolean; error: string | null }> {
+  if (updates.length === 0) {
+    return { nextData: currentData, queued: false, error: null };
+  }
+
+  const planMap = new Map<number, number>();
+  const flightMap = new Map<number, number>();
+  const travelDayMap = new Map<number, number>();
+
+  for (const u of updates) {
+    if (u.kind === 'plan') planMap.set(u.id, u.sort_order);
+    else if (u.kind === 'flight') flightMap.set(u.id, u.sort_order);
+    else travelDayMap.set(u.id, u.sort_order);
+  }
+
+  const nowIso = new Date().toISOString();
+  const nextData: TripData = {
+    ...currentData,
+    itineraryItems:
+      planMap.size > 0
+        ? currentData.itineraryItems.map((it) =>
+            planMap.has(it.id) ? { ...it, sort_order: planMap.get(it.id)!, updated_at: nowIso } : it
+          )
+        : currentData.itineraryItems,
+    flights:
+      flightMap.size > 0
+        ? currentData.flights.map((f) =>
+            flightMap.has(f.id) ? { ...f, sort_order: flightMap.get(f.id)! } : f
+          )
+        : currentData.flights,
+    travelDays:
+      travelDayMap.size > 0
+        ? (currentData.travelDays ?? []).map((td) =>
+            travelDayMap.has(td.id) ? { ...td, sort_order: travelDayMap.get(td.id)!, updated_at: nowIso } : td
+          )
+        : currentData.travelDays,
+    lastSyncedAt: nowIso
+  };
+  await saveCachedTrip(nextData);
+
+  const tableForKind = (kind: DayEntrySortUpdate['kind']) =>
+    kind === 'plan' ? 'itinerary_items' : kind === 'flight' ? 'flights' : 'travel_days';
+
+  if (useRemote && supabase && navigator.onLine) {
+    const remoteUpdates = updates.filter((u) => u.id > 0);
+    const results = await Promise.all(
+      remoteUpdates.map((u) =>
+        supabase!.from(tableForKind(u.kind)).update({ sort_order: u.sort_order }).eq('id', u.id)
+      )
+    );
+
+    const missingCol = results.find((r) => isMissingTravelDayOrderColumnError(r.error));
+    if (missingCol) {
+      await saveCachedTrip(currentData);
+      return {
+        nextData: currentData,
+        queued: false,
+        error: 'Run supabase/migrations/015_travel_days_ordering.sql in Supabase SQL Editor first to save custom order for travel day cards.'
+      };
+    }
+
+    const failed = results.some((r) => Boolean(r.error));
+    if (!failed) {
+      return { nextData, queued: false, error: null };
+    }
+  }
+
+  if (useRemote && supabase) {
+    for (const u of updates) {
+      if (u.id > 0) {
+        await enqueueMutation({
+          id: makeId(),
+          table: tableForKind(u.kind),
+          action: 'update',
+          rowId: u.id,
+          payload: { sort_order: u.sort_order },
+          createdAt: nowIso
+        });
+      }
+    }
+    return { nextData, queued: true, error: null };
+  }
+
+  return { nextData, queued: false, error: null };
 }
 
 export async function deleteItineraryItem(
@@ -1115,12 +1215,28 @@ export async function saveTravelDay(
     if (!navigator.onLine) {
       return { nextData: currentData, savedDay: null, error: 'Connect to Wi-Fi to save a custom travel day.' };
     }
-    const query =
+    const runWrite = (payload: Record<string, unknown>) =>
       editingId !== null && editingId > 0
-        ? supabase.from('travel_days').update(input).eq('id', editingId).select('*').single()
-        : supabase.from('travel_days').insert(input).select('*').single();
+        ? supabase!.from('travel_days').update(payload).eq('id', editingId).select('*').single()
+        : supabase!.from('travel_days').insert(payload).select('*').single();
 
-    const { data, error } = await query;
+    let { data, error } = await runWrite(input as unknown as Record<string, unknown>);
+
+    if (error && isMissingTravelDayOrderColumnError(error)) {
+      const hasCustomTiming = Boolean(input.time_label?.trim()) || (input.sort_order ?? 0) !== 0;
+      if (hasCustomTiming) {
+        return {
+          nextData: currentData,
+          savedDay: null,
+          error: 'Run supabase/migrations/015_travel_days_ordering.sql in Supabase SQL Editor first to save a time or custom order on travel day cards.'
+        };
+      }
+      const { time_label: _t, sort_order: _s, ...legacyInput } = input;
+      const retry = await runWrite(legacyInput as unknown as Record<string, unknown>);
+      data = retry.data;
+      error = retry.error;
+    }
+
     if (error || !data) {
       const msg = error?.message ?? 'Failed to save travel day.';
       if (error?.code === '23505' || msg.includes('day_date')) {
