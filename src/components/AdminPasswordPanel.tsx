@@ -66,7 +66,14 @@ export function AdminPasswordPanel({
   }
 
   async function handleSetPassword(traveler: Traveler) {
-    const pw = (passwords[traveler.id] ?? '').trim();
+    const pw = passwords[traveler.id] ?? '';
+    if (pw !== pw.trim()) {
+      setFeedback((prev) => ({
+        ...prev,
+        [traveler.id]: { ok: false, msg: 'Password cannot start or end with spaces.' }
+      }));
+      return;
+    }
     if (pw.length < 8) {
       setFeedback((prev) => ({
         ...prev,
@@ -236,7 +243,7 @@ export function AdminPasswordPanel({
                   </div>
                   <button
                     type="button"
-                    disabled={isSavingPw || (passwords[t.id] ?? '').trim().length < 8}
+                    disabled={isSavingPw || (passwords[t.id] ?? '').length < 8}
                     onClick={() => handleSetPassword(t)}
                     className="px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 transition disabled:bg-slate-200 disabled:text-slate-600 disabled:cursor-not-allowed"
                   >

@@ -127,15 +127,17 @@ export function AuthGate({ onEnterPreview }: AuthGateProps) {
           </div>
         )}
 
-        <div className="pt-2 border-t border-slate-100">
-          <button
-            type="button"
-            onClick={onEnterPreview}
-            className="w-full py-2.5 px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition"
-          >
-            Open Local Preview Mode (Offline Demo)
-          </button>
-        </div>
+        {(!isSupabaseConfigured || import.meta.env.DEV) && (
+          <div className="pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={onEnterPreview}
+              className="w-full py-2.5 px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition"
+            >
+              Open Local Preview Mode (Offline Demo)
+            </button>
+          </div>
+        )}
       </div>
     </main>
   );

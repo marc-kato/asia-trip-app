@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
+  AlertCircle,
   Building2,
   Calendar,
   CloudOff,
@@ -10,10 +11,11 @@ import {
   Palette,
   Plus,
   RefreshCw,
-  Wifi
+  Wifi,
+  X
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
-import { clearOfflineData } from './lib/offlineStore';
+import { clearOfflineData, loadPendingMutations } from './lib/offlineStore';
 import { applyTheme, getSavedTheme, type ThemeId } from './lib/theme';
 import {
   addCity,
@@ -73,6 +75,30 @@ type AppTab = 'itinerary' | 'map' | 'stays' | 'docs';
 
 const LAST_USER_EMAIL_KEY = 'asia-2027-last-email';
 
+function safeGetStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeSetStorage(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota / private browsing errors
+  }
+}
+
+function safeRemoveStorage(key: string): void {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 function getLocalTodayIso(): string {
   const d = new Date();
   const y = d.getFullYear();
@@ -83,15 +109,16 @@ function getLocalTodayIso(): string {
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
-  const [offlineEmail, setOfflineEmail] = useState<string | null>(() => localStorage.getItem(LAST_USER_EMAIL_KEY));
+  const [offlineEmail, setOfflineEmail] = useState<string | null>(() => safeGetStorage(LAST_USER_EMAIL_KEY));
   const [authChecked, setAuthChecked] = useState(!isSupabaseConfigured);
   const [previewMode, setPreviewMode] = useState(false);
 
   const [tripData, setTripData] = useState<TripData | null>(null);
+  const tripDataRef = useRef<TripData | null>(null);
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [activeTab, setActiveTab] = useState<AppTab>('itinerary');
-  const [activeCityId, setActiveCityId] = useState<number>(2);
-  const activeCityIdRef = useRef<number>(2);
+  const [activeCityId, setActiveCityId] = useState<number | null>(null);
+  const activeCityIdRef = useRef<number | null>(null);
   const [showOverview, setShowOverview] = useState<boolean>(false);
   const initialCityResolvedRef = useRef(false);
   const refreshSeqRef = useRef(0);
@@ -105,6 +132,8 @@ export default function App() {
   const [isOnline, setIsOnline] = useState<boolean>(() => navigator.onLine);
   const [syncing, setSyncing] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
+  const [toastError, setToastError] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   const [planModalOpen, setPlanModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<ItineraryItem | null>(null);
@@ -125,13 +154,46 @@ export default function App() {
 
   const useRemote = Boolean(isSupabaseConfigured && session && !previewMode);
 
+  const commitTripData = useCallback((next: TripData | null) => {
+    tripDataRef.current = next;
+    setTripData(next);
+  }, []);
+
+  const showErrorNotice = useCallback((msg: string) => {
+    setToastError(msg);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastError(null);
+      toastTimerRef.current = null;
+    }, 6000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const syncPendingCount = useCallback(async () => {
+    if (!useRemote) {
+      setPendingCount(0);
+      return;
+    }
+    const list = await loadPendingMutations();
+    setPendingCount(list.length);
+  }, [useRemote]);
+
   // Track Supabase Auth session & persist last signed-in email for Airplane Mode reopens
   useEffect(() => {
     if (!supabase) return;
     supabase.auth.getSession().then(({ data }) => {
       setSession(data.session);
       if (data.session?.user.email) {
-        localStorage.setItem(LAST_USER_EMAIL_KEY, data.session.user.email);
+        safeSetStorage(LAST_USER_EMAIL_KEY, data.session.user.email);
         setOfflineEmail(data.session.user.email);
       }
       setAuthChecked(true);
@@ -141,10 +203,10 @@ export default function App() {
     } = supabase.auth.onAuthStateChange((event, nextSession) => {
       setSession(nextSession);
       if (nextSession?.user.email) {
-        localStorage.setItem(LAST_USER_EMAIL_KEY, nextSession.user.email);
+        safeSetStorage(LAST_USER_EMAIL_KEY, nextSession.user.email);
         setOfflineEmail(nextSession.user.email);
       } else if (event === 'SIGNED_OUT') {
-        localStorage.removeItem(LAST_USER_EMAIL_KEY);
+        safeRemoveStorage(LAST_USER_EMAIL_KEY);
         setOfflineEmail(null);
       }
     });
@@ -161,7 +223,7 @@ export default function App() {
     try {
       const result = await fetchTripData(useRemote);
       if (seq !== refreshSeqRef.current) return;
-      setTripData(result.data);
+      commitTripData(result.data);
       setPendingCount(result.pendingCount);
       setLoadedOnce(true);
       if (result.data.cities.length > 0) {
@@ -171,11 +233,11 @@ export default function App() {
           const todayCity = result.data.cities.find((c) => today >= c.start_date && today <= c.end_date);
           if (todayCity) {
             setActiveCityId(todayCity.id);
-          } else if (!result.data.cities.some((c) => c.id === currentCityId)) {
+          } else if (currentCityId === null || !result.data.cities.some((c) => c.id === currentCityId)) {
             setActiveCityId(result.data.cities[0].id);
           }
           initialCityResolvedRef.current = true;
-        } else if (!result.data.cities.some((c) => c.id === currentCityId)) {
+        } else if (currentCityId === null || !result.data.cities.some((c) => c.id === currentCityId)) {
           setActiveCityId(result.data.cities[0].id);
         }
       }
@@ -184,7 +246,7 @@ export default function App() {
         setSyncing(false);
       }
     }
-  }, [useRemote]);
+  }, [useRemote, commitTripData]);
 
   const hasOfflineCachedAuth = Boolean(!isOnline && offlineEmail);
 
@@ -248,6 +310,35 @@ export default function App() {
     void appUpdate.checkForUpdate({ force: true });
   }, [refreshData, appUpdate]);
 
+  async function handleSignOut() {
+    try {
+      if (supabase && session) {
+        await supabase.auth.signOut({ scope: navigator.onLine ? 'global' : 'local' });
+      }
+    } catch {
+      // Proceed with local cleanup even if network sign-out fails offline
+      try {
+        await supabase?.auth.signOut({ scope: 'local' });
+      } catch {
+        // ignore
+      }
+    } finally {
+      await clearOfflineData();
+      safeRemoveStorage(LAST_USER_EMAIL_KEY);
+      safeRemoveStorage('asia-2027-route-cache-v2');
+      safeRemoveStorage('asia-2027-map-origins-v1');
+      safeRemoveStorage('asia-2027-cached-cities-v1');
+      setOfflineEmail(null);
+      commitTripData(null);
+      setLoadedOnce(false);
+      setPendingCount(0);
+      setToastError(null);
+      initialCityResolvedRef.current = false;
+      setActiveCityId(null);
+      setPreviewMode(false);
+    }
+  }
+
   if (!authChecked) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-500">
@@ -280,13 +371,26 @@ export default function App() {
     );
   }
 
-  if (tripData.cities.length === 0) {
+  // Resolve signed-in traveler profile (auth_user_id first, then email)
+  const activeAuthUserId = session?.user.id ?? null;
+  const activeEmail = session?.user.email ?? offlineEmail;
+  const signedInTraveler =
+    (activeAuthUserId ? tripData.travelers.find((t) => t.auth_user_id === activeAuthUserId) : undefined) ??
+    (activeEmail
+      ? tripData.travelers.find((t) => t.email?.toLowerCase() === activeEmail.trim().toLowerCase())
+      : undefined);
+
+  const currentTraveler = previewMode
+    ? (tripData.travelers.find((t) => t.id === previewTravelerId) ?? tripData.travelers[0])
+    : signedInTraveler;
+
+  if (tripData.cities.length === 0 || !currentTraveler) {
     return (
       <main className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div className="max-w-sm w-full bg-white border border-slate-200 rounded-3xl p-6 space-y-4 text-center">
           <h1 className="text-lg font-bold text-slate-900">Access Pending</h1>
           <p className="text-xs text-slate-600 leading-relaxed">
-            You're signed in as <strong>{session?.user.email ?? offlineEmail}</strong>, but no trip data was returned. Make sure your email is listed in Supabase's <code className="bg-slate-100 px-1 py-0.5 rounded">travelers</code> table and <code className="bg-slate-100 px-1 py-0.5 rounded">seed.sql</code> has been run.
+            You're signed in as <strong>{session?.user.email ?? offlineEmail}</strong>, but no matching traveler profile or trip data was found. Make sure your email is listed in Supabase's <code className="bg-slate-100 px-1 py-0.5 rounded">travelers</code> table and <code className="bg-slate-100 px-1 py-0.5 rounded">seed.sql</code> has been run.
           </p>
           <div className="flex gap-2">
             <button
@@ -309,192 +413,210 @@ export default function App() {
     );
   }
 
-  // Resolve signed-in traveler profile (or selected preview traveler)
-  const activeEmail = session?.user.email ?? offlineEmail;
-  const signedInTraveler = activeEmail
-    ? tripData.travelers.find((t) => t.email?.toLowerCase() === activeEmail.toLowerCase())
-    : undefined;
-  const currentTraveler =
-    signedInTraveler ?? tripData.travelers.find((t) => t.id === previewTravelerId) ?? tripData.travelers[0];
-
-  const activeCity = tripData.cities.find((c) => c.id === activeCityId) ?? tripData.cities[0];
+  const activeCity =
+    (activeCityId !== null ? tripData.cities.find((c) => c.id === activeCityId) : undefined) ??
+    tripData.cities[0];
 
   async function handleSavePlan(input: NewItineraryInput, editId: number | null): Promise<string | null> {
-    if (!tripData) return 'Trip data not loaded.';
+    const latest = tripDataRef.current;
+    if (!latest) return 'Trip data not loaded.';
     if (editId !== null) {
-      const { nextData, queued, error } = await updateItineraryItem(editId, input, tripData, useRemote);
+      const { nextData, error } = await updateItineraryItem(editId, input, latest, useRemote);
       if (error) return error;
-      setTripData(nextData);
-      if (queued) setPendingCount((c) => c + 1);
+      commitTripData(nextData);
+      void syncPendingCount();
       return null;
     }
-    const { nextData, queued, error } = await addItineraryItem(input, tripData, useRemote);
+    const { nextData, error } = await addItineraryItem(input, latest, useRemote);
     if (error) return error;
-    setTripData(nextData);
-    if (queued) setPendingCount((c) => c + 1);
+    commitTripData(nextData);
+    void syncPendingCount();
     return null;
   }
 
   async function handleDeletePlan(item: ItineraryItem): Promise<boolean> {
-    if (!tripData) return false;
+    const latest = tripDataRef.current;
+    if (!latest) return false;
     if (!window.confirm(`Delete "${item.title}"?`)) return false;
-    const { nextData, queued, error } = await deleteItineraryItem(item.id, tripData, useRemote);
+    const { nextData, error } = await deleteItineraryItem(item.id, latest, useRemote);
     if (error) {
-      window.alert(error);
+      showErrorNotice(error);
       return false;
     }
-    setTripData(nextData);
-    if (queued) setPendingCount((c) => c + 1);
+    commitTripData(nextData);
+    void syncPendingCount();
     return true;
   }
 
   async function handleReorderItinerary(updates: Array<{ id: number; sort_order: number }>) {
-    if (!tripData || updates.length === 0) return;
-    const { nextData, queued } = await batchUpdateItinerarySortOrder(updates, tripData, useRemote);
-    setTripData(nextData);
-    if (queued) setPendingCount((c) => c + 1);
+    const latest = tripDataRef.current;
+    if (!latest || updates.length === 0) return;
+    const { nextData, error } = await batchUpdateItinerarySortOrder(updates, latest, useRemote);
+    if (error) {
+      showErrorNotice(error);
+      return;
+    }
+    commitTripData(nextData);
+    void syncPendingCount();
   }
 
   async function handleReorderDayEntries(updates: DayEntrySortUpdate[]) {
-    if (!tripData || updates.length === 0) return;
-    const { nextData, queued, error } = await batchUpdateDayEntrySortOrder(updates, tripData, useRemote);
+    const latest = tripDataRef.current;
+    if (!latest || updates.length === 0) return;
+    const { nextData, error } = await batchUpdateDayEntrySortOrder(updates, latest, useRemote);
     if (error) {
-      window.alert(error);
+      showErrorNotice(error);
       return;
     }
-    setTripData(nextData);
-    if (queued) setPendingCount((c) => c + 1);
+    commitTripData(nextData);
+    void syncPendingCount();
   }
 
   async function handleSaveStay(input: NewStayInput, editId: number | null): Promise<string | null> {
-    if (!tripData) return 'Trip data not loaded.';
-    const { nextData, queued, error } = await saveStay(input, editId, tripData, useRemote);
+    const latest = tripDataRef.current;
+    if (!latest) return 'Trip data not loaded.';
+    const { nextData, error } = await saveStay(input, editId, latest, useRemote);
     if (error) return error;
-    setTripData(nextData);
-    if (queued) setPendingCount((c) => c + 1);
+    commitTripData(nextData);
+    void syncPendingCount();
     return null;
   }
 
   async function handleDeleteStay(stay: Stay): Promise<boolean> {
-    if (!tripData) return false;
+    const latest = tripDataRef.current;
+    if (!latest) return false;
     if (!window.confirm(`Delete "${stay.name}"?`)) return false;
-    const { nextData, queued, error } = await deleteStay(stay.id, tripData, useRemote);
+    const { nextData, error } = await deleteStay(stay.id, latest, useRemote);
     if (error) {
-      window.alert(error);
+      showErrorNotice(error);
       return false;
     }
-    setTripData(nextData);
-    if (queued) setPendingCount((c) => c + 1);
+    commitTripData(nextData);
+    void syncPendingCount();
     return true;
   }
 
   async function handleSaveFlight(input: NewFlightInput, editId: number | null): Promise<string | null> {
-    if (!tripData) return 'Trip data not loaded.';
-    const { nextData, queued, error } = await saveFlight(input, editId, tripData, useRemote);
+    const latest = tripDataRef.current;
+    if (!latest) return 'Trip data not loaded.';
+    const { nextData, error } = await saveFlight(input, editId, latest, useRemote);
     if (error) return error;
-    setTripData(nextData);
-    if (queued) setPendingCount((c) => c + 1);
+    commitTripData(nextData);
+    void syncPendingCount();
     return null;
   }
 
   async function handleDeleteFlight(flight: Flight): Promise<boolean> {
-    if (!tripData) return false;
+    const latest = tripDataRef.current;
+    if (!latest) return false;
     if (!window.confirm(`Delete flight "${flight.route}"?`)) return false;
-    const { nextData, queued, error } = await deleteFlight(flight.id, tripData, useRemote);
+    const { nextData, error } = await deleteFlight(flight.id, latest, useRemote);
     if (error) {
-      window.alert(error);
+      showErrorNotice(error);
       return false;
     }
-    setTripData(nextData);
-    if (queued) setPendingCount((c) => c + 1);
+    commitTripData(nextData);
+    void syncPendingCount();
     return true;
   }
 
   async function handleToggleRsvp(item: ItineraryItem) {
-    if (!tripData || !currentTraveler) return;
-    const { nextData, queued, error } = await toggleItineraryRsvp(item, currentTraveler.id, tripData, useRemote);
+    const latest = tripDataRef.current;
+    if (!latest || !currentTraveler) return;
+    const { nextData, error } = await toggleItineraryRsvp(item, currentTraveler.id, latest, useRemote);
     if (error) {
-      window.alert(error);
+      showErrorNotice(error);
       return;
     }
-    setTripData(nextData);
-    if (queued) setPendingCount((c) => c + 1);
+    commitTripData(nextData);
+    void syncPendingCount();
   }
 
   async function handleToggleDoc(doc: DocItem, targetTravelerId: number) {
-    if (!tripData) return;
-    const { nextData, queued, error } = await toggleDocCheck(doc, targetTravelerId, tripData, useRemote);
+    const latest = tripDataRef.current;
+    if (!latest) return;
+    const { nextData, error } = await toggleDocCheck(doc, targetTravelerId, latest, useRemote);
     if (error) {
-      window.alert(error);
+      showErrorNotice(error);
       return;
     }
-    setTripData(nextData);
-    if (queued) setPendingCount((c) => c + 1);
+    commitTripData(nextData);
+    void syncPendingCount();
   }
 
   async function handleAddShopping(title: string, targetTravelerId: number) {
-    if (!tripData) return;
-    const { nextData, queued } = await addShoppingItem(title, targetTravelerId, tripData, useRemote);
-    setTripData(nextData);
-    if (queued) setPendingCount((c) => c + 1);
+    const latest = tripDataRef.current;
+    if (!latest) return;
+    const { nextData, error } = await addShoppingItem(title, targetTravelerId, latest, useRemote);
+    if (error) {
+      showErrorNotice(error);
+      return;
+    }
+    commitTripData(nextData);
+    void syncPendingCount();
   }
 
   async function handleDeleteShopping(doc: DocItem) {
-    if (!tripData) return;
-    const { nextData, queued, error } = await deleteShoppingItem(doc.id, tripData, useRemote);
+    const latest = tripDataRef.current;
+    if (!latest) return;
+    const { nextData, error } = await deleteShoppingItem(doc.id, latest, useRemote);
     if (error) {
-      window.alert(error);
+      showErrorNotice(error);
       return;
     }
-    setTripData(nextData);
-    if (queued) setPendingCount((c) => c + 1);
+    commitTripData(nextData);
+    void syncPendingCount();
   }
 
   async function handleSaveTicket(input: SaveTicketInput, editingId: number | null): Promise<string | null> {
-    if (!tripData || !currentTraveler) return 'Trip data not loaded.';
-    const { nextData, queued, error } = await saveTicketDoc(
+    const latest = tripDataRef.current;
+    if (!latest || !currentTraveler) return 'Trip data not loaded.';
+    const { nextData, error } = await saveTicketDoc(
       input,
       editingId,
       currentTraveler.id,
-      tripData,
+      latest,
       useRemote
     );
     if (error) return error;
-    setTripData(nextData);
-    if (queued) setPendingCount((c) => c + 1);
+    commitTripData(nextData);
+    void syncPendingCount();
     return null;
   }
 
   async function handleDeleteTicket(doc: DocItem) {
-    if (!tripData) return;
+    const latest = tripDataRef.current;
+    if (!latest) return;
     if (!window.confirm(`Delete "${doc.title}"?`)) return;
-    const { nextData, queued, error } = await deleteShoppingItem(doc.id, tripData, useRemote);
+    const { nextData, error } = await deleteShoppingItem(doc.id, latest, useRemote);
     if (error) {
-      window.alert(error);
+      showErrorNotice(error);
       return;
     }
-    setTripData(nextData);
-    if (queued) setPendingCount((c) => c + 1);
+    commitTripData(nextData);
+    void syncPendingCount();
   }
 
   async function handleChangeTravelerRole(travelerId: number, role: TravelerRole): Promise<string | null> {
-    if (!tripData) return 'Trip data not loaded.';
-    const { nextData, error } = await updateTravelerRole(travelerId, role, tripData, useRemote);
-    setTripData(nextData);
+    const latest = tripDataRef.current;
+    if (!latest) return 'Trip data not loaded.';
+    const { nextData, error } = await updateTravelerRole(travelerId, role, latest, useRemote);
+    commitTripData(nextData);
     return error;
   }
 
   async function handleSaveCity(input: NewCityInput, editingCityId: number | null): Promise<string | null> {
-    if (!tripData) return 'Trip data not loaded.';
+    const latest = tripDataRef.current;
+    if (!latest) return 'Trip data not loaded.';
     if (editingCityId !== null) {
-      const { nextData, error } = await updateCity(editingCityId, input, tripData, useRemote);
+      const { nextData, error } = await updateCity(editingCityId, input, latest, useRemote);
       if (error) return error;
-      setTripData(nextData);
+      commitTripData(nextData);
       return null;
     }
-    const { nextData, newCity, error } = await addCity(input, tripData, useRemote);
+    const { nextData, newCity, error } = await addCity(input, latest, useRemote);
     if (error) return error;
-    setTripData(nextData);
+    commitTripData(nextData);
     if (newCity) {
       setActiveCityId(newCity.id);
       setShowOverview(false);
@@ -503,10 +625,11 @@ export default function App() {
   }
 
   async function handleDeleteCity(city: City): Promise<string | null> {
-    if (!tripData) return 'Trip data not loaded.';
-    const { nextData, error } = await deleteCity(city.id, tripData, useRemote);
+    const latest = tripDataRef.current;
+    if (!latest) return 'Trip data not loaded.';
+    const { nextData, error } = await deleteCity(city.id, latest, useRemote);
     if (error) return error;
-    setTripData(nextData);
+    commitTripData(nextData);
     if (activeCityId === city.id && nextData.cities.length > 0) {
       setActiveCityId(nextData.cities[0].id);
     }
@@ -517,18 +640,20 @@ export default function App() {
     input: NewTravelDayInput,
     editingId: number | null
   ): Promise<string | null> {
-    if (!tripData) return 'Trip data not loaded.';
-    const { nextData, error } = await saveTravelDay(input, editingId, tripData, useRemote);
+    const latest = tripDataRef.current;
+    if (!latest) return 'Trip data not loaded.';
+    const { nextData, error } = await saveTravelDay(input, editingId, latest, useRemote);
     if (error) return error;
-    setTripData(nextData);
+    commitTripData(nextData);
     return null;
   }
 
   async function handleDeleteTravelDay(day: TravelDay): Promise<string | null> {
-    if (!tripData) return 'Trip data not loaded.';
-    const { nextData, error } = await deleteTravelDay(day.id, tripData, useRemote);
+    const latest = tripDataRef.current;
+    if (!latest) return 'Trip data not loaded.';
+    const { nextData, error } = await deleteTravelDay(day.id, latest, useRemote);
     if (error) return error;
-    setTripData(nextData);
+    commitTripData(nextData);
     return null;
   }
 
@@ -541,52 +666,36 @@ export default function App() {
   }
 
   async function handleSaveCheckIn(input: UpsertCheckInInput): Promise<string | null> {
-    if (!tripData) return 'Trip data not loaded.';
-    const { nextData, error } = await upsertCheckIn(input, tripData, useRemote);
+    const latest = tripDataRef.current;
+    if (!latest) return 'Trip data not loaded.';
+    const { nextData, error } = await upsertCheckIn(input, latest, useRemote);
     if (error) return error;
-    setTripData(nextData);
+    commitTripData(nextData);
     return null;
   }
 
   async function handleMarkCheckInLeft(): Promise<string | null> {
-    if (!tripData || !currentTraveler) return 'Trip data not loaded.';
+    const latest = tripDataRef.current;
+    if (!latest || !currentTraveler) return 'Trip data not loaded.';
     const { nextData, error } = await updateCheckInStatus(
       currentTraveler.id,
       'left',
       null,
-      tripData,
+      latest,
       useRemote
     );
     if (error) return error;
-    setTripData(nextData);
+    commitTripData(nextData);
     return null;
   }
 
   async function handleClearCheckIn(): Promise<string | null> {
-    if (!tripData || !currentTraveler) return 'Trip data not loaded.';
-    const { nextData, error } = await clearCheckIn(currentTraveler.id, tripData, useRemote);
+    const latest = tripDataRef.current;
+    if (!latest || !currentTraveler) return 'Trip data not loaded.';
+    const { nextData, error } = await clearCheckIn(currentTraveler.id, latest, useRemote);
     if (error) return error;
-    setTripData(nextData);
+    commitTripData(nextData);
     return null;
-  }
-
-  async function handleSignOut() {
-    if (supabase && session) {
-      await supabase.auth.signOut();
-    }
-    await clearOfflineData();
-    try {
-      localStorage.removeItem(LAST_USER_EMAIL_KEY);
-      localStorage.removeItem('asia-2027-route-cache-v2');
-    } catch {
-      // ignore storage errors
-    }
-    setOfflineEmail(null);
-    setTripData(null);
-    setLoadedOnce(false);
-    setPendingCount(0);
-    initialCityResolvedRef.current = false;
-    setPreviewMode(false);
   }
 
   const todayIso = getLocalTodayIso();
@@ -612,6 +721,25 @@ export default function App() {
             onUpdate={appUpdate.applyUpdate}
             onDismiss={appUpdate.dismissUpdate}
           />
+        )}
+        {toastError && (
+          <div
+            role="alert"
+            className="flex items-start justify-between gap-2 rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700"
+          >
+            <span className="flex items-start gap-1.5 min-w-0">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span className="leading-snug break-words">{toastError}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setToastError(null)}
+              aria-label="Dismiss error"
+              className="p-0.5 rounded hover:bg-red-100 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         )}
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="min-w-0">

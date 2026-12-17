@@ -18,7 +18,8 @@
 - [ ] Run [`supabase/schema.sql`](supabase/schema.sql) to create tables and Row-Level Security (RLS) policies.
 - [ ] Run [`supabase/seed.sql`](supabase/seed.sql) to load your initial `Asia 2027` cities, hotels, flights, itinerary items, visas, and shopping list.
 - [ ] In **Table Editor → `travelers`**, add the real email addresses for your group members *(Marc's email is pre-filled as `admin`; only emails in this table can sign in and view/edit the trip)*.
-- [ ] In **Authentication → Sign In / Providers → Email**, turn **OFF** *"Confirm email"* so travelers can create a password once and sign in immediately with zero email/SMTP delays (and stay signed in automatically on their phones).
+- [ ] Deploy the [`admin-set-password`](supabase/functions/admin-set-password/index.ts) Edge Function (`supabase functions deploy admin-set-password --no-verify-jwt`) and set `ALLOWED_ORIGINS` in Edge Function secrets to your deployed HTTPS origin.
+- [ ] Use **Docs → Admin: Roles & Passwords** (signed in as an admin) to create/confirm accounts and set passwords for travelers — Migration 016+ requires confirmed emails (`email_confirmed_at`), which `admin-set-password` sets automatically.
 
 ---
 
@@ -31,7 +32,7 @@
   npm.cmd run dev
   ```
 - [ ] Open `http://localhost:5173` and test:
-  - [ ] First-Time Setup (create password) and verify reloading the page keeps you signed in automatically
+  - [ ] Signing in with your admin email/password and verifying reloading the page keeps you signed in automatically
   - [ ] Adding a plan for **All Travelers** and a plan for **Just Me / Selected Travelers**
   - [ ] Switching across all 5 cities on the **Map** tab and tapping pins
   - [ ] Editing a hotel/Airbnb in **Stays** and toggling items in **Docs**

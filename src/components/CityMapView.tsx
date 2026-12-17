@@ -41,7 +41,7 @@ import {
   type TurnIconKind
 } from '../lib/routing';
 import { getItemLocations, getLocationPinKey } from '../lib/itineraryLocations';
-import { cacheCityMapForOffline, loadCachedCityIds, markCityCached } from '../lib/mapCache';
+import { cacheCityMapForOffline, loadCachedCityIds } from '../lib/mapCache';
 import { loadSavedMapOrigin, saveMapOrigin, type SavedMapOrigin } from '../lib/mapOriginPrefs';
 import { safeHttpUrl } from '../lib/url';
 
@@ -572,13 +572,17 @@ export function CityMapView({
     setCachingMap(true);
     setCacheLabel('Preparing…');
     try {
-      const { cachedCount } = await cacheCityMapForOffline(
+      const { cachedCount, failedCount } = await cacheCityMapForOffline(
         city,
         pins.map((p) => ({ lat: p.lat, lng: p.lng })),
         (done, total) => setCacheLabel(`Caching ${done}/${total}…`)
       );
-      setCachedCityIds(markCityCached(city.id));
-      setCacheLabel(`Cached ${city.name} map (${cachedCount} tiles & fonts ready offline)`);
+      setCachedCityIds(loadCachedCityIds());
+      setCacheLabel(
+        cachedCount > 0
+          ? `Cached ${city.name} map (${cachedCount} tiles & fonts ready offline${failedCount > 0 ? `, ${failedCount} skipped` : ''})`
+          : `Could not cache ${city.name} tiles right now. Try again on Wi-Fi.`
+      );
     } catch (err) {
       setCacheLabel(err instanceof Error ? err.message : 'Map cache failed.');
     } finally {
@@ -745,9 +749,20 @@ export function CityMapView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [originScopeKey]);
 
+  const activeOriginRef = useRef(activeOrigin);
+  activeOriginRef.current = activeOrigin;
+
+  // Exclude live-changing GPS lat/lng from auto-triggering route refetches during watchPosition;
+  // explicit GPS locate & Reroute buttons increment rerouteTick instead.
+  const routeOriginKey =
+    activeOrigin.key === 'gps'
+      ? 'gps'
+      : `${activeOrigin.key}:${activeOrigin.lat.toFixed(5)},${activeOrigin.lng.toFixed(5)}`;
+
   // Fetch route when Directions panel is open
   useEffect(() => {
-    if (!directionsOpen || !selectedPin || activeOrigin.key === selectedPin.key) {
+    const origin = activeOriginRef.current;
+    if (!directionsOpen || !selectedPin || origin.key === selectedPin.key) {
       setRoute(null);
       drawRouteOnMap(null, travelMode);
       return;
@@ -757,7 +772,7 @@ export function CityMapView({
     setRouteLoading(true);
 
     fetchDirections(
-      { lat: activeOrigin.lat, lng: activeOrigin.lng },
+      { lat: origin.lat, lng: origin.lng },
       { lat: selectedPin.lat, lng: selectedPin.lng },
       travelMode,
       controller.signal
@@ -765,7 +780,8 @@ export function CityMapView({
       .then((res) => {
         setRoute(res);
         setCurrentStepIdx(0);
-        drawRouteOnMap(res, travelMode, !navigating);
+        lastSpokenStepRef.current = -1;
+        drawRouteOnMap(res, travelMode, !navigatingRef.current);
       })
       .catch((err) => {
         if ((err as Error).name !== 'AbortError') {
@@ -780,7 +796,7 @@ export function CityMapView({
 
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [directionsOpen, selectedPin?.key, activeOrigin.key, activeOrigin.lat, activeOrigin.lng, travelMode, rerouteTick]);
+  }, [directionsOpen, selectedPin?.key, routeOriginKey, travelMode, rerouteTick]);
 
   // Render markers whenever visiblePins or selectedPin changes
   useEffect(() => {
@@ -882,6 +898,7 @@ export function CityMapView({
         const { latitude, longitude } = pos.coords;
         setGpsCoords({ lat: latitude, lng: longitude });
         setUseGpsOrigin(true);
+        setRerouteTick((n) => n + 1);
         setGpsStatus('GPS locked — distances now measured from your location');
         placeOrMoveGpsDot(latitude, longitude);
         mapRef.current?.flyTo({ center: [longitude, latitude], zoom: 14, duration: 600 });

@@ -182,7 +182,10 @@ export function PlanModal({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim()) {
+      setFormError('Please enter a plan title.');
+      return;
+    }
     setSaving(true);
     setFormError(null);
 
@@ -287,7 +290,7 @@ export function PlanModal({
               <select
                 value={cityId === null ? '' : String(cityId)}
                 onChange={(e) => handleCityChange(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-white"
+                className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300 bg-white"
               >
                 <option value="">Travel / Transit (No City)</option>
                 {cities.map((c) => (
@@ -322,7 +325,7 @@ export function PlanModal({
                 disabled={isUnscheduled}
                 value={isUnscheduled ? '' : itemDate}
                 onChange={(e) => setItemDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-400"
+                className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-400"
               />
             </div>
           </div>
@@ -513,7 +516,7 @@ export function PlanModal({
                 }
               }}
               placeholder="Auto-filled from place search, or type a title"
-              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-600"
+              className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-600"
             />
           </div>
 
@@ -577,7 +580,7 @@ export function PlanModal({
                 value={timeLabel}
                 onChange={(e) => setTimeLabel(e.target.value)}
                 placeholder="6:30 PM"
-                className="w-full px-2.5 py-2 text-xs rounded-xl border border-slate-300"
+                className="w-full px-2.5 py-2 text-base sm:text-xs rounded-xl border border-slate-300"
               />
             </div>
             <div className="space-y-1">
@@ -588,7 +591,7 @@ export function PlanModal({
                   setCategory(e.target.value as ItemCategory);
                   setCategoryTouched(true);
                 }}
-                className="w-full px-2 py-2 text-xs rounded-xl border border-slate-300 bg-white"
+                className="w-full px-2 py-2 text-base sm:text-xs rounded-xl border border-slate-300 bg-white"
               >
                 <option value="activity">Activity</option>
                 <option value="food">Food</option>
@@ -606,7 +609,7 @@ export function PlanModal({
                   setStatus(e.target.value as ItemStatus);
                   setStatusTouched(true);
                 }}
-                className="w-full px-2 py-2 text-xs rounded-xl border border-slate-300 bg-white"
+                className="w-full px-2 py-2 text-base sm:text-xs rounded-xl border border-slate-300 bg-white"
               >
                 <option value="confirmed">Confirmed</option>
                 <option value="tentative">Tentative</option>

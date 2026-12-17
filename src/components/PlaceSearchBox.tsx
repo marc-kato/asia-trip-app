@@ -70,7 +70,7 @@ export function PlaceSearchBox({
     };
   }, [showDropdown]);
 
-  async function runSearch(query: string) {
+  async function runSearch(query: string, explicit = false) {
     const trimmed = query.trim();
     if (trimmed.length < 2) {
       setResults([]);
@@ -102,14 +102,18 @@ export function PlaceSearchBox({
     setSearchMessage(null);
 
     try {
-      const found = await searchPlaces(trimmed, city, controller.signal);
+      const found = await searchPlaces(trimmed, city, controller.signal, {
+        allowNominatimFallback: explicit
+      });
       setResults(found);
       setShowDropdown(true);
       if (found.length === 0) {
         setSearchMessage(
-          city
-            ? `No matches found in ${city.name}. Try adding a street name or paste a Google Maps link.`
-            : 'No matches found. Try adding a city or airport name, or paste a Google Maps link.'
+          explicit
+            ? city
+              ? `No matches found in ${city.name}. Try adding a street name or paste a Google Maps link.`
+              : 'No matches found. Try adding a city or airport name, or paste a Google Maps link.'
+            : 'No quick matches — tap Find for deeper address search, or paste a Google Maps link.'
         );
       }
     } catch (err) {
@@ -123,7 +127,7 @@ export function PlaceSearchBox({
     }
   }
 
-  // Debounced live search as the user types
+  // Debounced live search as the user types (Photon only)
   useEffect(() => {
     if (skipNextAutoSearch.current) {
       skipNextAutoSearch.current = false;
@@ -135,7 +139,7 @@ export function PlaceSearchBox({
       return;
     }
     const timer = window.setTimeout(() => {
-      runSearch(locationText);
+      runSearch(locationText, false);
     }, 450);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -231,7 +235,7 @@ export function PlaceSearchBox({
         <button
           type="button"
           disabled={searching || locationText.trim().length < 2}
-          onClick={() => runSearch(locationText)}
+          onClick={() => runSearch(locationText, true)}
           className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shrink-0 disabled:opacity-50 inline-flex items-center gap-1"
         >
           {searching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Find'}

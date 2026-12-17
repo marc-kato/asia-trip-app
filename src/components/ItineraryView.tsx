@@ -207,32 +207,34 @@ export function ItineraryView({
             </span>
           </div>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setReorderMode((v) => !v)}
-            className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border text-xs font-semibold transition ${
-              reorderMode
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-white text-slate-700 border-slate-200 hover:border-teal-600'
-            }`}
-            title="Reorder plans within a day"
-          >
-            <ArrowUpDown className="w-3.5 h-3.5" />
-            {reorderMode ? 'Done' : 'Reorder'}
-          </button>
-          <button
-            type="button"
-            onClick={onAddClick}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 transition"
-          >
-            <Plus className="w-4 h-4" />
-            Add Plan
-          </button>
-        </div>
+        {canEditCity && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setReorderMode((v) => !v)}
+              className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border text-xs font-semibold transition ${
+                reorderMode
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-white text-slate-700 border-slate-200 hover:border-teal-600'
+              }`}
+              title="Reorder plans within a day"
+            >
+              <ArrowUpDown className="w-3.5 h-3.5" />
+              {reorderMode ? 'Done' : 'Reorder'}
+            </button>
+            <button
+              type="button"
+              onClick={onAddClick}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 transition"
+            >
+              <Plus className="w-4 h-4" />
+              Add Plan
+            </button>
+          </div>
+        )}
       </div>
 
-      {reorderMode && (
+      {reorderMode && canEditCity && (
         <div className="bg-teal-50 border border-teal-200 rounded-xl px-3 py-2 text-xs text-teal-800 flex items-center justify-between gap-2">
           <span>Tap <strong>↑</strong> or <strong>↓</strong> on any card to adjust its spot in the day. Saves for everyone.</span>
         </div>
@@ -355,9 +357,11 @@ export function ItineraryView({
               ? `No individual plans in ${city.name}${selectedPerson ? ` for ${selectedPerson.display_name}` : ''} yet`
               : 'No plans match this filter'}
           </p>
-          <p className="text-xs text-slate-500">
-            Tap “Add Plan” and choose <strong>Just Me / Select</strong> to add an individual plan in {city.name}.
-          </p>
+          {canEditCity && (
+            <p className="text-xs text-slate-500">
+              Tap “Add Plan” and choose <strong>Just Me / Select</strong> to add an individual plan in {city.name}.
+            </p>
+          )}
         </div>
       ) : (
         Array.from(grouped.entries()).map(([dateKey, dayItems]) => {
@@ -408,7 +412,7 @@ export function ItineraryView({
                   </span>
                 )}
               </h2>
-              {reorderMode && !isUnscheduledSection && dayItems.length > 1 && hasCustomOrder && (
+              {canEditCity && reorderMode && !isUnscheduledSection && dayItems.length > 1 && hasCustomOrder && (
                 <button
                   type="button"
                   onClick={() => {
@@ -469,7 +473,7 @@ export function ItineraryView({
                   <div className="flex items-start justify-between gap-2">
                     <h3 className="text-sm font-semibold text-slate-900 leading-snug">{item.title}</h3>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      {reorderMode && dayItems.length > 1 && (
+                      {canEditCity && reorderMode && dayItems.length > 1 && (
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
@@ -723,24 +727,26 @@ export function ItineraryView({
                         </a>
                       )}
                     </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => onEditClick(item)}
-                        aria-label="Edit plan"
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteClick(item)}
-                        aria-label="Delete plan"
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    {canEditCity && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onEditClick(item)}
+                          aria-label="Edit plan"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteClick(item)}
+                          aria-label="Delete plan"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </article>
               );

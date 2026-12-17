@@ -358,7 +358,7 @@ alter table public.travel_days enable row level security;
 
 -- 7. RLS Policies
 
--- travelers: members can see group roster; admins can manage roster; members can link their own auth_user_id
+-- travelers: members can see group roster; only admins can manage roster/emails/roles
 drop policy if exists "travelers_select_members" on public.travelers;
 create policy "travelers_select_members" on public.travelers
   for select to authenticated
@@ -626,17 +626,32 @@ begin
     raise exception 'Only the list owner or an admin can update this shopping item' using errcode = '42501';
   end if;
 
-  if v_target_id <> v_caller_id and not v_is_admin and not (v_doc.kind = 'ticket' and v_doc.track_per_person = false) then
-    raise exception 'You can only toggle your own status' using errcode = '42501';
-  end if;
-
   if v_doc.kind = 'ticket' and v_doc.track_per_person = false then
+    if coalesce(array_length(v_doc.responsible_ids, 1), 0) > 0 then
+      if not (v_caller_id = any(v_doc.responsible_ids) or v_is_admin) then
+        raise exception 'Only assigned responsible travelers or an admin can update this shared task' using errcode = '42501';
+      end if;
+    else
+      if not private.is_trip_editor() then
+        raise exception 'Only editors or admins can update group bookings' using errcode = '42501';
+      end if;
+      if coalesce(array_length(v_doc.traveler_ids, 1), 0) > 0
+        and not (v_caller_id = any(v_doc.traveler_ids))
+        and not v_is_admin then
+        raise exception 'Only included travelers or an admin can update this group booking' using errcode = '42501';
+      end if;
+    end if;
+
     if coalesce(array_length(v_doc.checked_by, 1), 0) > 0 then
       v_next_checked := '{}'::bigint[];
     else
       v_next_checked := array[v_caller_id];
     end if;
   else
+    if v_target_id <> v_caller_id and not v_is_admin then
+      raise exception 'You can only toggle your own status' using errcode = '42501';
+    end if;
+
     if v_target_id = any(coalesce(v_doc.checked_by, '{}'::bigint[])) then
       v_next_checked := array_remove(coalesce(v_doc.checked_by, '{}'::bigint[]), v_target_id);
     else

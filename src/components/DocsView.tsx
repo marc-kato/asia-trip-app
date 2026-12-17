@@ -180,114 +180,127 @@ export function DocsView({
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden shadow-2xs">
-          {visas.map((doc) => {
-            const assignedIds = doc.traveler_ids ?? [];
-            const appliesToAll = assignedIds.length === 0;
-            const appliesToSelected = appliesToAll || assignedIds.includes(selectedTraveler.id);
-            const assignedNames = assignedIds
-              .map((id) => travelerById.get(id))
-              .filter(Boolean) as string[];
-            const requiredTotal = appliesToAll ? totalWithEmail : assignedIds.length;
-            const relevantCheckedIds = appliesToAll
-              ? doc.checked_by
-              : doc.checked_by.filter((id) => assignedIds.includes(id));
-            const done = appliesToSelected && doc.checked_by.includes(selectedTraveler.id);
-            const completedNames = relevantCheckedIds
-              .map((id) => travelerById.get(id))
-              .filter(Boolean) as string[];
-            return (
-              <div
-                key={doc.id}
-                className={`p-3.5 flex items-start gap-3 ${!appliesToSelected ? 'bg-slate-50/70' : ''}`}
-              >
-                {appliesToSelected && (
-                  <input
-                    type="checkbox"
-                    aria-label={`Mark ${doc.title} completed for ${selectedTraveler.display_name}`}
-                    checked={done}
-                    disabled={!canEditSelectedVisas}
-                    onChange={() => onToggleDoc(doc, selectedTraveler.id)}
-                    className="mt-1 h-4 w-4 accent-teal-700 rounded cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shrink-0"
-                  />
-                )}
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-start justify-between gap-2">
-                    <div
-                      className={`text-sm font-semibold ${
-                        done
-                          ? 'line-through text-slate-400'
-                          : !appliesToSelected
-                            ? 'text-slate-500'
-                            : 'text-slate-900'
-                      }`}
-                    >
-                      {doc.title}
+          {visas.length === 0 ? (
+            <div className="p-4 text-xs text-slate-500 text-center space-y-1">
+              <p>No visas or entry cards added yet.</p>
+              {canManageTickets && (
+                <p className="text-[11px] text-slate-400">
+                  Tap <strong>+ Add Visa</strong> to track eVisas or digital arrival/departure cards.
+                </p>
+              )}
+            </div>
+          ) : (
+            visas.map((doc) => {
+              const assignedIds = doc.traveler_ids ?? [];
+              const appliesToAll = assignedIds.length === 0;
+              const appliesToSelected = appliesToAll || assignedIds.includes(selectedTraveler.id);
+              const assignedNames = assignedIds
+                .map((id) => travelerById.get(id))
+                .filter(Boolean) as string[];
+              const relevantCheckedIds = appliesToAll
+                ? doc.checked_by
+                : doc.checked_by.filter((id) => assignedIds.includes(id));
+              const done = appliesToSelected && doc.checked_by.includes(selectedTraveler.id);
+              const completedNames = relevantCheckedIds
+                .map((id) => travelerById.get(id))
+                .filter(Boolean) as string[];
+              const requiredTotal = appliesToAll
+                ? Math.max(totalWithEmail, completedNames.length)
+                : assignedIds.length;
+              return (
+                <div
+                  key={doc.id}
+                  className={`p-3.5 flex items-start gap-3 ${!appliesToSelected ? 'bg-slate-50/70' : ''}`}
+                >
+                  {appliesToSelected && (
+                    <input
+                      type="checkbox"
+                      aria-label={`Mark ${doc.title} completed for ${selectedTraveler.display_name}`}
+                      checked={done}
+                      disabled={!canEditSelectedVisas}
+                      onChange={() => onToggleDoc(doc, selectedTraveler.id)}
+                      className="mt-1 h-4 w-4 accent-teal-700 rounded cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shrink-0"
+                    />
+                  )}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <div
+                        className={`text-sm font-semibold ${
+                          done
+                            ? 'line-through text-slate-400'
+                            : !appliesToSelected
+                              ? 'text-slate-500'
+                              : 'text-slate-900'
+                        }`}
+                      >
+                        {doc.title}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {!appliesToSelected ? (
+                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 font-medium">
+                            Not needed
+                          </span>
+                        ) : (
+                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">
+                            {completedNames.length}/{requiredTotal} done
+                          </span>
+                        )}
+                        {canManageTickets && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setModalKind('visa');
+                                setEditingTicket(doc);
+                                setTicketModalOpen(true);
+                              }}
+                              aria-label={`Edit ${doc.title}`}
+                              className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteTicket(doc)}
+                              aria-label={`Delete ${doc.title}`}
+                              className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      {!appliesToSelected ? (
-                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 font-medium">
-                          Not needed
-                        </span>
-                      ) : (
-                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">
-                          {completedNames.length}/{requiredTotal} done
-                        </span>
-                      )}
-                      {canManageTickets && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setModalKind('visa');
-                              setEditingTicket(doc);
-                              setTicketModalOpen(true);
-                            }}
-                            aria-label={`Edit ${doc.title}`}
-                            className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteTicket(doc)}
-                            aria-label={`Delete ${doc.title}`}
-                            className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </>
-                      )}
-                    </div>
+                    {!appliesToAll && assignedNames.length > 0 && (
+                      <div className="text-[11px] text-indigo-700 font-medium">
+                        For: {assignedNames.join(', ')}
+                      </div>
+                    )}
+                    {completedNames.length > 0 && (
+                      <div className="text-[11px] text-emerald-700 font-medium">
+                        Completed: {completedNames.join(', ')}
+                      </div>
+                    )}
+                    {doc.due_date && (
+                      <div className="text-xs font-medium text-amber-700">Target date: {formatTicketDate(doc.due_date)}</div>
+                    )}
+                    {doc.notes && <p className="text-xs text-slate-500 leading-relaxed">{doc.notes}</p>}
+                    {safeHttpUrl(doc.url) && (
+                      <a
+                        href={safeHttpUrl(doc.url)!}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline pt-0.5"
+                      >
+                        Open Official Portal
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
                   </div>
-                  {!appliesToAll && assignedNames.length > 0 && (
-                    <div className="text-[11px] text-indigo-700 font-medium">
-                      For: {assignedNames.join(', ')}
-                    </div>
-                  )}
-                  {completedNames.length > 0 && (
-                    <div className="text-[11px] text-emerald-700 font-medium">
-                      Completed: {completedNames.join(', ')}
-                    </div>
-                  )}
-                  {doc.due_date && (
-                    <div className="text-xs font-medium text-amber-700">Target date: {formatTicketDate(doc.due_date)}</div>
-                  )}
-                  {doc.notes && <p className="text-xs text-slate-500 leading-relaxed">{doc.notes}</p>}
-                  {safeHttpUrl(doc.url) && (
-                    <a
-                      href={safeHttpUrl(doc.url)!}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline pt-0.5"
-                    >
-                      Open Official Portal
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  )}
                 </div>
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
       </section>
 
@@ -374,7 +387,6 @@ export function DocsView({
               const responsibleNames = responsibleIds
                 .map((id) => travelerById.get(id))
                 .filter(Boolean) as string[];
-              const requiredTotal = appliesToAll ? totalWithEmail : assignedIds.length;
               const relevantCheckedIds = appliesToAll
                 ? doc.checked_by
                 : doc.checked_by.filter((id) => assignedIds.includes(id));
@@ -390,6 +402,9 @@ export function DocsView({
               const completedNames = relevantCheckedIds
                 .map((id) => travelerById.get(id))
                 .filter(Boolean) as string[];
+              const requiredTotal = appliesToAll
+                ? Math.max(totalWithEmail, completedNames.length)
+                : assignedIds.length;
               return (
                 <div
                   key={doc.id}

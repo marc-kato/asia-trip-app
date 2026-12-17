@@ -60,28 +60,51 @@ function formatPhotonAddress(p: NonNullable<PhotonFeature['properties']>): strin
   return parts.filter((part, idx) => idx === 0 || part.toLowerCase() !== parts[idx - 1].toLowerCase()).join(', ');
 }
 
+function isValidCoords(lat: number, lng: number): boolean {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180
+  );
+}
+
 /**
  * Extracts lat/lng if the user pastes a Google Maps URL or raw "lat, lng" string.
  */
 export function parseCoordsFromText(text: string): { lat: number; lng: number } | null {
   const atMatch = text.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
   if (atMatch) {
-    return { lat: Number(atMatch[1]), lng: Number(atMatch[2]) };
+    const lat = Number(atMatch[1]);
+    const lng = Number(atMatch[2]);
+    if (isValidCoords(lat, lng)) return { lat, lng };
   }
   const qMatch = text.match(/[?&](?:q|ll|query)=(-?\d+\.\d+),(-?\d+\.\d+)/);
   if (qMatch) {
-    return { lat: Number(qMatch[1]), lng: Number(qMatch[2]) };
+    const lat = Number(qMatch[1]);
+    const lng = Number(qMatch[2]);
+    if (isValidCoords(lat, lng)) return { lat, lng };
   }
   const rawMatch = text.trim().match(/^(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)$/);
   if (rawMatch) {
-    return { lat: Number(rawMatch[1]), lng: Number(rawMatch[2]) };
+    const lat = Number(rawMatch[1]);
+    const lng = Number(rawMatch[2]);
+    if (isValidCoords(lat, lng)) return { lat, lng };
   }
   return null;
 }
 
-export async function searchPlaces(query: string, city: City | null, signal?: AbortSignal): Promise<PlaceResult[]> {
+export async function searchPlaces(
+  query: string,
+  city: City | null,
+  signal?: AbortSignal,
+  options?: { allowNominatimFallback?: boolean }
+): Promise<PlaceResult[]> {
   const trimmed = query.trim();
   if (trimmed.length < 2) return [];
+  const allowNominatim = options?.allowNominatimFallback ?? true;
 
   // 1. Try Photon (OpenStreetMap POI + address autocomplete), biased to the selected city if one is chosen
   const cityHintQuery =
@@ -139,7 +162,11 @@ export async function searchPlaces(query: string, city: City | null, signal?: Ab
     if ((err as Error).name === 'AbortError') throw err;
   }
 
-  // 2. Fallback to Nominatim with city name appended (great for exact street addresses & niche POIs)
+  if (!allowNominatim) {
+    return [];
+  }
+
+  // 2. Fallback to Nominatim on explicit Find (respects Nominatim's no-autocomplete usage policy)
   try {
     const nomUrl = new URL('https://nominatim.openstreetmap.org/search');
     nomUrl.searchParams.set('format', 'jsonv2');

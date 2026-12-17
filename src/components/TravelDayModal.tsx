@@ -174,7 +174,7 @@ export function TravelDayModal({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="e.g., SFO Departure"
-              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+              className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
             />
           </div>
 
@@ -185,7 +185,7 @@ export function TravelDayModal({
               required
               value={dayDate}
               onChange={(e) => setDayDate(e.target.value)}
-              className="block w-full min-w-0 max-w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-white"
+              className="block w-full min-w-0 max-w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300 bg-white"
             />
           </div>
 
@@ -196,7 +196,7 @@ export function TravelDayModal({
               value={timeLabel}
               onChange={(e) => setTimeLabel(e.target.value)}
               placeholder="e.g., 7:00 PM, Morning, Evening"
-              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+              className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
             />
             <p className="text-[11px] text-slate-400">
               Used to auto-order alongside flights and plans on All Trip.
@@ -247,7 +247,7 @@ export function TravelDayModal({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="e.g., Crossing International Date Line, van pickup at SMF..."
-              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300"
+              className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300"
             />
           </div>
 

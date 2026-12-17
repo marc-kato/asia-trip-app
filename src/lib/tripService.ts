@@ -21,8 +21,15 @@ export type NewDocInput = Omit<DocItem, 'id'>;
 export type UpsertCheckInInput = Omit<CheckIn, 'updated_at'>;
 export type NewTravelDayInput = Omit<TravelDay, 'id' | 'updated_at'>;
 
+let tempIdSeq = 0;
+
 function makeId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function makeTempId(): number {
+  tempIdSeq = (tempIdSeq + 1) % 1000;
+  return -(Date.now() * 1000 + tempIdSeq);
 }
 
 function isMissingRpcError(error: { code?: string; message?: string } | null | undefined): boolean {
@@ -55,7 +62,9 @@ function isPermanentDbError(error: { code?: string; message?: string } | null | 
   return false;
 }
 
-export async function flushPendingMutations(): Promise<{ flushed: number; remaining: number }> {
+let flushInFlight: Promise<{ flushed: number; remaining: number }> | null = null;
+
+async function runFlushPendingMutations(): Promise<{ flushed: number; remaining: number }> {
   if (!supabase || !navigator.onLine) {
     const queued = await loadPendingMutations();
     return { flushed: 0, remaining: queued.length };
@@ -69,10 +78,30 @@ export async function flushPendingMutations(): Promise<{ flushed: number; remain
       let err: { code?: string; message?: string } | null = null;
 
       if (m.action === 'insert') {
-        const res = await supabase.from(m.table).insert(m.payload);
+        let res = await supabase.from(m.table).insert(m.payload);
+        if (
+          res.error &&
+          m.table === 'itinerary_items' &&
+          isMissingLocationsColumnError(res.error) &&
+          !needsLocationsColumn(m.payload.locations as NewItineraryInput['locations'])
+        ) {
+          const legacyPayload = { ...m.payload };
+          delete legacyPayload.locations;
+          res = await supabase.from(m.table).insert(legacyPayload);
+        }
         err = res.error;
       } else if (m.action === 'update') {
-        const res = await supabase.from(m.table).update(m.payload).eq('id', m.rowId);
+        let res = await supabase.from(m.table).update(m.payload).eq('id', m.rowId);
+        if (
+          res.error &&
+          m.table === 'itinerary_items' &&
+          isMissingLocationsColumnError(res.error) &&
+          !needsLocationsColumn(m.payload.locations as NewItineraryInput['locations'])
+        ) {
+          const legacyPayload = { ...m.payload };
+          delete legacyPayload.locations;
+          res = await supabase.from(m.table).update(legacyPayload).eq('id', m.rowId);
+        }
         err = res.error;
       } else if (m.action === 'delete') {
         const res = await supabase.from(m.table).delete().eq('id', m.rowId);
@@ -147,6 +176,14 @@ export async function flushPendingMutations(): Promise<{ flushed: number; remain
 
   const remaining = (await loadPendingMutations()).length;
   return { flushed, remaining };
+}
+
+export function flushPendingMutations(): Promise<{ flushed: number; remaining: number }> {
+  if (flushInFlight) return flushInFlight;
+  flushInFlight = runFlushPendingMutations().finally(() => {
+    flushInFlight = null;
+  });
+  return flushInFlight;
 }
 
 export async function fetchTripData(useRemote: boolean): Promise<{ data: TripData; fromCache: boolean; pendingCount: number }> {
@@ -227,7 +264,7 @@ export async function addItineraryItem(
   currentData: TripData,
   useRemote: boolean
 ): Promise<{ nextData: TripData; queued: boolean; error?: string | null }> {
-  const tempId = -Date.now();
+  const tempId = makeTempId();
   const optimisticItem: ItineraryItem = {
     ...input,
     id: tempId,
@@ -404,9 +441,9 @@ export async function batchUpdateItinerarySortOrder(
   updates: Array<{ id: number; sort_order: number }>,
   currentData: TripData,
   useRemote: boolean
-): Promise<{ nextData: TripData; queued: boolean }> {
+): Promise<{ nextData: TripData; queued: boolean; error: string | null }> {
   if (updates.length === 0) {
-    return { nextData: currentData, queued: false };
+    return { nextData: currentData, queued: false, error: null };
   }
 
   const updateMap = new Map(updates.map((u) => [u.id, u.sort_order]));
@@ -421,18 +458,29 @@ export async function batchUpdateItinerarySortOrder(
   await saveCachedTrip(nextData);
 
   if (useRemote && supabase && navigator.onLine) {
+    const remoteUpdates = updates.filter((u) => u.id > 0);
+    const localUpdates = updates.filter((u) => u.id < 0);
     const results = await Promise.all(
-      updates
-        .filter((u) => u.id > 0)
-        .map((u) => supabase!.from('itinerary_items').update({ sort_order: u.sort_order }).eq('id', u.id))
+      remoteUpdates.map((u) => supabase!.from('itinerary_items').update({ sort_order: u.sort_order }).eq('id', u.id))
     );
+    const permErr = results.find((r) => isPermanentDbError(r.error))?.error;
+    if (permErr) {
+      await saveCachedTrip(currentData);
+      return { nextData: currentData, queued: false, error: `Could not reorder plans: ${permErr.message}` };
+    }
+
+    for (const u of localUpdates) {
+      await updateQueuedInsertPayload('itinerary_items', u.id, { sort_order: u.sort_order });
+    }
+
     const failed = results.some((r) => Boolean(r.error));
     if (!failed) {
-      return { nextData, queued: false };
+      return { nextData, queued: false, error: null };
     }
   }
 
   if (useRemote && supabase) {
+    let queuedAny = false;
     for (const u of updates) {
       if (u.id > 0) {
         await enqueueMutation({
@@ -443,12 +491,15 @@ export async function batchUpdateItinerarySortOrder(
           payload: { sort_order: u.sort_order },
           createdAt: nowIso
         });
+        queuedAny = true;
+      } else {
+        await updateQueuedInsertPayload('itinerary_items', u.id, { sort_order: u.sort_order });
       }
     }
-    return { nextData, queued: true };
+    return { nextData, queued: queuedAny, error: null };
   }
 
-  return { nextData, queued: false };
+  return { nextData, queued: false, error: null };
 }
 
 function isMissingTravelDayOrderColumnError(error: { code?: string; message?: string } | null | undefined): boolean {
@@ -509,6 +560,7 @@ export async function batchUpdateDayEntrySortOrder(
 
   if (useRemote && supabase && navigator.onLine) {
     const remoteUpdates = updates.filter((u) => u.id > 0);
+    const localUpdates = updates.filter((u) => u.id < 0);
     const results = await Promise.all(
       remoteUpdates.map((u) =>
         supabase!.from(tableForKind(u.kind)).update({ sort_order: u.sort_order }).eq('id', u.id)
@@ -525,6 +577,20 @@ export async function batchUpdateDayEntrySortOrder(
       };
     }
 
+    const permErr = results.find((r) => isPermanentDbError(r.error))?.error;
+    if (permErr) {
+      await saveCachedTrip(currentData);
+      return {
+        nextData: currentData,
+        queued: false,
+        error: `Could not reorder entries: ${permErr.message}`
+      };
+    }
+
+    for (const u of localUpdates) {
+      await updateQueuedInsertPayload(tableForKind(u.kind), u.id, { sort_order: u.sort_order });
+    }
+
     const failed = results.some((r) => Boolean(r.error));
     if (!failed) {
       return { nextData, queued: false, error: null };
@@ -532,6 +598,7 @@ export async function batchUpdateDayEntrySortOrder(
   }
 
   if (useRemote && supabase) {
+    let queuedAny = false;
     for (const u of updates) {
       if (u.id > 0) {
         await enqueueMutation({
@@ -542,9 +609,12 @@ export async function batchUpdateDayEntrySortOrder(
           payload: { sort_order: u.sort_order },
           createdAt: nowIso
         });
+        queuedAny = true;
+      } else {
+        await updateQueuedInsertPayload(tableForKind(u.kind), u.id, { sort_order: u.sort_order });
       }
     }
-    return { nextData, queued: true, error: null };
+    return { nextData, queued: queuedAny, error: null };
   }
 
   return { nextData, queued: false, error: null };
@@ -641,7 +711,7 @@ export async function saveStay(
     return { nextData, queued, error: null };
   }
 
-  const tempId = -Date.now();
+  const tempId = makeTempId();
   if (useRemote && supabase && navigator.onLine) {
     const { data, error } = await supabase.from('stays').insert(input).select('*').single();
     if (!error && data) {
@@ -745,54 +815,57 @@ export async function toggleDocCheck(
     }
 
     if (rpcRes.error && !isMissingRpcError(rpcRes.error)) {
-      return {
-        nextData: currentData,
-        queued: false,
-        error: `Could not save check: ${rpcRes.error.message}`
-      };
-    }
+      if (isPermanentDbError(rpcRes.error)) {
+        return {
+          nextData: currentData,
+          queued: false,
+          error: `Could not save check: ${rpcRes.error.message}`
+        };
+      }
+      // Transient network error: fall through to offline queue below
+    } else {
+      // Graceful fallback when migration 016 hasn't been applied yet
+      const { data: latestRow, error: readErr } = await supabase
+        .from('docs_and_lists')
+        .select('checked_by')
+        .eq('id', doc.id)
+        .single();
 
-    // Graceful fallback when migration 016 hasn't been applied yet
-    const { data: latestRow, error: readErr } = await supabase
-      .from('docs_and_lists')
-      .select('checked_by')
-      .eq('id', doc.id)
-      .single();
+      const baseChecked: number[] =
+        !readErr && Array.isArray(latestRow?.checked_by) ? (latestRow.checked_by as number[]) : doc.checked_by;
 
-    const baseChecked: number[] =
-      !readErr && Array.isArray(latestRow?.checked_by) ? (latestRow.checked_by as number[]) : doc.checked_by;
+      const nextChecked = isSingleGroupCheck
+        ? baseChecked.length > 0
+          ? []
+          : [travelerId]
+        : baseChecked.includes(travelerId)
+          ? baseChecked.filter((id) => id !== travelerId)
+          : [...baseChecked, travelerId];
 
-    const nextChecked = isSingleGroupCheck
-      ? baseChecked.length > 0
-        ? []
-        : [travelerId]
-      : baseChecked.includes(travelerId)
-        ? baseChecked.filter((id) => id !== travelerId)
-        : [...baseChecked, travelerId];
+      const { data, error } = await supabase
+        .from('docs_and_lists')
+        .update({ checked_by: nextChecked })
+        .eq('id', doc.id)
+        .select('*')
+        .single();
 
-    const { data, error } = await supabase
-      .from('docs_and_lists')
-      .update({ checked_by: nextChecked })
-      .eq('id', doc.id)
-      .select('*')
-      .single();
+      if (!error && data) {
+        const nextData: TripData = {
+          ...currentData,
+          docs: currentData.docs.map((d) => (d.id === doc.id ? (data as DocItem) : d)),
+          lastSyncedAt: new Date().toISOString()
+        };
+        await saveCachedTrip(nextData);
+        return { nextData, queued: false, error: null };
+      }
 
-    if (!error && data) {
-      const nextData: TripData = {
-        ...currentData,
-        docs: currentData.docs.map((d) => (d.id === doc.id ? (data as DocItem) : d)),
-        lastSyncedAt: new Date().toISOString()
-      };
-      await saveCachedTrip(nextData);
-      return { nextData, queued: false, error: null };
-    }
-
-    if (error) {
-      return {
-        nextData: currentData,
-        queued: false,
-        error: `Could not save check: ${error.message}`
-      };
+      if (error && isPermanentDbError(error)) {
+        return {
+          nextData: currentData,
+          queued: false,
+          error: `Could not save check: ${error.message}`
+        };
+      }
     }
   }
 
@@ -835,7 +908,7 @@ export async function addShoppingItem(
   travelerId: number,
   currentData: TripData,
   useRemote: boolean
-): Promise<{ nextData: TripData; queued: boolean }> {
+): Promise<{ nextData: TripData; queued: boolean; error: string | null }> {
   const input: NewDocInput = {
     kind: 'shopping',
     city_id: null,
@@ -847,7 +920,7 @@ export async function addShoppingItem(
     sort_order: 20 + currentData.docs.length,
     created_by: travelerId
   };
-  const tempId = -Date.now();
+  const tempId = makeTempId();
 
   if (useRemote && supabase && navigator.onLine) {
     const { data, error } = await supabase.from('docs_and_lists').insert(input).select('*').single();
@@ -858,10 +931,10 @@ export async function addShoppingItem(
         lastSyncedAt: new Date().toISOString()
       };
       await saveCachedTrip(nextData);
-      return { nextData, queued: false };
+      return { nextData, queued: false, error: null };
     }
     if (error && isPermanentDbError(error)) {
-      return { nextData: currentData, queued: false };
+      return { nextData: currentData, queued: false, error: `Could not add shopping item: ${error.message}` };
     }
   }
 
@@ -881,7 +954,7 @@ export async function addShoppingItem(
     docs: [...currentData.docs, { ...input, id: tempId }]
   };
   await saveCachedTrip(nextData);
-  return { nextData, queued: useRemote };
+  return { nextData, queued: useRemote, error: null };
 }
 
 export async function deleteShoppingItem(
@@ -978,7 +1051,7 @@ export async function saveTicketDoc(
         await saveCachedTrip(nextData);
         return { nextData, queued: false, error: null };
       }
-      if (error) {
+      if (error && isPermanentDbError(error)) {
         return {
           nextData: currentData,
           queued: false,
@@ -1030,7 +1103,7 @@ export async function saveTicketDoc(
     sort_order: 10 + currentData.docs.filter((d) => d.kind === input.kind).length,
     created_by: travelerId
   };
-  const tempId = -Date.now();
+  const tempId = makeTempId();
 
   if (useRemote && supabase && navigator.onLine) {
     const { data, error } = await supabase.from('docs_and_lists').insert(newDoc).select('*').single();
@@ -1043,7 +1116,7 @@ export async function saveTicketDoc(
       await saveCachedTrip(nextData);
       return { nextData, queued: false, error: null };
     }
-    if (error) {
+    if (error && isPermanentDbError(error)) {
       return {
         nextData: currentData,
         queued: false,
@@ -1095,49 +1168,52 @@ export async function toggleItineraryRsvp(
     }
 
     if (rpcRes.error && !isMissingRpcError(rpcRes.error)) {
-      return {
-        nextData: currentData,
-        queued: false,
-        error: `Could not save RSVP: ${rpcRes.error.message}`
-      };
-    }
+      if (isPermanentDbError(rpcRes.error)) {
+        return {
+          nextData: currentData,
+          queued: false,
+          error: `Could not save RSVP: ${rpcRes.error.message}`
+        };
+      }
+      // Transient network error: fall through to offline queue below
+    } else {
+      const { data: latestRow, error: readErr } = await supabase
+        .from('itinerary_items')
+        .select('rsvp_ids')
+        .eq('id', item.id)
+        .single();
 
-    const { data: latestRow, error: readErr } = await supabase
-      .from('itinerary_items')
-      .select('rsvp_ids')
-      .eq('id', item.id)
-      .single();
+      const baseRsvps: number[] =
+        !readErr && Array.isArray(latestRow?.rsvp_ids) ? (latestRow.rsvp_ids as number[]) : (item.rsvp_ids ?? []);
 
-    const baseRsvps: number[] =
-      !readErr && Array.isArray(latestRow?.rsvp_ids) ? (latestRow.rsvp_ids as number[]) : (item.rsvp_ids ?? []);
+      const nextRsvps = baseRsvps.includes(travelerId)
+        ? baseRsvps.filter((id) => id !== travelerId)
+        : [...baseRsvps, travelerId];
 
-    const nextRsvps = baseRsvps.includes(travelerId)
-      ? baseRsvps.filter((id) => id !== travelerId)
-      : [...baseRsvps, travelerId];
-
-    const { data, error } = await supabase
-      .from('itinerary_items')
-      .update({ rsvp_ids: nextRsvps })
-      .eq('id', item.id)
-      .select('*')
-      .single();
-    if (!error && data) {
-      const nextData: TripData = {
-        ...currentData,
-        itineraryItems: currentData.itineraryItems.map((it) => (it.id === item.id ? (data as ItineraryItem) : it)),
-        lastSyncedAt: new Date().toISOString()
-      };
-      await saveCachedTrip(nextData);
-      return { nextData, queued: false, error: null };
-    }
-    if (error) {
-      return {
-        nextData: currentData,
-        queued: false,
-        error: error.message.includes('rsvp_ids')
-          ? 'Run supabase/migrations/004_itinerary_rsvps.sql in Supabase SQL Editor first to save RSVPs.'
-          : `Could not save RSVP: ${error.message}`
-      };
+      const { data, error } = await supabase
+        .from('itinerary_items')
+        .update({ rsvp_ids: nextRsvps })
+        .eq('id', item.id)
+        .select('*')
+        .single();
+      if (!error && data) {
+        const nextData: TripData = {
+          ...currentData,
+          itineraryItems: currentData.itineraryItems.map((it) => (it.id === item.id ? (data as ItineraryItem) : it)),
+          lastSyncedAt: new Date().toISOString()
+        };
+        await saveCachedTrip(nextData);
+        return { nextData, queued: false, error: null };
+      }
+      if (error && isPermanentDbError(error)) {
+        return {
+          nextData: currentData,
+          queued: false,
+          error: error.message.includes('rsvp_ids')
+            ? 'Run supabase/migrations/004_itinerary_rsvps.sql in Supabase SQL Editor first to save RSVPs.'
+            : `Could not save RSVP: ${error.message}`
+        };
+      }
     }
   }
 
@@ -1219,7 +1295,7 @@ export async function saveFlight(
     return { nextData, queued, error: null };
   }
 
-  const tempId = -Date.now();
+  const tempId = makeTempId();
   if (useRemote && supabase && navigator.onLine) {
     const { data, error } = await supabase.from('flights').insert(input).select('*').single();
     if (!error && data) {
@@ -1331,7 +1407,7 @@ export async function addCity(
     return { nextData, newCity: created, error: null };
   }
 
-  const created: City = { ...input, id: -Date.now() };
+  const created: City = { ...input, id: makeTempId() };
   const nextCities = [...currentData.cities, created].sort(
     (a, b) => a.start_date.localeCompare(b.start_date) || a.sort_order - b.sort_order
   );
@@ -1652,7 +1728,7 @@ export async function saveTravelDay(
 
   const saved: TravelDay = {
     ...input,
-    id: editingId ?? -Date.now(),
+    id: editingId ?? makeTempId(),
     updated_at: now
   };
   const nextTravelDays = [

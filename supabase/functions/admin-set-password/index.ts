@@ -27,7 +27,8 @@ function isOriginAllowed(origin: string | null): boolean {
     return configured.includes(origin);
   }
 
-  // Safe default when ALLOWED_ORIGINS is not configured yet: local dev + common static hosts
+  // Fallback when ALLOWED_ORIGINS secret is not configured yet: log warning and allow local dev / static hosts
+  console.warn('admin-set-password: ALLOWED_ORIGINS secret is not set; set it in Supabase Function secrets for strict CORS.');
   if (DEFAULT_DEV_ORIGINS.has(origin)) return true;
   try {
     const parsed = new URL(origin);
@@ -157,10 +158,13 @@ Deno.serve(async (req) => {
     if (typeof password !== 'string') {
       return jsonResponse({ error: 'Password is required' }, 400, origin);
     }
-    const cleanPassword = password.trim();
-    if (cleanPassword.length < 8 || cleanPassword.length > 128) {
+    if (password !== password.trim()) {
+      return jsonResponse({ error: 'Password cannot start or end with spaces' }, 400, origin);
+    }
+    if (password.length < 8 || password.length > 128) {
       return jsonResponse({ error: 'Password must be between 8 and 128 characters' }, 400, origin);
     }
+    const cleanPassword = password;
 
     // 4. Fetch target traveler from allowlist
     const { data: target, error: targetErr } = await supabaseAdmin

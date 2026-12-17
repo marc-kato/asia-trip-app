@@ -1,5 +1,6 @@
 import type { City } from '../data/types';
 
+const STYLE_CACHE_NAME = 'map-style-cache';
 const TILE_CACHE_NAME = 'map-tiles-cache';
 const CACHED_CITIES_KEY = 'asia-2027-cached-cities-v1';
 const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
@@ -76,16 +77,22 @@ export async function cacheCityMapForOffline(
     throw new Error('Offline Cache Storage is not supported in this browser.');
   }
 
-  const cache = await caches.open(TILE_CACHE_NAME);
+  const [styleCache, tileCache] = await Promise.all([
+    caches.open(STYLE_CACHE_NAME),
+    caches.open(TILE_CACHE_NAME)
+  ]);
 
-  // 1. Cache Style JSON, Sprites, basic English/Latin Font Glyphs, and discover vector tile template
-  const urlsToCache = new Set<string>([STYLE_URL]);
+  // 1. Cache Style JSON & TileJSON in map-style-cache (matching Workbox's StaleWhileRevalidate route),
+  //    and collect Sprites, basic English/Latin Font Glyphs, and vector tiles for map-tiles-cache.
+  const urlsToCache = new Set<string>();
   let tileTemplate: string | null = null;
+  let styleCached = false;
 
   try {
     const styleRes = await fetch(STYLE_URL);
     if (styleRes.ok) {
-      await cache.put(STYLE_URL, styleRes.clone());
+      await styleCache.put(STYLE_URL, styleRes.clone());
+      styleCached = true;
       const styleJson = (await styleRes.json()) as StyleJson;
 
       if (styleJson.sprite) {
@@ -115,11 +122,10 @@ export async function cacheCityMapForOffline(
           break;
         }
         if (src.url) {
-          urlsToCache.add(src.url);
           try {
             const tjRes = await fetch(src.url);
             if (tjRes.ok) {
-              await cache.put(src.url, tjRes.clone());
+              await styleCache.put(src.url, tjRes.clone());
               const tj = (await tjRes.json()) as TileJson;
               if (tj.tiles && tj.tiles.length > 0) {
                 tileTemplate = tj.tiles[0];
@@ -134,6 +140,10 @@ export async function cacheCityMapForOffline(
     }
   } catch {
     throw new Error('Could not reach map tile server right now.');
+  }
+
+  if (!styleCached) {
+    throw new Error('Could not download map style right now.');
   }
 
   const points = [{ lat: city.center_lat, lng: city.center_lng }, ...pinCoords];
@@ -217,13 +227,13 @@ export async function cacheCityMapForOffline(
     await Promise.all(
       batch.map(async (url) => {
         try {
-          const existing = await cache.match(url);
+          const existing = await tileCache.match(url);
           if (existing) {
             cachedCount += 1;
           } else {
             const res = await fetch(url);
             if (res.ok) {
-              await cache.put(url, res);
+              await tileCache.put(url, res);
               cachedCount += 1;
             } else {
               failedCount += 1;
@@ -239,6 +249,8 @@ export async function cacheCityMapForOffline(
     );
   }
 
-  markCityCached(city.id);
+  if (cachedCount > 0) {
+    markCityCached(city.id);
+  }
   return { cachedCount, failedCount };
 }

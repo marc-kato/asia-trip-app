@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeftRight, Coins, RefreshCw } from 'lucide-react';
 import type { City } from '../data/types';
 
-type CurrencyCode = 'HKD' | 'MOP' | 'LAK' | 'THB';
+type CurrencyCode = 'HKD' | 'MOP' | 'LAK' | 'THB' | 'PHP' | 'JPY' | 'TWD' | 'VND' | 'SGD';
 
 interface CurrencyMeta {
   code: CurrencyCode;
@@ -10,13 +10,23 @@ interface CurrencyMeta {
   symbol: string;
   defaultPerUsd: number;
   presets: number[];
+  zeroDecimals?: boolean;
 }
+
+const CORE_CURRENCIES: CurrencyCode[] = ['HKD', 'MOP', 'LAK', 'THB'];
+const EXTRA_CURRENCIES: CurrencyCode[] = ['PHP', 'JPY', 'TWD', 'VND', 'SGD'];
+const ALL_CURRENCIES: CurrencyCode[] = [...CORE_CURRENCIES, ...EXTRA_CURRENCIES];
 
 const CURRENCIES: Record<CurrencyCode, CurrencyMeta> = {
   HKD: { code: 'HKD', name: 'Hong Kong Dollar', symbol: 'HK$', defaultPerUsd: 7.78, presets: [50, 100, 300, 500] },
   MOP: { code: 'MOP', name: 'Macau Pataca', symbol: 'MOP$', defaultPerUsd: 8.01, presets: [50, 100, 300, 500] },
-  LAK: { code: 'LAK', name: 'Lao Kip', symbol: '₭', defaultPerUsd: 21800, presets: [20000, 50000, 100000, 250000] },
-  THB: { code: 'THB', name: 'Thai Baht', symbol: '฿', defaultPerUsd: 34.5, presets: [100, 200, 500, 1000] }
+  LAK: { code: 'LAK', name: 'Lao Kip', symbol: '₭', defaultPerUsd: 21800, presets: [20000, 50000, 100000, 250000], zeroDecimals: true },
+  THB: { code: 'THB', name: 'Thai Baht', symbol: '฿', defaultPerUsd: 34.5, presets: [100, 200, 500, 1000] },
+  PHP: { code: 'PHP', name: 'Philippine Peso', symbol: '₱', defaultPerUsd: 58.0, presets: [200, 500, 1000, 2000] },
+  JPY: { code: 'JPY', name: 'Japanese Yen', symbol: '¥', defaultPerUsd: 152, presets: [500, 1000, 3000, 5000], zeroDecimals: true },
+  TWD: { code: 'TWD', name: 'New Taiwan Dollar', symbol: 'NT$', defaultPerUsd: 32.5, presets: [100, 300, 500, 1000] },
+  VND: { code: 'VND', name: 'Vietnamese Dong', symbol: '₫', defaultPerUsd: 25400, presets: [50000, 100000, 200000, 500000], zeroDecimals: true },
+  SGD: { code: 'SGD', name: 'Singapore Dollar', symbol: 'S$', defaultPerUsd: 1.34, presets: [10, 20, 50, 100] }
 };
 
 const FX_CACHE_KEY = 'asia-2027-fx-rates-v1';
@@ -32,16 +42,19 @@ function defaultCurrencyForCity(city: City): CurrencyCode {
   if (slug === 'macau' || country.includes('macau')) return 'MOP';
   if (slug === 'hong-kong' || country.includes('hong kong')) return 'HKD';
   if (slug === 'bangkok' || country.includes('thailand')) return 'THB';
+  if (country.includes('philippines') || slug.includes('manila') || slug.includes('cebu')) return 'PHP';
+  if (country.includes('japan') || slug.includes('tokyo') || slug.includes('osaka') || slug.includes('kyoto')) return 'JPY';
+  if (country.includes('taiwan') || slug.includes('taipei')) return 'TWD';
+  if (country.includes('vietnam') || slug.includes('hanoi') || slug.includes('ho-chi-minh') || slug.includes('da-nang')) return 'VND';
+  if (country.includes('singapore') || slug.includes('singapore')) return 'SGD';
   return 'LAK';
 }
 
 function loadCachedRates(): CachedRates {
-  const defaults: Record<CurrencyCode, number> = {
-    HKD: CURRENCIES.HKD.defaultPerUsd,
-    MOP: CURRENCIES.MOP.defaultPerUsd,
-    LAK: CURRENCIES.LAK.defaultPerUsd,
-    THB: CURRENCIES.THB.defaultPerUsd
-  };
+  const defaults = ALL_CURRENCIES.reduce((acc, code) => {
+    acc[code] = CURRENCIES[code].defaultPerUsd;
+    return acc;
+  }, {} as Record<CurrencyCode, number>);
   try {
     const raw = localStorage.getItem(FX_CACHE_KEY);
     if (!raw) return { rates: defaults, updatedAt: null };
@@ -107,13 +120,12 @@ export function CurrencyConverter({ city }: CurrencyConverterProps) {
         if (r) {
           const safeRate = (val: number | undefined, fallback: number) =>
             typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : fallback;
+          const nextRates = ALL_CURRENCIES.reduce((acc, code) => {
+            acc[code] = safeRate(r[code], cached.rates[code]);
+            return acc;
+          }, {} as Record<CurrencyCode, number>);
           const next: CachedRates = {
-            rates: {
-              HKD: safeRate(r.HKD, cached.rates.HKD),
-              MOP: safeRate(r.MOP, cached.rates.MOP),
-              LAK: safeRate(r.LAK, cached.rates.LAK),
-              THB: safeRate(r.THB, cached.rates.THB)
-            },
+            rates: nextRates,
             updatedAt: new Date().toISOString()
           };
           setCached(next);
@@ -161,7 +173,7 @@ export function CurrencyConverter({ city }: CurrencyConverterProps) {
       return `$${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD`;
     }
     const local = numeric * rate;
-    const digits = currency === 'LAK' ? 0 : 2;
+    const digits = meta.zeroDecimals ? 0 : 2;
     return `${meta.symbol}${local.toLocaleString('en-US', {
       minimumFractionDigits: digits,
       maximumFractionDigits: digits
@@ -171,6 +183,13 @@ export function CurrencyConverter({ city }: CurrencyConverterProps) {
   function formatPreset(val: number): string {
     if (val >= 1000) return `${val / 1000}k`;
     return String(val);
+  }
+
+  function selectCurrency(code: CurrencyCode) {
+    setCurrency(code);
+    if (direction === 'local-to-usd') {
+      setAmountText(String(CURRENCIES[code].presets[1]));
+    }
   }
 
   return (
@@ -193,27 +212,45 @@ export function CurrencyConverter({ city }: CurrencyConverterProps) {
       </div>
 
       <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-2xs">
-        {/* Currency selector pills */}
-        <div className="grid grid-cols-4 gap-1.5">
-          {(['HKD', 'MOP', 'LAK', 'THB'] as CurrencyCode[]).map((code) => (
-            <button
-              key={code}
-              type="button"
-              onClick={() => {
-                setCurrency(code);
-                if (direction === 'local-to-usd') {
-                  setAmountText(String(CURRENCIES[code].presets[1]));
-                }
-              }}
-              className={`py-1.5 rounded-xl text-xs font-semibold border transition ${
-                currency === code
-                  ? 'bg-teal-700 text-white border-teal-700'
-                  : 'bg-slate-50 text-slate-700 border-slate-200'
-              }`}
-            >
-              {code}
-            </button>
-          ))}
+        {/* Currency selector pills + side-trip currency picker */}
+        <div className="flex items-center gap-1.5">
+          <div className="grid grid-cols-4 gap-1.5 flex-1">
+            {CORE_CURRENCIES.map((code) => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => selectCurrency(code)}
+                className={`py-1.5 rounded-xl text-xs font-semibold border transition ${
+                  currency === code
+                    ? 'bg-teal-700 text-white border-teal-700'
+                    : 'bg-slate-50 text-slate-700 border-slate-200'
+                }`}
+              >
+                {code}
+              </button>
+            ))}
+          </div>
+          <select
+            aria-label="More side-trip currencies"
+            value={EXTRA_CURRENCIES.includes(currency) ? currency : ''}
+            onChange={(e) => {
+              if (e.target.value) selectCurrency(e.target.value as CurrencyCode);
+            }}
+            className={`py-1.5 px-2 rounded-xl text-xs font-semibold border transition shrink-0 ${
+              EXTRA_CURRENCIES.includes(currency)
+                ? 'bg-teal-700 text-white border-teal-700'
+                : 'bg-slate-50 text-slate-600 border-slate-200'
+            }`}
+          >
+            <option value="" className="text-slate-700 bg-white">
+              More…
+            </option>
+            {EXTRA_CURRENCIES.map((code) => (
+              <option key={code} value={code} className="text-slate-800 bg-white">
+                {code}
+              </option>
+            ))}
+          </select>
         </div>
 
         {/* Amount input & Swap button */}
@@ -268,7 +305,7 @@ export function CurrencyConverter({ city }: CurrencyConverterProps) {
             ))}
           </div>
           <span className="text-[10px] text-slate-400 shrink-0">
-            1 USD ≈ {rate.toLocaleString('en-US', { maximumFractionDigits: currency === 'LAK' ? 0 : 2 })} {currency}
+            1 USD ≈ {rate.toLocaleString('en-US', { maximumFractionDigits: meta.zeroDecimals ? 0 : 2 })} {currency}
           </span>
         </div>
       </div>
