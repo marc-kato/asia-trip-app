@@ -30,6 +30,7 @@ interface PlaceInsightsBarProps {
   todayIso: string;
   city: City | null;
   compact?: boolean;
+  embedded?: boolean;
   onShowTaxi?: (target: TaxiCardTarget) => void;
 }
 
@@ -42,6 +43,7 @@ export function PlaceInsightsBar({
   todayIso,
   city,
   compact = false,
+  embedded = false,
   onShowTaxi
 }: PlaceInsightsBarProps) {
   const [expanded, setExpanded] = useState(false);
@@ -86,7 +88,15 @@ export function PlaceInsightsBar({
     : null;
 
   return (
-    <div className={compact ? 'mt-1.5 space-y-1.5' : 'rounded-xl bg-slate-50/90 border border-slate-200/80 p-2.5 space-y-2'}>
+    <div
+      className={
+        embedded
+          ? 'mt-1.5 pt-1.5 border-t border-slate-200/70 space-y-1.5'
+          : compact
+            ? 'mt-1.5 space-y-1.5'
+            : 'rounded-xl bg-slate-50/90 border border-slate-200/80 p-2.5 space-y-2'
+      }
+    >
       <div className="flex items-start gap-2.5">
         {showPhoto && details?.photoUri && (
           <img

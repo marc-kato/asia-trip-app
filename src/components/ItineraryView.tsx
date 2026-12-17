@@ -475,7 +475,6 @@ export function ItineraryView({
               const isPending = item.id < 0;
               const spots = getItemLocations(item);
               const hasMultipleSpots = spots.length > 1;
-              const singleSpot = spots.length === 1 ? spots[0] : null;
               const isLocationsExpanded = expandedLocationsIds.includes(item.id);
               const visibleSpots =
                 hasMultipleSpots && !isLocationsExpanded && spots.length > 3 ? spots.slice(0, 3) : spots;
@@ -566,53 +565,37 @@ export function ItineraryView({
 
                   {item.notes && <p className="text-xs text-slate-600 leading-relaxed break-words">{item.notes}</p>}
 
-                  {/* Single-Spot Live Hours, Ratings, Warnings & Expandable Place Info */}
-                  {!hasMultipleSpots && singleSpot && (
-                    <PlaceInsightsBar
-                      location={singleSpot}
-                      fallbackTitle={item.title}
-                      details={
-                        singleSpot.google_place_id
-                          ? (placeDetailsById[singleSpot.google_place_id] ?? null)
-                          : null
-                      }
-                      itemDate={item.item_date}
-                      timeLabel={item.time_label}
-                      todayIso={todayIso}
-                      city={city}
-                      onShowTaxi={setTaxiTarget}
-                    />
-                  )}
-
-                  {/* Multiple Locations / Stops List */}
-                  {hasMultipleSpots && (
+                  {/* Unified Location Tile(s) — identical layout for 1 or multiple addresses */}
+                  {spots.length > 0 && (
                     <div className="space-y-1.5 pt-0.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
-                          <MapPin className="w-3 h-3 text-teal-700" />
-                          {spots.length} locations
-                        </span>
-                        {spots.length > 3 && (
-                          <button
-                            type="button"
-                            onClick={() => toggleLocationsExpanded(item.id)}
-                            className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-teal-700 hover:underline"
-                          >
-                            {isLocationsExpanded ? (
-                              <>
-                                Show fewer
-                                <ChevronUp className="w-3 h-3" />
-                              </>
-                            ) : (
-                              <>
-                                Show all ({spots.length})
-                                <ChevronDown className="w-3 h-3" />
-                              </>
-                            )}
-                          </button>
-                        )}
-                      </div>
-                      <div className="space-y-1">
+                      {hasMultipleSpots && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
+                            <MapPin className="w-3 h-3 text-teal-700" />
+                            {spots.length} locations
+                          </span>
+                          {spots.length > 3 && (
+                            <button
+                              type="button"
+                              onClick={() => toggleLocationsExpanded(item.id)}
+                              className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-teal-700 hover:underline"
+                            >
+                              {isLocationsExpanded ? (
+                                <>
+                                  Show fewer
+                                  <ChevronUp className="w-3 h-3" />
+                                </>
+                              ) : (
+                                <>
+                                  Show all ({spots.length})
+                                  <ChevronDown className="w-3 h-3" />
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      <div className="space-y-1.5">
                         {visibleSpots.map((spot, spotIdx) => {
                           const hasPin = spot.lat !== null && spot.lng !== null;
                           const spotUrl = safeHttpUrl(spot.url);
@@ -622,7 +605,7 @@ export function ItineraryView({
                           return (
                             <div
                               key={`${item.id}-loc-${spotIdx}`}
-                              className="rounded-xl bg-slate-50 border border-slate-200/80 px-2.5 py-1.5"
+                              className="rounded-xl bg-slate-50 border border-slate-200/80 px-2.5 py-2"
                             >
                               <div className="flex items-center justify-between gap-2">
                                 {hasPin ? (
@@ -630,12 +613,12 @@ export function ItineraryView({
                                     type="button"
                                     onClick={() => onOpenOnMap(item, spotIdx)}
                                     className="min-w-0 flex-1 text-left inline-flex items-start gap-1.5 group"
-                                    title={`Show ${spot.name} on map`}
+                                    title={`Show ${spot.name || 'location'} on map`}
                                   >
                                     <MapPin className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" />
                                     <span className="min-w-0 flex-1">
                                       <span className="block text-xs font-medium text-teal-800 group-hover:underline break-words">
-                                        {spot.name}
+                                        {spot.name || 'Show on map'}
                                       </span>
                                       {spot.note && (
                                         <span className="block text-[11px] text-slate-500 break-words">
@@ -664,7 +647,7 @@ export function ItineraryView({
                                     href={spotUrl}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    aria-label={`Open link for ${spot.name}`}
+                                    aria-label={`Open link for ${spot.name || item.title}`}
                                     title="Open link"
                                     className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 shrink-0"
                                   >
@@ -680,7 +663,8 @@ export function ItineraryView({
                                 timeLabel={item.time_label}
                                 todayIso={todayIso}
                                 city={city}
-                                compact
+                                compact={hasMultipleSpots}
+                                embedded
                                 onShowTaxi={setTaxiTarget}
                               />
                             </div>
@@ -699,78 +683,41 @@ export function ItineraryView({
                     </div>
                   )}
 
-                  {/* 1-Tap "I'm In" RSVP Row */}
-                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => onToggleRsvp(item)}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition ${
-                        isUserIn
-                          ? 'bg-teal-700 text-white border-teal-700'
-                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-teal-600'
-                      }`}
-                    >
-                      <ThumbsUp className="w-3.5 h-3.5" />
-                      {isUserIn ? "I'm in" : "I'm in?"}
-                      {rsvpIds.length > 0 && (
-                        <span
-                          className={`px-1.5 py-0.5 rounded-full text-[10px] ${
-                            isUserIn ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
-                          }`}
-                        >
-                          {rsvpIds.length}
-                        </span>
-                      )}
-                    </button>
-                    {rsvpNames.length > 0 && (
-                      <span className="text-[11px] text-slate-500 truncate max-w-[220px]">
-                        {rsvpNames.join(', ')}
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Card Actions */}
-                  <div className="flex items-center justify-between pt-1 border-t border-slate-100">
-                    <div className="flex flex-wrap items-center gap-2 min-w-0">
-                      {!hasMultipleSpots && singleSpot && singleSpot.lat !== null && singleSpot.lng !== null && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenOnMap(item, 0)}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-teal-700 hover:text-teal-900 text-left"
-                        >
-                          <MapPin className="w-3.5 h-3.5 shrink-0" />
-                          <span>
-                            {singleSpot.name || 'Show on map'}
-                            {singleSpot.note ? ` · ${singleSpot.note}` : ''}
+                  {/* Card Footer: 1-Tap "I'm In" RSVP + Plan Link on left, Edit/Delete on right */}
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={() => onToggleRsvp(item)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition shrink-0 ${
+                          isUserIn
+                            ? 'bg-teal-700 text-white border-teal-700'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-teal-600'
+                        }`}
+                      >
+                        <ThumbsUp className="w-3.5 h-3.5" />
+                        {isUserIn ? "I'm in" : "I'm in?"}
+                        {rsvpIds.length > 0 && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded-full text-[10px] ${
+                              isUserIn ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {rsvpIds.length}
                           </span>
-                        </button>
-                      )}
-                      {!hasMultipleSpots && singleSpot && (singleSpot.lat === null || singleSpot.lng === null) && singleSpot.name && (
-                        <span className="inline-flex items-center gap-1 text-xs text-slate-500">
-                          <MapPin className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-                          <span>
-                            {singleSpot.name}
-                            {singleSpot.note ? ` · ${singleSpot.note}` : ''}
-                          </span>
+                        )}
+                      </button>
+                      {rsvpNames.length > 0 && (
+                        <span className="text-[11px] text-slate-500 truncate max-w-[180px] sm:max-w-[240px]">
+                          {rsvpNames.join(', ')}
                         </span>
-                      )}
-                      {!hasMultipleSpots && singleSpot?.url && safeHttpUrl(singleSpot.url) && (
-                        <a
-                          href={safeHttpUrl(singleSpot.url)!}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          Spot link
-                        </a>
                       )}
                       {safeHttpUrl(item.url) && (
                         <a
                           href={safeHttpUrl(item.url)!}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800 shrink-0"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
                           Link
@@ -778,7 +725,7 @@ export function ItineraryView({
                       )}
                     </div>
                     {canEditCity && (
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={() => onEditClick(item)}
