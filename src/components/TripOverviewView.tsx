@@ -757,11 +757,9 @@ export function TripOverviewView({
                   {(() => {
                     const ConnectorIcon = connector.icon ? getTravelDayIcon(connector.icon) : null;
                     const pillClass =
-                      connector.kind === 'travel_day'
-                        ? 'bg-teal-50 hover:bg-teal-100 border-teal-200 text-teal-800'
-                        : connector.kind === 'city_link'
-                          ? 'bg-slate-100 border-slate-200 text-slate-600'
-                          : 'bg-indigo-50 hover:bg-indigo-100 border-indigo-200 text-indigo-700';
+                      connector.kind === 'city_link'
+                        ? 'bg-slate-100 border-slate-200 text-slate-600'
+                        : 'bg-teal-50 hover:bg-teal-100 border-teal-200 text-teal-800';
 
                     const content = (
                       <>
@@ -1070,9 +1068,9 @@ export function TripOverviewView({
                                     type="button"
                                     onClick={onOpenFlights}
                                     title="View or edit flight in Stays & Flights"
-                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold transition max-w-full"
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold transition max-w-full"
                                   >
-                                    <Plane className="w-3 h-3 shrink-0" />
+                                    <Plane className="w-3 h-3 shrink-0 text-teal-700" />
                                     <span className="truncate">
                                       In flight · {f.route} {f.flight_no ? `(${f.flight_no})` : ''}
                                     </span>
@@ -1094,7 +1092,7 @@ export function TripOverviewView({
                                       const f = entry.flight;
                                       label = `${f.route}${f.flight_no ? ` (${f.flight_no})` : ''}`;
                                       timeHint = extractShortTimeLabel(f.depart_label);
-                                      badge = <Plane className="w-3 h-3 shrink-0 text-indigo-600" />;
+                                      badge = <Plane className="w-3 h-3 shrink-0 text-teal-700" />;
                                     } else if (entry.kind === 'travel_day') {
                                       const td = entry.travelDay;
                                       const Icon = getTravelDayIcon(td.icon);
@@ -1123,11 +1121,9 @@ export function TripOverviewView({
                                     }
 
                                     const rowTone =
-                                      entry.kind === 'flight'
-                                        ? 'bg-indigo-50/70 border-indigo-200/80 text-indigo-900'
-                                        : entry.kind === 'travel_day'
-                                          ? 'bg-teal-50/70 border-teal-200/80 text-teal-900'
-                                          : 'bg-slate-50 border-slate-200 text-slate-800';
+                                      entry.kind === 'flight' || entry.kind === 'travel_day'
+                                        ? 'bg-teal-50/70 border-teal-200/80 text-teal-900'
+                                        : 'bg-slate-50 border-slate-200 text-slate-800';
 
                                     return (
                                       <div
@@ -1187,10 +1183,10 @@ export function TripOverviewView({
                                           type="button"
                                           onClick={onOpenFlights}
                                           title="View or edit flight in Stays & Flights"
-                                          className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold transition text-left"
+                                          className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold transition text-left"
                                         >
                                           <span className="inline-flex items-center gap-1.5 min-w-0">
-                                            <Plane className="w-3 h-3 shrink-0" />
+                                            <Plane className="w-3 h-3 shrink-0 text-teal-700" />
                                             <span className="truncate">
                                               {f.route}
                                               {f.flight_no ? ` · ${f.flight_no}` : ''}
