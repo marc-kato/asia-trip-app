@@ -11,7 +11,6 @@ import {
   ChevronUp,
   Crosshair,
   Download,
-  ExternalLink,
   Flag,
   Footprints,
   Loader2,
@@ -930,22 +929,6 @@ export function CityMapView({
     );
   }
 
-  function buildGoogleDirectionsUrl(dest: MapPinItem): string {
-    const modeParam = travelMode === 'walking' ? 'walking' : 'driving';
-    if (activeOrigin.key !== dest.key) {
-      return `https://www.google.com/maps/dir/?api=1&origin=${activeOrigin.lat},${activeOrigin.lng}&destination=${dest.lat},${dest.lng}&travelmode=${modeParam}`;
-    }
-    return `https://www.google.com/maps/search/?api=1&query=${dest.lat},${dest.lng}`;
-  }
-
-  function buildAppleDirectionsUrl(dest: MapPinItem): string {
-    const dirflg = travelMode === 'walking' ? 'w' : 'd';
-    if (activeOrigin.key !== dest.key) {
-      return `https://maps.apple.com/?saddr=${activeOrigin.lat},${activeOrigin.lng}&daddr=${dest.lat},${dest.lng}&dirflg=${dirflg}`;
-    }
-    return `https://maps.apple.com/?ll=${dest.lat},${dest.lng}&q=${encodeURIComponent(dest.name)}`;
-  }
-
   const activeStep = route?.steps[currentStepIdx] ?? null;
   const nextTurn = route?.steps[currentStepIdx + 1] ?? null;
   const liveDistToNextTurn =
@@ -1538,40 +1521,6 @@ export function CityMapView({
               ) : null}
             </div>
           )}
-
-          {/* Optional External Map Backup Links */}
-          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100">
-            <span className="text-[11px] text-slate-400">Open externally:</span>
-            <a
-              href={buildGoogleDirectionsUrl(selectedPin)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-medium hover:bg-slate-200"
-            >
-              Google Maps
-              <ExternalLink className="w-3 h-3" />
-            </a>
-            <a
-              href={buildAppleDirectionsUrl(selectedPin)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-medium hover:bg-slate-200"
-            >
-              Apple Maps
-              <ExternalLink className="w-3 h-3" />
-            </a>
-            {selectedPin.url && (
-              <a
-                href={selectedPin.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-teal-50 text-teal-700 text-[11px] font-medium hover:bg-teal-100"
-              >
-                Website
-                <ExternalLink className="w-3 h-3" />
-              </a>
-            )}
-          </div>
         </div>
       )}
 
