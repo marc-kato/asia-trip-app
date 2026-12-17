@@ -1,13 +1,22 @@
 import type { City, ItemCategory } from '../data/types';
+import { isSupabaseConfigured, supabase, supabaseKey, supabaseUrl } from './supabase';
 
 export interface PlaceResult {
   id: string;
+  googlePlaceId?: string | null;
   name: string;
   address: string;
   fullLabel: string;
   lat: number;
   lng: number;
   suggestedCategory: ItemCategory | null;
+  googleMapsUri?: string | null;
+  websiteUri?: string | null;
+  businessStatus?: string | null;
+  rating?: number | null;
+  userRatingCount?: number | null;
+  priceLevel?: string | null;
+  source?: 'google' | 'osm';
 }
 
 interface PhotonFeature {
@@ -37,12 +46,47 @@ interface NominatimRow {
   type?: string;
 }
 
+// Session-scoped cache so re-typing / backspacing doesn't burn duplicate API calls
+const searchCache = new Map<string, PlaceResult[]>();
+const MAX_CACHE_ENTRIES = 100;
+
+// If the Edge Function isn't deployed or secret isn't set yet, skip retrying it briefly
+let googleSkipUntil = 0;
+
+function getCacheKey(query: string, city: City | null): string {
+  return `${city?.id ?? 'any'}::${query.trim().toLowerCase()}`;
+}
+
+function setCachedResults(key: string, results: PlaceResult[]) {
+  if (searchCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = searchCache.keys().next().value;
+    if (oldestKey !== undefined) searchCache.delete(oldestKey);
+  }
+  searchCache.set(key, results);
+}
+
 function inferCategory(key?: string, value?: string): ItemCategory | null {
   const v = (value ?? '').toLowerCase();
   const k = (key ?? '').toLowerCase();
   if (['bar', 'pub', 'nightclub', 'biergarten', 'cocktail'].includes(v)) return 'bars';
   if (['restaurant', 'cafe', 'bakery', 'fast_food', 'food_court', 'ice_cream', 'marketplace'].includes(v)) return 'food';
-  if (['attraction', 'museum', 'viewpoint', 'temple', 'place_of_worship', 'park', 'artwork', 'monument', 'castle', 'ruins', 'aquarium'].includes(v) || k === 'tourism' || k === 'historic') {
+  if (
+    [
+      'attraction',
+      'museum',
+      'viewpoint',
+      'temple',
+      'place_of_worship',
+      'park',
+      'artwork',
+      'monument',
+      'castle',
+      'ruins',
+      'aquarium'
+    ].includes(v) ||
+    k === 'tourism' ||
+    k === 'historic'
+  ) {
     return 'sight';
   }
   if (['station', 'ferry_terminal', 'aerodrome', 'bus_station', 'subway_entrance'].includes(v) || k === 'aeroway' || k === 'railway') {
@@ -60,40 +104,355 @@ function formatPhotonAddress(p: NonNullable<PhotonFeature['properties']>): strin
   return parts.filter((part, idx) => idx === 0 || part.toLowerCase() !== parts[idx - 1].toLowerCase()).join(', ');
 }
 
-function isValidCoords(lat: number, lng: number): boolean {
-  return (
-    Number.isFinite(lat) &&
-    Number.isFinite(lng) &&
-    lat >= -90 &&
-    lat <= 90 &&
-    lng >= -180 &&
-    lng <= 180
-  );
+function isValidCoord(lat: number, lng: number): boolean {
+  return Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
+}
+
+/**
+ * Extracts coordinates (and optional place name) if the user pastes a Google Maps URL or raw "lat, lng" string.
+ * Prefers exact pin coordinates (!3d<lat>!4d<lng>) over map viewport center (@<lat>,<lng>).
+ */
+export function parsePlaceFromText(text: string): { lat: number; lng: number; name: string | null } | null {
+  let lat: number | null = null;
+  let lng: number | null = null;
+
+  const pinMatch = text.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
+  if (pinMatch) {
+    lat = Number(pinMatch[1]);
+    lng = Number(pinMatch[2]);
+  } else {
+    const atMatch = text.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+    if (atMatch) {
+      lat = Number(atMatch[1]);
+      lng = Number(atMatch[2]);
+    } else {
+      const qMatch = text.match(/[?&](?:q|ll|query)=(-?\d+\.\d+),(-?\d+\.\d+)/);
+      if (qMatch) {
+        lat = Number(qMatch[1]);
+        lng = Number(qMatch[2]);
+      } else {
+        const rawMatch = text.trim().match(/^(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)$/);
+        if (rawMatch) {
+          lat = Number(rawMatch[1]);
+          lng = Number(rawMatch[2]);
+        }
+      }
+    }
+  }
+
+  if (lat === null || lng === null || !isValidCoord(lat, lng)) {
+    return null;
+  }
+
+  let name: string | null = null;
+  const placePathMatch = text.match(/\/maps\/place\/([^/?#]+)/);
+  if (placePathMatch && placePathMatch[1]) {
+    try {
+      const decoded = decodeURIComponent(placePathMatch[1].replace(/\+/g, ' ')).trim();
+      if (decoded && !/^-?\d+\.\d+,-?\d+\.\d+$/.test(decoded)) {
+        name = decoded;
+      }
+    } catch {
+      // Ignore malformed encoding
+    }
+  }
+
+  return { lat, lng, name };
 }
 
 /**
  * Extracts lat/lng if the user pastes a Google Maps URL or raw "lat, lng" string.
  */
 export function parseCoordsFromText(text: string): { lat: number; lng: number } | null {
-  const atMatch = text.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
-  if (atMatch) {
-    const lat = Number(atMatch[1]);
-    const lng = Number(atMatch[2]);
-    if (isValidCoords(lat, lng)) return { lat, lng };
+  const parsed = parsePlaceFromText(text);
+  return parsed ? { lat: parsed.lat, lng: parsed.lng } : null;
+}
+
+/**
+ * Detects shortened Google Maps share links (e.g. https://maps.app.goo.gl/... or https://goo.gl/maps/...).
+ */
+export function extractShortGoogleMapsUrl(text: string): string | null {
+  const match = text.trim().match(/https:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps)\/[^\s]+/i);
+  return match ? match[0] : null;
+}
+
+async function getAccessToken(): Promise<string | null> {
+  if (!isSupabaseConfigured || !supabase || !supabaseUrl || !supabaseKey) return null;
+  try {
+    const {
+      data: { session }
+    } = await supabase.auth.getSession();
+    return session?.access_token ?? null;
+  } catch {
+    return null;
   }
-  const qMatch = text.match(/[?&](?:q|ll|query)=(-?\d+\.\d+),(-?\d+\.\d+)/);
-  if (qMatch) {
-    const lat = Number(qMatch[1]);
-    const lng = Number(qMatch[2]);
-    if (isValidCoords(lat, lng)) return { lat, lng };
+}
+
+/**
+ * Resolves a shortened Google Maps share link via the `place-search` Edge Function,
+ * and returns an enriched Google PlaceResult when a close match is found.
+ */
+export async function resolveShortGoogleMapsUrl(
+  rawUrl: string,
+  signal?: AbortSignal
+): Promise<{ lat: number; lng: number; name: string | null; place: PlaceResult | null } | null> {
+  const token = await getAccessToken();
+  if (!token || !supabaseUrl || !supabaseKey) return null;
+
+  try {
+    const res = await fetch(`${supabaseUrl}/functions/v1/place-search`, {
+      method: 'POST',
+      signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        apikey: supabaseKey
+      },
+      body: JSON.stringify({ resolveUrl: rawUrl })
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      resolved?: { lat?: number; lng?: number; name?: string | null } | null;
+      place?: PlaceResult | null;
+    };
+    const r = json.resolved;
+    if (r && typeof r.lat === 'number' && typeof r.lng === 'number' && isValidCoord(r.lat, r.lng)) {
+      const place =
+        json.place && typeof json.place.lat === 'number' && typeof json.place.lng === 'number'
+          ? { ...json.place, source: 'google' as const }
+          : null;
+      return { lat: r.lat, lng: r.lng, name: r.name ?? null, place };
+    }
+    return null;
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') throw err;
+    return null;
   }
-  const rawMatch = text.trim().match(/^(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)$/);
-  if (rawMatch) {
-    const lat = Number(rawMatch[1]);
-    const lng = Number(rawMatch[2]);
-    if (isValidCoords(lat, lng)) return { lat, lng };
+}
+
+/**
+ * Enriches a pasted full Google Maps URL (or existing location name + coords)
+ * with its matching Google Place ID and metadata.
+ */
+export async function enrichPlaceFromCoords(
+  name: string,
+  lat: number,
+  lng: number,
+  signal?: AbortSignal
+): Promise<PlaceResult | null> {
+  if (!name.trim() || !isValidCoord(lat, lng) || !navigator.onLine) return null;
+  const token = await getAccessToken();
+  if (!token || !supabaseUrl || !supabaseKey) return null;
+
+  try {
+    const res = await fetch(`${supabaseUrl}/functions/v1/place-search`, {
+      method: 'POST',
+      signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        apikey: supabaseKey
+      },
+      body: JSON.stringify({ enrichName: name.trim(), lat, lng })
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { place?: PlaceResult | null };
+    if (json.place && typeof json.place.lat === 'number' && typeof json.place.lng === 'number') {
+      return { ...json.place, source: 'google' as const };
+    }
+    return null;
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') throw err;
+    return null;
   }
-  return null;
+}
+
+async function searchGooglePlaces(
+  query: string,
+  city: City | null,
+  signal?: AbortSignal
+): Promise<PlaceResult[] | null> {
+  if (Date.now() < googleSkipUntil) return null;
+
+  const token = await getAccessToken();
+  if (!token || !supabaseUrl || !supabaseKey) return null;
+
+  try {
+    const res = await fetch(`${supabaseUrl}/functions/v1/place-search`, {
+      method: 'POST',
+      signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        apikey: supabaseKey
+      },
+      body: JSON.stringify({
+        query,
+        cityName: city?.name ?? null,
+        lat: city?.center_lat ?? null,
+        lng: city?.center_lng ?? null
+      })
+    });
+
+    if (res.status === 404) {
+      // Edge function not deployed yet — pause retries briefly so typing stays fast
+      googleSkipUntil = Date.now() + 60_000;
+      return null;
+    }
+
+    if (!res.ok) {
+      return null;
+    }
+
+    const json = (await res.json()) as {
+      configured?: boolean;
+      fallback?: boolean;
+      results?: PlaceResult[];
+    };
+
+    if (json.configured === false) {
+      googleSkipUntil = Date.now() + 60_000;
+      return null;
+    }
+
+    if (json.fallback) {
+      return null;
+    }
+
+    const rows = Array.isArray(json.results) ? json.results : [];
+    return rows.map((r) => ({ ...r, source: 'google' as const }));
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') throw err;
+    return null;
+  }
+}
+
+async function queryPhoton(
+  query: string,
+  city: City | null,
+  useBbox: boolean,
+  signal?: AbortSignal
+): Promise<PlaceResult[]> {
+  const photonUrl = new URL('https://photon.komoot.io/api/');
+  photonUrl.searchParams.set('q', query);
+  photonUrl.searchParams.set('lang', 'en');
+  photonUrl.searchParams.set('limit', '12');
+
+  if (city) {
+    photonUrl.searchParams.set('lat', String(city.center_lat));
+    photonUrl.searchParams.set('lon', String(city.center_lng));
+    if (useBbox) {
+      const delta = 0.6;
+      const bbox = [
+        (city.center_lng - delta).toFixed(4),
+        (city.center_lat - delta).toFixed(4),
+        (city.center_lng + delta).toFixed(4),
+        (city.center_lat + delta).toFixed(4)
+      ].join(',');
+      photonUrl.searchParams.set('bbox', bbox);
+    }
+  }
+
+  const res = await fetch(photonUrl.toString(), { signal });
+  if (!res.ok) return [];
+
+  const json = (await res.json()) as { features?: PhotonFeature[] };
+  const features = json.features ?? [];
+  const mapped: PlaceResult[] = features
+    .filter((f) => f.geometry?.coordinates && f.properties)
+    .map((f, idx) => {
+      const [lng, lat] = f.geometry!.coordinates!;
+      const p = f.properties!;
+      const address = formatPhotonAddress(p);
+      const name = p.name || address.split(',')[0] || query;
+      const fullLabel =
+        address && !address.toLowerCase().startsWith(name.toLowerCase())
+          ? `${name}, ${address}`
+          : address || name;
+      return {
+        id: `photon-${p.osm_id ?? idx}-${lat.toFixed(4)}`,
+        name,
+        address: address || city?.name || '',
+        fullLabel,
+        lat,
+        lng,
+        suggestedCategory: inferCategory(p.osm_key, p.osm_value),
+        source: 'osm' as const
+      };
+    });
+
+  if (!city) return mapped;
+  return mapped.filter(
+    (m) => Math.abs(m.lat - city.center_lat) < 1.5 && Math.abs(m.lng - city.center_lng) < 1.5
+  );
+}
+
+async function queryNominatim(
+  query: string,
+  city: City | null,
+  bounded: boolean,
+  signal?: AbortSignal
+): Promise<PlaceResult[]> {
+  const nomUrl = new URL('https://nominatim.openstreetmap.org/search');
+  nomUrl.searchParams.set('format', 'jsonv2');
+  nomUrl.searchParams.set('addressdetails', '1');
+  nomUrl.searchParams.set('accept-language', 'en');
+  nomUrl.searchParams.set('limit', '6');
+  nomUrl.searchParams.set('q', query);
+
+  if (city) {
+    const delta = 0.6;
+    const viewbox = [
+      (city.center_lng - delta).toFixed(4),
+      (city.center_lat + delta).toFixed(4),
+      (city.center_lng + delta).toFixed(4),
+      (city.center_lat - delta).toFixed(4)
+    ].join(',');
+    nomUrl.searchParams.set('viewbox', viewbox);
+    if (bounded) {
+      nomUrl.searchParams.set('bounded', '1');
+    }
+  }
+
+  const res = await fetch(nomUrl.toString(), {
+    signal,
+    headers: { Accept: 'application/json' }
+  });
+  if (!res.ok) return [];
+
+  const rows = (await res.json()) as NominatimRow[];
+  return rows
+    .filter((r) => r.lat && r.lon)
+    .map((r, idx) => {
+      const lat = Number(r.lat);
+      const lng = Number(r.lon);
+      const display = r.display_name ?? query;
+      const name = r.name || display.split(',')[0] || query;
+      return {
+        id: `nom-${r.place_id ?? idx}`,
+        name,
+        address: display,
+        fullLabel: display,
+        lat,
+        lng,
+        suggestedCategory: inferCategory(r.category, r.type),
+        source: 'osm' as const
+      };
+    });
+}
+
+function deduplicatePlaces(list: PlaceResult[]): PlaceResult[] {
+  const out: PlaceResult[] = [];
+  for (const item of list) {
+    const isDup = out.some(
+      (existing) =>
+        existing.name.toLowerCase() === item.name.toLowerCase() &&
+        Math.abs(existing.lat - item.lat) < 0.001 &&
+        Math.abs(existing.lng - item.lng) < 0.001
+    );
+    if (!isDup) out.push(item);
+  }
+  return out;
 }
 
 export async function searchPlaces(
@@ -106,101 +465,54 @@ export async function searchPlaces(
   if (trimmed.length < 2) return [];
   const allowNominatim = options?.allowNominatimFallback ?? true;
 
-  // 1. Try Photon (OpenStreetMap POI + address autocomplete), biased to the selected city if one is chosen
-  const cityHintQuery =
-    city && !trimmed.toLowerCase().includes(city.name.toLowerCase())
-      ? `${trimmed}, ${city.name}`
-      : trimmed;
+  const cacheKey = getCacheKey(trimmed, city);
+  const cached = searchCache.get(cacheKey);
+  if (cached) return cached;
+
+  // 1. Primary: Google Places API (New) via authenticated Supabase Edge Function
+  const googleResults = await searchGooglePlaces(trimmed, city, signal);
+  if (googleResults && googleResults.length > 0) {
+    setCachedResults(cacheKey, googleResults);
+    return googleResults;
+  }
+
+  // 2. Fallback: Improved Photon (city-bounded bbox first, then biased) + Nominatim (viewbox bounded)
+  const combined: PlaceResult[] = [];
 
   try {
-    const photonUrl = new URL('https://photon.komoot.io/api/');
-    photonUrl.searchParams.set('q', trimmed);
-    if (city) {
-      photonUrl.searchParams.set('lat', String(city.center_lat));
-      photonUrl.searchParams.set('lon', String(city.center_lng));
+    const boundedPhoton = await queryPhoton(trimmed, city, Boolean(city), signal);
+    combined.push(...boundedPhoton);
+
+    if (combined.length === 0 && city) {
+      const biasedPhoton = await queryPhoton(trimmed, city, false, signal);
+      combined.push(...biasedPhoton);
     }
-    photonUrl.searchParams.set('limit', '6');
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') throw err;
+  }
 
-    const res = await fetch(photonUrl.toString(), { signal });
-    if (res.ok) {
-      const json = (await res.json()) as { features?: PhotonFeature[] };
-      const features = json.features ?? [];
-      const mapped: PlaceResult[] = features
-        .filter((f) => f.geometry?.coordinates && f.properties)
-        .map((f, idx) => {
-          const [lng, lat] = f.geometry!.coordinates!;
-          const p = f.properties!;
-          const address = formatPhotonAddress(p);
-          const name = p.name || address.split(',')[0] || trimmed;
-          const fullLabel = address && !address.toLowerCase().startsWith(name.toLowerCase())
-            ? `${name}, ${address}`
-            : address || name;
-          return {
-            id: `photon-${p.osm_id ?? idx}-${lat.toFixed(4)}`,
-            name,
-            address: address || city?.name || '',
-            fullLabel,
-            lat,
-            lng,
-            suggestedCategory: inferCategory(p.osm_key, p.osm_value)
-          };
-        });
+  // Query Nominatim on explicit Find when Photon returned fewer than 3 local matches
+  // (respects Nominatim's no-autocomplete usage policy)
+  if (allowNominatim && combined.length < 3) {
+    try {
+      const nomBounded = await queryNominatim(trimmed, city, Boolean(city), signal);
+      combined.push(...nomBounded);
 
-      if (!city) {
-        if (mapped.length > 0) return mapped;
-      } else {
-        // Prefer matches near the chosen city (within ~1.5 degrees) first
-        const nearCity = mapped.filter(
-          (m) => Math.abs(m.lat - city.center_lat) < 1.5 && Math.abs(m.lng - city.center_lng) < 1.5
-        );
-        if (nearCity.length > 0) {
-          return nearCity;
-        }
+      if (combined.length === 0 && city) {
+        const cityHintQuery = !trimmed.toLowerCase().includes(city.name.toLowerCase())
+          ? `${trimmed}, ${city.name}`
+          : trimmed;
+        const nomFallback = await queryNominatim(cityHintQuery, city, false, signal);
+        combined.push(...nomFallback);
       }
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') throw err;
     }
-  } catch (err) {
-    if ((err as Error).name === 'AbortError') throw err;
   }
 
-  if (!allowNominatim) {
-    return [];
+  const finalResults = deduplicatePlaces(combined).slice(0, 8);
+  if (finalResults.length > 0) {
+    setCachedResults(cacheKey, finalResults);
   }
-
-  // 2. Fallback to Nominatim on explicit Find (respects Nominatim's no-autocomplete usage policy)
-  try {
-    const nomUrl = new URL('https://nominatim.openstreetmap.org/search');
-    nomUrl.searchParams.set('format', 'jsonv2');
-    nomUrl.searchParams.set('addressdetails', '1');
-    nomUrl.searchParams.set('limit', '5');
-    nomUrl.searchParams.set('q', cityHintQuery);
-
-    const res = await fetch(nomUrl.toString(), {
-      signal,
-      headers: { Accept: 'application/json' }
-    });
-    if (res.ok) {
-      const rows = (await res.json()) as NominatimRow[];
-      return rows
-        .filter((r) => r.lat && r.lon)
-        .map((r, idx) => {
-          const lat = Number(r.lat);
-          const lng = Number(r.lon);
-          const display = r.display_name ?? trimmed;
-          const name = r.name || display.split(',')[0] || trimmed;
-          return {
-            id: `nom-${r.place_id ?? idx}`,
-            name,
-            address: display,
-            fullLabel: display,
-            lat,
-            lng,
-            suggestedCategory: inferCategory(r.category, r.type)
-          };
-        });
-    }
-  } catch (err) {
-    if ((err as Error).name === 'AbortError') throw err;
-  }
-
-  return [];
+  return finalResults;
 }

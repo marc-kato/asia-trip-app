@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { ArrowDown, ArrowUp, Car, MapPin, Plane, Plus, Ship, TrainFront, Trash2, User, Users, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Car, Clock, MapPin, Plane, Plus, Ship, Sparkles, TrainFront, Trash2, User, Users, X } from 'lucide-react';
 import type { City, ItemCategory, ItemScope, ItemStatus, ItineraryItem, ItineraryLocation, TransitMode, Traveler } from '../data/types';
 import type { NewItineraryInput } from '../lib/tripService';
 import type { PlaceResult } from '../lib/placeSearch';
@@ -16,6 +16,9 @@ interface LocationDraft {
   lng: number | null;
   note: string;
   url: string;
+  hoursNote: string;
+  googlePlaceId: string | null;
+  googleMapsUri: string | null;
   showExtras: boolean;
 }
 
@@ -81,7 +84,10 @@ export function PlanModal({
         lng: loc.lng,
         note: loc.note ?? '',
         url: loc.url ?? '',
-        showExtras: Boolean(loc.note || loc.url)
+        hoursNote: loc.hours_note ?? '',
+        googlePlaceId: loc.google_place_id ?? null,
+        googleMapsUri: loc.google_maps_uri ?? null,
+        showExtras: Boolean(loc.note || loc.url || loc.hours_note)
       }));
     }
     return [
@@ -92,6 +98,9 @@ export function PlanModal({
         lng: null,
         note: '',
         url: '',
+        hoursNote: '',
+        googlePlaceId: null,
+        googleMapsUri: null,
         showExtras: false
       }
     ];
@@ -132,6 +141,9 @@ export function PlanModal({
         lng: null,
         note: '',
         url: '',
+        hoursNote: '',
+        googlePlaceId: null,
+        googleMapsUri: null,
         showExtras: false
       }
     ]);
@@ -149,6 +161,9 @@ export function PlanModal({
           lng: null,
           note: '',
           url: '',
+          hoursNote: '',
+          googlePlaceId: null,
+          googleMapsUri: null,
           showExtras: false
         }
       ];
@@ -167,13 +182,23 @@ export function PlanModal({
   }
 
   function handleSelectPlace(index: number, key: string, place: PlaceResult) {
+    const draft = locationDrafts.find((d) => d.key === key);
+    const shouldFillSpotUrl = Boolean(
+      locationDrafts.length > 1 && place.websiteUri && !draft?.url.trim()
+    );
     updateLocationDraft(key, {
       name: place.fullLabel,
       lat: place.lat,
-      lng: place.lng
+      lng: place.lng,
+      googlePlaceId: place.googlePlaceId ?? null,
+      googleMapsUri: place.googleMapsUri ?? null,
+      ...(shouldFillSpotUrl && place.websiteUri ? { url: place.websiteUri } : {})
     });
     if (index === 0 && !title.trim()) {
       setTitle(place.name);
+    }
+    if (index === 0 && locationDrafts.length === 1 && place.websiteUri && !url.trim()) {
+      setUrl(place.websiteUri);
     }
     if (!categoryTouched && place.suggestedCategory) {
       setCategory(place.suggestedCategory);
@@ -217,7 +242,10 @@ export function PlanModal({
         lat: draft.lat,
         lng: draft.lng,
         note: draft.note.trim() || null,
-        url: locUrlCheck.value
+        url: locUrlCheck.value,
+        hours_note: draft.hoursNote.trim() || null,
+        google_place_id: draft.googlePlaceId,
+        google_maps_uri: draft.googleMapsUri
       });
     }
 
@@ -351,35 +379,81 @@ export function PlanModal({
                   lat={locationDrafts[0].lat}
                   lng={locationDrafts[0].lng}
                   onLocationTextChange={(text) =>
-                    updateLocationDraft(locationDrafts[0].key, { name: text })
+                    updateLocationDraft(locationDrafts[0].key, {
+                      name: text,
+                      googlePlaceId: null,
+                      googleMapsUri: null
+                    })
                   }
                   onSelectPlace={(place) => handleSelectPlace(0, locationDrafts[0].key, place)}
                   onCoordsChange={(nextLat, nextLng) =>
                     updateLocationDraft(locationDrafts[0].key, { lat: nextLat, lng: nextLng })
                   }
                 />
-                {locationDrafts[0].showExtras && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
-                    <input
-                      type="text"
-                      value={locationDrafts[0].note}
-                      onChange={(e) =>
-                        updateLocationDraft(locationDrafts[0].key, { note: e.target.value })
-                      }
-                      placeholder="Spot note (e.g. Speakeasy, Live music)"
-                      className="w-full px-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
-                    />
-                    <input
-                      type="text"
-                      inputMode="url"
-                      value={locationDrafts[0].url}
-                      onChange={(e) =>
-                        updateLocationDraft(locationDrafts[0].key, { url: e.target.value })
-                      }
-                      placeholder="Spot link (https://...)"
-                      className="w-full px-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
-                    />
+                {locationDrafts[0].googlePlaceId && (
+                  <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-teal-50/70 border border-teal-200/80 text-[11px] text-teal-800">
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <Sparkles className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                      Linked to Google Places — live hours, rating &amp; taxi card enabled
+                    </span>
                   </div>
+                )}
+                {locationDrafts[0].showExtras ? (
+                  <div className="space-y-1.5 pt-0.5">
+                    <div className="relative">
+                      <Clock className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={locationDrafts[0].hoursNote}
+                        onChange={(e) =>
+                          updateLocationDraft(locationDrafts[0].key, { hoursNote: e.target.value })
+                        }
+                        placeholder="Hours note / offline override (e.g. Tue–Sun 11:30–22:00, Last entry 4:30 PM)"
+                        className="w-full pl-8 pr-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={locationDrafts[0].note}
+                        onChange={(e) =>
+                          updateLocationDraft(locationDrafts[0].key, { note: e.target.value })
+                        }
+                        placeholder="Spot note (e.g. Speakeasy, Live music)"
+                        className="w-full px-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
+                      />
+                      <input
+                        type="text"
+                        inputMode="url"
+                        value={locationDrafts[0].url}
+                        onChange={(e) =>
+                          updateLocationDraft(locationDrafts[0].key, { url: e.target.value })
+                        }
+                        placeholder="Spot link (https://...)"
+                        className="w-full px-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
+                      />
+                    </div>
+                    {!locationDrafts[0].hoursNote.trim() &&
+                      !locationDrafts[0].note.trim() &&
+                      !locationDrafts[0].url.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => updateLocationDraft(locationDrafts[0].key, { showExtras: false })}
+                          className="text-[11px] font-medium text-slate-500 hover:text-slate-700"
+                        >
+                          Hide hours / spot extras
+                        </button>
+                      )}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => updateLocationDraft(locationDrafts[0].key, { showExtras: true })}
+                    className="text-[11px] font-medium text-teal-700 hover:underline inline-flex items-center gap-1"
+                  >
+                    <Clock className="w-3 h-3" />
+                    + Add custom hours (offline) or spot note
+                  </button>
                 )}
               </div>
             ) : (
@@ -442,15 +516,38 @@ export function PlanModal({
                       locationText={draft.name}
                       lat={draft.lat}
                       lng={draft.lng}
-                      onLocationTextChange={(text) => updateLocationDraft(draft.key, { name: text })}
+                      onLocationTextChange={(text) =>
+                        updateLocationDraft(draft.key, {
+                          name: text,
+                          googlePlaceId: null,
+                          googleMapsUri: null
+                        })
+                      }
                       onSelectPlace={(place) => handleSelectPlace(idx, draft.key, place)}
                       onCoordsChange={(nextLat, nextLng) =>
                         updateLocationDraft(draft.key, { lat: nextLat, lng: nextLng })
                       }
                     />
 
+                    {draft.googlePlaceId && (
+                      <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-teal-50/70 border border-teal-200/80 text-[11px] text-teal-800 font-medium">
+                        <Sparkles className="w-3 h-3 text-teal-700 shrink-0" />
+                        Live Google hours &amp; details linked
+                      </div>
+                    )}
+
                     {draft.showExtras ? (
                       <div className="space-y-1.5 pt-0.5">
+                        <div className="relative">
+                          <Clock className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={draft.hoursNote}
+                            onChange={(e) => updateLocationDraft(draft.key, { hoursNote: e.target.value })}
+                            placeholder="Hours note / offline override (e.g. Open 18:00–01:00)"
+                            className="w-full pl-8 pr-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
+                          />
+                        </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                           <input
                             type="text"
@@ -468,13 +565,13 @@ export function PlanModal({
                             className="w-full px-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
                           />
                         </div>
-                        {!draft.note.trim() && !draft.url.trim() && (
+                        {!draft.hoursNote.trim() && !draft.note.trim() && !draft.url.trim() && (
                           <button
                             type="button"
                             onClick={() => updateLocationDraft(draft.key, { showExtras: false })}
                             className="text-[11px] font-medium text-slate-500 hover:text-slate-700"
                           >
-                            Hide spot note / link
+                            Hide hours / spot note / link
                           </button>
                         )}
                       </div>
@@ -484,7 +581,7 @@ export function PlanModal({
                         onClick={() => updateLocationDraft(draft.key, { showExtras: true })}
                         className="text-[11px] font-medium text-teal-700 hover:underline"
                       >
-                        + Add note or link for this spot
+                        + Add hours, note, or link for this spot
                       </button>
                     )}
                   </div>

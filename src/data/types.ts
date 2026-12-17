@@ -50,6 +50,9 @@ export interface ItineraryLocation {
   lng: number | null;
   note?: string | null;
   url?: string | null;
+  hours_note?: string | null;
+  google_place_id?: string | null;
+  google_maps_uri?: string | null;
 }
 
 export interface ItineraryItem {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowRight,
@@ -32,8 +32,11 @@ import {
   isCustomSorted
 } from '../lib/itinerarySort';
 import { getItemLocations } from '../lib/itineraryLocations';
+import { usePlaceDetails } from '../lib/placeDetails';
 import { resolveTransitMode } from '../lib/transitMode';
 import { safeHttpUrl } from '../lib/url';
+import { PlaceInsightsBar } from './PlaceInsightsBar';
+import { TaxiCardModal, type TaxiCardTarget } from './TaxiCardModal';
 
 interface ItineraryViewProps {
   city: City;
@@ -101,6 +104,7 @@ export function ItineraryView({
   const [statusFilter, setStatusFilter] = useState<'all' | 'anytime' | ItemStatus>('all');
   const [reorderMode, setReorderMode] = useState(false);
   const [expandedLocationsIds, setExpandedLocationsIds] = useState<number[]>([]);
+  const [taxiTarget, setTaxiTarget] = useState<TaxiCardTarget | null>(null);
 
   function toggleLocationsExpanded(itemId: number) {
     setExpandedLocationsIds((prev) =>
@@ -146,6 +150,18 @@ export function ItineraryView({
     .filter((item) => item.city_id === city.id)
     .filter(matchesActiveFilters)
     .sort(compareItineraryItems);
+
+  const visiblePlaceIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const item of filtered) {
+      for (const loc of getItemLocations(item)) {
+        if (loc.google_place_id) ids.push(loc.google_place_id);
+      }
+    }
+    return ids;
+  }, [filtered]);
+
+  const placeDetailsById = usePlaceDetails(visiblePlaceIds);
 
   // Cross-city plans on the same date (for transition days like Breakfast in Macau + Dinner in HK)
   const crossCityByDate = new Map<string, ItineraryItem[]>();
@@ -550,6 +566,24 @@ export function ItineraryView({
 
                   {item.notes && <p className="text-xs text-slate-600 leading-relaxed break-words">{item.notes}</p>}
 
+                  {/* Single-Spot Live Hours, Ratings, Warnings & Expandable Place Info */}
+                  {!hasMultipleSpots && singleSpot && (
+                    <PlaceInsightsBar
+                      location={singleSpot}
+                      fallbackTitle={item.title}
+                      details={
+                        singleSpot.google_place_id
+                          ? (placeDetailsById[singleSpot.google_place_id] ?? null)
+                          : null
+                      }
+                      itemDate={item.item_date}
+                      timeLabel={item.time_label}
+                      todayIso={todayIso}
+                      city={city}
+                      onShowTaxi={setTaxiTarget}
+                    />
+                  )}
+
                   {/* Multiple Locations / Stops List */}
                   {hasMultipleSpots && (
                     <div className="space-y-1.5 pt-0.5">
@@ -582,57 +616,73 @@ export function ItineraryView({
                         {visibleSpots.map((spot, spotIdx) => {
                           const hasPin = spot.lat !== null && spot.lng !== null;
                           const spotUrl = safeHttpUrl(spot.url);
+                          const spotDetails = spot.google_place_id
+                            ? (placeDetailsById[spot.google_place_id] ?? null)
+                            : null;
                           return (
                             <div
                               key={`${item.id}-loc-${spotIdx}`}
-                              className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 border border-slate-200/80 px-2.5 py-1.5"
+                              className="rounded-xl bg-slate-50 border border-slate-200/80 px-2.5 py-1.5"
                             >
-                              {hasPin ? (
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenOnMap(item, spotIdx)}
-                                  className="min-w-0 flex-1 text-left inline-flex items-start gap-1.5 group"
-                                  title={`Show ${spot.name} on map`}
-                                >
-                                  <MapPin className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" />
-                                  <span className="min-w-0 flex-1">
-                                    <span className="block text-xs font-medium text-teal-800 group-hover:underline break-words">
-                                      {spot.name}
-                                    </span>
-                                    {spot.note && (
-                                      <span className="block text-[11px] text-slate-500 break-words">
-                                        {spot.note}
+                              <div className="flex items-center justify-between gap-2">
+                                {hasPin ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenOnMap(item, spotIdx)}
+                                    className="min-w-0 flex-1 text-left inline-flex items-start gap-1.5 group"
+                                    title={`Show ${spot.name} on map`}
+                                  >
+                                    <MapPin className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" />
+                                    <span className="min-w-0 flex-1">
+                                      <span className="block text-xs font-medium text-teal-800 group-hover:underline break-words">
+                                        {spot.name}
                                       </span>
-                                    )}
-                                  </span>
-                                </button>
-                              ) : (
-                                <div className="min-w-0 flex-1 inline-flex items-start gap-1.5">
-                                  <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                                  <span className="min-w-0 flex-1">
-                                    <span className="block text-xs font-medium text-slate-700 break-words">
-                                      {spot.name}
+                                      {spot.note && (
+                                        <span className="block text-[11px] text-slate-500 break-words">
+                                          {spot.note}
+                                        </span>
+                                      )}
                                     </span>
-                                    {spot.note && (
-                                      <span className="block text-[11px] text-slate-500 break-words">
-                                        {spot.note}
+                                  </button>
+                                ) : (
+                                  <div className="min-w-0 flex-1 inline-flex items-start gap-1.5">
+                                    <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                                    <span className="min-w-0 flex-1">
+                                      <span className="block text-xs font-medium text-slate-700 break-words">
+                                        {spot.name}
                                       </span>
-                                    )}
-                                  </span>
-                                </div>
-                              )}
-                              {spotUrl && (
-                                <a
-                                  href={spotUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  aria-label={`Open link for ${spot.name}`}
-                                  title="Open link"
-                                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 shrink-0"
-                                >
-                                  <ExternalLink className="w-3.5 h-3.5" />
-                                </a>
-                              )}
+                                      {spot.note && (
+                                        <span className="block text-[11px] text-slate-500 break-words">
+                                          {spot.note}
+                                        </span>
+                                      )}
+                                    </span>
+                                  </div>
+                                )}
+                                {spotUrl && (
+                                  <a
+                                    href={spotUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    aria-label={`Open link for ${spot.name}`}
+                                    title="Open link"
+                                    className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 shrink-0"
+                                  >
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                  </a>
+                                )}
+                              </div>
+                              <PlaceInsightsBar
+                                location={spot}
+                                fallbackTitle={spot.name || item.title}
+                                details={spotDetails}
+                                itemDate={item.item_date}
+                                timeLabel={item.time_label}
+                                todayIso={todayIso}
+                                city={city}
+                                compact
+                                onShowTaxi={setTaxiTarget}
+                              />
                             </div>
                           );
                         })}
@@ -772,6 +822,10 @@ export function ItineraryView({
           </section>
           );
         })
+      )}
+
+      {taxiTarget && (
+        <TaxiCardModal target={taxiTarget} onClose={() => setTaxiTarget(null)} />
       )}
     </div>
   );

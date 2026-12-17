@@ -1,7 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Loader2, MapPin, Search, X } from 'lucide-react';
+import { CheckCircle2, Loader2, MapPin, Search, Star, X } from 'lucide-react';
 import type { City } from '../data/types';
-import { parseCoordsFromText, searchPlaces, type PlaceResult } from '../lib/placeSearch';
+import {
+  enrichPlaceFromCoords,
+  extractShortGoogleMapsUrl,
+  parsePlaceFromText,
+  resolveShortGoogleMapsUrl,
+  searchPlaces,
+  type PlaceResult
+} from '../lib/placeSearch';
+import {
+  formatBusinessStatusWarning,
+  formatPriceLevel,
+  formatRatingCount
+} from '../lib/placeDetails';
 
 interface PlaceSearchBoxProps {
   city: City | null;
@@ -37,6 +49,7 @@ export function PlaceSearchBox({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const debounceTimerRef = useRef<number | null>(null);
   // Don't auto-fire a live network search on initial mount when opening an Edit modal with an existing location
   const skipNextAutoSearch = useRef(locationText.trim().length > 0);
 
@@ -47,7 +60,12 @@ export function PlaceSearchBox({
   }, [lat, lng]);
 
   useEffect(() => {
-    return () => abortRef.current?.abort();
+    return () => {
+      abortRef.current?.abort();
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -71,6 +89,10 @@ export function PlaceSearchBox({
   }, [showDropdown]);
 
   async function runSearch(query: string, explicit = false) {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
     const trimmed = query.trim();
     if (trimmed.length < 2) {
       setResults([]);
@@ -78,13 +100,101 @@ export function PlaceSearchBox({
       return;
     }
 
-    // Support pasting a Google Maps URL or raw "lat, lng"
-    const parsedCoords = parseCoordsFromText(trimmed);
-    if (parsedCoords) {
-      onCoordsChange(parsedCoords.lat, parsedCoords.lng);
+    // Support pasting a full Google Maps URL or raw "lat, lng"
+    const parsedPlace = parsePlaceFromText(trimmed);
+    if (parsedPlace) {
+      if (parsedPlace.name) {
+        skipNextAutoSearch.current = true;
+        onLocationTextChange(parsedPlace.name);
+      }
+      onCoordsChange(parsedPlace.lat, parsedPlace.lng);
       setResults([]);
       setShowDropdown(false);
-      setSearchMessage('Coordinates detected from link!');
+      setSearchMessage(
+        parsedPlace.name
+          ? `Pin detected for "${parsedPlace.name}"!`
+          : 'Coordinates detected from link!'
+      );
+      if (parsedPlace.name && navigator.onLine) {
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+        setSearching(true);
+        try {
+          const enriched = await enrichPlaceFromCoords(
+            parsedPlace.name,
+            parsedPlace.lat,
+            parsedPlace.lng,
+            controller.signal
+          );
+          if (enriched) {
+            skipNextAutoSearch.current = true;
+            onSelectPlace(enriched);
+            setSearchMessage(`Matched "${enriched.name}" with live Google Place details!`);
+          }
+        } catch (err) {
+          if ((err as Error).name !== 'AbortError') {
+            // Keep basic pin if enrichment fails
+          }
+        } finally {
+          if (abortRef.current === controller) {
+            setSearching(false);
+          }
+        }
+      }
+      return;
+    }
+
+    // Support pasting a shortened Google Maps share link (maps.app.goo.gl / goo.gl/maps)
+    const shortUrl = extractShortGoogleMapsUrl(trimmed);
+    if (shortUrl) {
+      if (!navigator.onLine) {
+        setResults([]);
+        setSearchMessage('Offline — cannot expand short Google Maps links while offline.');
+        return;
+      }
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setSearching(true);
+      setSearchMessage('Resolving Google Maps link…');
+      try {
+        const resolved = await resolveShortGoogleMapsUrl(shortUrl, controller.signal);
+        if (resolved) {
+          if (resolved.place) {
+            skipNextAutoSearch.current = true;
+            onSelectPlace(resolved.place);
+            setResults([]);
+            setShowDropdown(false);
+            setSearchMessage(`Resolved "${resolved.place.name}" with live Google Place details!`);
+          } else {
+            if (resolved.name) {
+              skipNextAutoSearch.current = true;
+              onLocationTextChange(resolved.name);
+            }
+            onCoordsChange(resolved.lat, resolved.lng);
+            setResults([]);
+            setShowDropdown(false);
+            setSearchMessage(
+              resolved.name
+                ? `Pin resolved for "${resolved.name}"!`
+                : 'Coordinates resolved from Google Maps link!'
+            );
+          }
+        } else {
+          setSearchMessage(
+            'Could not resolve that short link yet. Try searching the place name or paste a full Google Maps URL.'
+          );
+        }
+      } catch (err) {
+        if ((err as Error).name !== 'AbortError') {
+          setSearchMessage('Could not resolve Google Maps link right now.');
+        }
+      } finally {
+        if (abortRef.current === controller) {
+          setSearching(false);
+        }
+      }
       return;
     }
 
@@ -139,9 +249,16 @@ export function PlaceSearchBox({
       return;
     }
     const timer = window.setTimeout(() => {
+      debounceTimerRef.current = null;
       runSearch(locationText, false);
-    }, 450);
-    return () => window.clearTimeout(timer);
+    }, 650);
+    debounceTimerRef.current = timer;
+    return () => {
+      window.clearTimeout(timer);
+      if (debounceTimerRef.current === timer) {
+        debounceTimerRef.current = null;
+      }
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [locationText, city?.id]);
 
@@ -208,6 +325,12 @@ export function PlaceSearchBox({
             type="text"
             value={locationText}
             onChange={(e) => onLocationTextChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && locationText.trim().length >= 2) {
+                e.preventDefault();
+                runSearch(locationText);
+              }
+            }}
             onFocus={() => {
               if (results.length > 0) setShowDropdown(true);
             }}
@@ -245,20 +368,51 @@ export function PlaceSearchBox({
       {/* Search Results Dropdown */}
       {showDropdown && results.length > 0 && (
         <div className="rounded-xl border border-slate-200 bg-white shadow-md divide-y divide-slate-100 max-h-52 overflow-y-auto">
-          {results.map((place) => (
-            <button
-              key={place.id}
-              type="button"
-              onClick={() => handlePick(place)}
-              className="w-full text-left px-3 py-2.5 hover:bg-teal-50/70 transition flex items-start gap-2.5"
-            >
-              <MapPin className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-semibold text-slate-900 truncate">{place.name}</div>
-                <div className="text-[11px] text-slate-500 line-clamp-2">{place.address}</div>
-              </div>
-            </button>
-          ))}
+          {results.map((place) => {
+            const priceLabel = formatPriceLevel(place.priceLevel);
+            const ratingCount = formatRatingCount(place.userRatingCount);
+            const statusWarn = formatBusinessStatusWarning(place.businessStatus);
+            return (
+              <button
+                key={place.id}
+                type="button"
+                onClick={() => handlePick(place)}
+                className="w-full text-left px-3 py-2.5 hover:bg-teal-50/70 transition flex items-start gap-2.5"
+              >
+                <MapPin className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-slate-900 truncate">{place.name}</div>
+                    {(place.rating !== null && place.rating !== undefined) || priceLabel ? (
+                      <div className="inline-flex items-center gap-1 text-[11px] text-slate-600 shrink-0">
+                        {place.rating !== null && place.rating !== undefined && (
+                          <span className="inline-flex items-center gap-0.5 font-semibold text-amber-600">
+                            <Star className="w-3 h-3 fill-amber-400 text-amber-500" />
+                            {place.rating.toFixed(1)}
+                            {ratingCount && (
+                              <span className="font-normal text-slate-400">({ratingCount})</span>
+                            )}
+                          </span>
+                        )}
+                        {priceLabel && (
+                          <span className="font-semibold text-slate-500">{priceLabel}</span>
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                  <div className="text-[11px] text-slate-500 line-clamp-2">{place.address}</div>
+                  {statusWarn && (
+                    <div className="text-[10px] font-semibold text-red-600">{statusWarn}</div>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+          {results.some((r) => r.source === 'google') && (
+            <div className="px-3 py-1.5 bg-slate-50 text-[10px] text-slate-400 text-right">
+              Powered by Google
+            </div>
+          )}
         </div>
       )}
 

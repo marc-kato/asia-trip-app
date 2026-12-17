@@ -26,10 +26,13 @@ import {
   VolumeX,
   X
 } from 'lucide-react';
-import type { CheckIn, City, ItineraryItem, Stay, Traveler } from '../data/types';
+import type { CheckIn, City, ItineraryItem, ItineraryLocation, Stay, Traveler } from '../data/types';
 import type { UpsertCheckInInput } from '../lib/tripService';
 import { CheckInModal } from './CheckInModal';
 import { SetStartAreaModal } from './SetStartAreaModal';
+import { PlaceInsightsBar } from './PlaceInsightsBar';
+import { TaxiCardModal, type TaxiCardTarget } from './TaxiCardModal';
+import { usePlaceDetails } from '../lib/placeDetails';
 import {
   fetchDirections,
   formatDistance,
@@ -58,6 +61,9 @@ export interface MapPinItem {
   isUserHotel?: boolean;
   checkInStatus?: 'here' | 'left';
   initials?: string;
+  location?: ItineraryLocation | null;
+  itemDate?: string | null;
+  timeLabel?: string | null;
 }
 
 interface CityMapViewProps {
@@ -208,6 +214,7 @@ export function CityMapView({
   const [cachedCityIds, setCachedCityIds] = useState<number[]>(() => loadCachedCityIds());
   const [checkInModalOpen, setCheckInModalOpen] = useState(false);
   const [startAreaModalOpen, setStartAreaModalOpen] = useState(false);
+  const [taxiTarget, setTaxiTarget] = useState<TaxiCardTarget | null>(null);
 
   const travelerById = useMemo(() => new Map(travelers.map((t) => [t.id, t.display_name])), [travelers]);
   const travelerObjById = useMemo(() => new Map(travelers.map((t) => [t.id, t])), [travelers]);
@@ -272,7 +279,10 @@ export function CityMapView({
           details: detailParts.length > 0 ? detailParts.join(' — ') : null,
           url: safeHttpUrl(loc.url) ?? safeHttpUrl(it.url),
           lat: loc.lat,
-          lng: loc.lng
+          lng: loc.lng,
+          location: loc,
+          itemDate: it.item_date,
+          timeLabel: it.time_label
         });
       });
     }
@@ -424,6 +434,16 @@ export function CityMapView({
     sortedVisiblePins[0]?.pin ??
     visiblePins[0] ??
     null;
+
+  const selectedPinPlaceIds = useMemo(
+    () => (selectedPin?.location?.google_place_id ? [selectedPin.location.google_place_id] : []),
+    [selectedPin?.location?.google_place_id]
+  );
+  const selectedPinPlaceDetails = usePlaceDetails(selectedPinPlaceIds);
+  const localTodayIso = useMemo(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }, []);
 
   const straightMeters =
     selectedPin && activeOrigin.key !== selectedPin.key
@@ -1391,6 +1411,23 @@ export function CityMapView({
             </div>
           )}
 
+          {selectedPin.location && (
+            <PlaceInsightsBar
+              location={selectedPin.location}
+              fallbackTitle={selectedPin.name}
+              details={
+                selectedPin.location.google_place_id
+                  ? (selectedPinPlaceDetails[selectedPin.location.google_place_id] ?? null)
+                  : null
+              }
+              itemDate={selectedPin.itemDate ?? null}
+              timeLabel={selectedPin.timeLabel ?? null}
+              todayIso={localTodayIso}
+              city={city}
+              onShowTaxi={setTaxiTarget}
+            />
+          )}
+
           {/* Active Directions & Step-by-Step Drawer */}
           {directionsOpen && activeOrigin.key !== selectedPin.key && (
             <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2.5">
@@ -1622,6 +1659,9 @@ export function CityMapView({
           onClose={() => setStartAreaModalOpen(false)}
           onSelectOrigin={(next) => applySavedOrigin(next)}
         />
+      )}
+      {taxiTarget && (
+        <TaxiCardModal target={taxiTarget} onClose={() => setTaxiTarget(null)} />
       )}
     </div>
   );

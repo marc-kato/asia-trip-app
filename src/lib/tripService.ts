@@ -256,7 +256,9 @@ function needsLocationsColumn(locations: NewItineraryInput['locations']): boolea
   if (!Array.isArray(locations) || locations.length === 0) return false;
   if (locations.length > 1) return true;
   const first = locations[0];
-  return Boolean(first && (first.note || first.url));
+  return Boolean(
+    first && (first.note || first.url || first.hours_note || first.google_place_id || first.google_maps_uri)
+  );
 }
 
 export async function addItineraryItem(

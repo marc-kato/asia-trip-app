@@ -28,18 +28,28 @@ export function normalizeItineraryLocations(
     const name = typeof entry.name === 'string' ? entry.name.trim() : '';
     const note = typeof entry.note === 'string' ? entry.note.trim() || null : null;
     const url = typeof entry.url === 'string' ? entry.url.trim() || null : null;
+    const hours_note = typeof entry.hours_note === 'string' ? entry.hours_note.trim() || null : null;
+    const google_place_id =
+      typeof entry.google_place_id === 'string' && /^[A-Za-z0-9_-]{8,256}$/.test(entry.google_place_id.trim())
+        ? entry.google_place_id.trim()
+        : null;
+    const google_maps_uri =
+      typeof entry.google_maps_uri === 'string' ? entry.google_maps_uri.trim() || null : null;
     const validCoords = isValidCoordPair(entry.lat, entry.lng);
     const lat = validCoords ? (entry.lat as number) : null;
     const lng = validCoords ? (entry.lng as number) : null;
 
-    if (!name && lat === null && !note && !url) continue;
+    if (!name && lat === null && !note && !url && !hours_note && !google_place_id) continue;
 
     result.push({
       name: name || (lat !== null ? 'Pinned Location' : ''),
       lat,
       lng,
       ...(note ? { note } : {}),
-      ...(url ? { url } : {})
+      ...(url ? { url } : {}),
+      ...(hours_note ? { hours_note } : {}),
+      ...(google_place_id ? { google_place_id } : {}),
+      ...(google_maps_uri ? { google_maps_uri } : {})
     });
   }
 

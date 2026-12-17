@@ -1,0 +1,532 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { City } from '../data/types';
+import { isSupabaseConfigured, supabase, supabaseKey, supabaseUrl } from './supabase';
+
+export interface GoogleOpeningPoint {
+  day: number; // 0 = Sunday .. 6 = Saturday
+  hour: number; // 0..23
+  minute: number; // 0..59
+}
+
+export interface GoogleOpeningPeriod {
+  open: GoogleOpeningPoint;
+  close?: GoogleOpeningPoint;
+}
+
+export interface GoogleOpeningHours {
+  openNow?: boolean;
+  periods: GoogleOpeningPeriod[];
+  weekdayDescriptions: string[];
+}
+
+export interface GooglePlaceDetails {
+  googlePlaceId: string;
+  displayName: string | null;
+  formattedAddress: string | null;
+  googleMapsUri: string | null;
+  websiteUri: string | null;
+  internationalPhoneNumber: string | null;
+  businessStatus: string | null;
+  rating: number | null;
+  userRatingCount: number | null;
+  priceLevel: string | null;
+  regularOpeningHours: GoogleOpeningHours | null;
+  currentOpeningHours: GoogleOpeningHours | null;
+  editorialSummary: string | null;
+  reservable: boolean | null;
+  photoUri: string | null;
+  photoAuthor: string | null;
+}
+
+export interface TaxiLocalInfo {
+  googlePlaceId: string;
+  languageCode: string;
+  localName: string | null;
+  localAddress: string | null;
+}
+
+export interface EvaluatedPlaceHours {
+  dayLabel: string;
+  dayHoursText: string | null;
+  isClosedDay: boolean;
+  timeConflict: string | null;
+  businessStatusWarning: string | null;
+  isUsingCurrentHours: boolean;
+  weekdayDescriptions: string[];
+}
+
+// Session-scoped in-memory caches (ToS-compliant: never persisted permanently to DB)
+const detailsCache = new Map<string, GooglePlaceDetails | null>();
+const inflightDetails = new Map<string, Promise<GooglePlaceDetails | null>>();
+const taxiCache = new Map<string, TaxiLocalInfo | null>();
+let detailsDisabledUntil = 0;
+
+async function getAccessToken(): Promise<string | null> {
+  if (!isSupabaseConfigured || !supabase || !supabaseUrl || !supabaseKey) return null;
+  try {
+    const {
+      data: { session }
+    } = await supabase.auth.getSession();
+    return session?.access_token ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function formatPriceLevel(priceLevel?: string | null): string | null {
+  switch (priceLevel) {
+    case 'PRICE_LEVEL_FREE':
+      return 'Free';
+    case 'PRICE_LEVEL_INEXPENSIVE':
+      return '$';
+    case 'PRICE_LEVEL_MODERATE':
+      return '$$';
+    case 'PRICE_LEVEL_EXPENSIVE':
+      return '$$$';
+    case 'PRICE_LEVEL_VERY_EXPENSIVE':
+      return '$$$$';
+    default:
+      return null;
+  }
+}
+
+export function formatRatingCount(count?: number | null): string | null {
+  if (typeof count !== 'number' || !Number.isFinite(count) || count <= 0) return null;
+  if (count >= 1000) {
+    const k = count / 1000;
+    return `${k >= 10 ? Math.round(k) : k.toFixed(1)}k`;
+  }
+  return String(count);
+}
+
+export function formatBusinessStatusWarning(status?: string | null): string | null {
+  if (status === 'CLOSED_TEMPORARILY') return 'Temporarily closed';
+  if (status === 'CLOSED_PERMANENTLY') return 'Permanently closed';
+  return null;
+}
+
+export function getLocalLanguageForCity(city: City | null): { code: string; label: string } | null {
+  if (!city) return null;
+  const hay = `${city.name} ${city.country} ${city.slug}`.toLowerCase();
+  if (hay.includes('hong kong') || hay.includes('macau') || hay.includes('macao')) {
+    return { code: 'zh-HK', label: 'Traditional Chinese' };
+  }
+  if (hay.includes('taiwan') || hay.includes('taipei') || hay.includes('kaohsiung') || hay.includes('taichung')) {
+    return { code: 'zh-TW', label: 'Traditional Chinese' };
+  }
+  if (hay.includes('china') || hay.includes('shanghai') || hay.includes('beijing') || hay.includes('shenzhen') || hay.includes('guangzhou') || hay.includes('chengdu')) {
+    return { code: 'zh-CN', label: 'Simplified Chinese' };
+  }
+  if (hay.includes('thailand') || hay.includes('bangkok') || hay.includes('chiang mai') || hay.includes('phuket') || hay.includes('krabi')) {
+    return { code: 'th', label: 'Thai' };
+  }
+  if (hay.includes('laos') || hay.includes('vientiane') || hay.includes('luang prabang')) {
+    return { code: 'lo', label: 'Lao' };
+  }
+  if (hay.includes('japan') || hay.includes('tokyo') || hay.includes('kyoto') || hay.includes('osaka') || hay.includes('sapporo') || hay.includes('fukuoka')) {
+    return { code: 'ja', label: 'Japanese' };
+  }
+  if (hay.includes('korea') || hay.includes('seoul') || hay.includes('busan') || hay.includes('jeju')) {
+    return { code: 'ko', label: 'Korean' };
+  }
+  if (hay.includes('vietnam') || hay.includes('hanoi') || hay.includes('ho chi minh') || hay.includes('saigon') || hay.includes('da nang') || hay.includes('hoi an')) {
+    return { code: 'vi', label: 'Vietnamese' };
+  }
+  if (hay.includes('cambodia') || hay.includes('phnom penh') || hay.includes('siem reap')) {
+    return { code: 'km', label: 'Khmer' };
+  }
+  if (hay.includes('indonesia') || hay.includes('bali') || hay.includes('jakarta')) {
+    return { code: 'id', label: 'Indonesian' };
+  }
+  if (hay.includes('malaysia') || hay.includes('kuala lumpur') || hay.includes('penang')) {
+    return { code: 'ms', label: 'Malay' };
+  }
+  return null;
+}
+
+export async function fetchPlaceDetailsBatch(
+  placeIds: string[]
+): Promise<Record<string, GooglePlaceDetails>> {
+  const unique = Array.from(new Set(placeIds.filter((id) => typeof id === 'string' && id.trim().length > 0)));
+  const out: Record<string, GooglePlaceDetails> = {};
+  if (unique.length === 0) return out;
+
+  const missing: string[] = [];
+  const waitingPromises: Array<Promise<void>> = [];
+
+  for (const id of unique) {
+    if (detailsCache.has(id)) {
+      const cached = detailsCache.get(id);
+      if (cached) out[id] = cached;
+      continue;
+    }
+    const existing = inflightDetails.get(id);
+    if (existing) {
+      waitingPromises.push(
+        existing.then((res) => {
+          if (res) out[id] = res;
+        })
+      );
+      continue;
+    }
+    missing.push(id);
+  }
+
+  if (missing.length > 0 && navigator.onLine && Date.now() >= detailsDisabledUntil) {
+    const token = await getAccessToken();
+    const apiUrl = supabaseUrl;
+    const apiKey = supabaseKey;
+    if (token && apiUrl && apiKey) {
+      // Chunk into batches of 20 (matching Edge Function cap)
+      const chunks: string[][] = [];
+      for (let i = 0; i < missing.length; i += 20) {
+        chunks.push(missing.slice(i, i + 20));
+      }
+
+      const chunkPromise = Promise.all(
+        chunks.map(async (chunk) => {
+          try {
+            const res = await fetch(`${apiUrl}/functions/v1/place-search`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+                apikey: apiKey
+              },
+              body: JSON.stringify({ placeIds: chunk })
+            });
+
+            if (res.status === 404) {
+              detailsDisabledUntil = Date.now() + 60_000;
+              return {} as Record<string, GooglePlaceDetails>;
+            }
+            if (!res.ok) return {} as Record<string, GooglePlaceDetails>;
+
+            const json = (await res.json()) as {
+              configured?: boolean;
+              details?: Record<string, GooglePlaceDetails>;
+            };
+            if (json.configured === false) {
+              detailsDisabledUntil = Date.now() + 60_000;
+              return {} as Record<string, GooglePlaceDetails>;
+            }
+            return json.details ?? {};
+          } catch {
+            return {} as Record<string, GooglePlaceDetails>;
+          }
+        })
+      );
+
+      for (const id of missing) {
+        const perIdPromise = chunkPromise.then((chunkMaps) => {
+          for (const map of chunkMaps) {
+            if (map[id]) {
+              detailsCache.set(id, map[id]);
+              return map[id];
+            }
+          }
+          // Only negatively cache if we weren't offline/disabled
+          if (navigator.onLine && Date.now() >= detailsDisabledUntil) {
+            detailsCache.set(id, null);
+          }
+          return null;
+        });
+        inflightDetails.set(id, perIdPromise);
+        waitingPromises.push(
+          perIdPromise
+            .then((res) => {
+              if (res) out[id] = res;
+            })
+            .finally(() => {
+              if (inflightDetails.get(id) === perIdPromise) {
+                inflightDetails.delete(id);
+              }
+            })
+        );
+      }
+    }
+  }
+
+  if (waitingPromises.length > 0) {
+    await Promise.all(waitingPromises);
+  }
+
+  return out;
+}
+
+export async function fetchTaxiLocalInfo(
+  placeId: string,
+  languageCode: string
+): Promise<TaxiLocalInfo | null> {
+  const key = `${placeId}::${languageCode}`;
+  if (taxiCache.has(key)) {
+    return taxiCache.get(key) ?? null;
+  }
+  if (!navigator.onLine) return null;
+  const token = await getAccessToken();
+  if (!token || !supabaseUrl || !supabaseKey) return null;
+
+  try {
+    const res = await fetch(`${supabaseUrl}/functions/v1/place-search`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        apikey: supabaseKey
+      },
+      body: JSON.stringify({ taxiPlaceId: placeId, localLanguageCode: languageCode })
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { local?: TaxiLocalInfo | null };
+    const local = json.local ?? null;
+    taxiCache.set(key, local);
+    return local;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * React hook that auto-loads and subscribes to live Google Place Details
+ * for a list of Google Place IDs (session-cached & batched).
+ */
+export function usePlaceDetails(placeIds: string[]): Record<string, GooglePlaceDetails> {
+  const stableKey = useMemo(() => {
+    const uniq = Array.from(new Set(placeIds.filter(Boolean))).sort();
+    return uniq.join('|');
+  }, [placeIds]);
+
+  const [detailsMap, setDetailsMap] = useState<Record<string, GooglePlaceDetails>>(() => {
+    const initial: Record<string, GooglePlaceDetails> = {};
+    if (!stableKey) return initial;
+    for (const id of stableKey.split('|')) {
+      const cached = detailsCache.get(id);
+      if (cached) initial[id] = cached;
+    }
+    return initial;
+  });
+
+  useEffect(() => {
+    if (!stableKey) return;
+    const ids = stableKey.split('|');
+
+    // Sync any already-cached entries immediately
+    setDetailsMap((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of ids) {
+        const cached = detailsCache.get(id);
+        if (cached && next[id] !== cached) {
+          next[id] = cached;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+
+    let cancelled = false;
+    void fetchPlaceDetailsBatch(ids).then((fetched) => {
+      if (cancelled) return;
+      const keys = Object.keys(fetched);
+      if (keys.length === 0) return;
+      setDetailsMap((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const k of keys) {
+          if (next[k] !== fetched[k]) {
+            next[k] = fetched[k];
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [stableKey]);
+
+  return detailsMap;
+}
+
+const WEEKDAY_NAMES_FULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const WEEKDAY_NAMES_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/**
+ * Parses an ISO date (YYYY-MM-DD) into a JS day-of-week (0 = Sunday .. 6 = Saturday) in UTC.
+ */
+function parseIsoWeekday(isoDate: string): number | null {
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return null;
+  const [y, m, d] = parts;
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+}
+
+/**
+ * Parses a time label like "6:30 PM", "18:30", "9am", or "12:00 PM - 2:00 PM" into
+ * minutes from midnight (start time) when a concrete clock time is present.
+ */
+export function parseTimeLabelMinutes(timeLabel?: string | null): number | null {
+  if (!timeLabel) return null;
+  const trimmed = timeLabel.trim();
+  if (!trimmed) return null;
+
+  // Match first explicit clock time, e.g. "6:30 PM", "6 PM", "18:30", "7:00am"
+  const m = trimmed.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i);
+  if (!m) return null;
+
+  let hour = Number(m[1]);
+  const minute = m[2] ? Number(m[2]) : 0;
+  const meridiem = m[3]?.toLowerCase() ?? null;
+
+  if (!Number.isFinite(hour) || !Number.isFinite(minute) || minute < 0 || minute > 59) return null;
+
+  if (meridiem) {
+    if (hour < 1 || hour > 12) return null;
+    if (meridiem === 'pm' && hour < 12) hour += 12;
+    if (meridiem === 'am' && hour === 12) hour = 0;
+    return hour * 60 + minute;
+  }
+
+  // Without AM/PM, require explicit colon (e.g. "18:30" or "09:00") so plain numbers like "Day 2" don't match
+  if (!m[2] || hour < 0 || hour > 23) return null;
+  return hour * 60 + minute;
+}
+
+function getWeekdayDescriptionForDay(descriptions: string[], dayOfWeek: number): string | null {
+  if (!descriptions.length) return null;
+  const fullName = WEEKDAY_NAMES_FULL[dayOfWeek];
+  const byPrefix = descriptions.find((line) =>
+    line.toLowerCase().startsWith(`${fullName.toLowerCase()}:`)
+  );
+  if (byPrefix) {
+    return byPrefix.slice(byPrefix.indexOf(':') + 1).trim();
+  }
+  // Google Places returns weekdayDescriptions Monday (0) .. Sunday (6)
+  const monIdx = (dayOfWeek + 6) % 7;
+  const fallback = descriptions[monIdx];
+  if (!fallback) return null;
+  const colonIdx = fallback.indexOf(':');
+  return colonIdx >= 0 ? fallback.slice(colonIdx + 1).trim() : fallback.trim();
+}
+
+/**
+ * Checks whether a given day-of-week + minute-of-day falls inside any Google opening period.
+ * Handles 24/7 places and overnight periods (e.g. Fri 6 PM -> Sat 2 AM).
+ */
+function isOpenAtWeekMinute(periods: GoogleOpeningPeriod[], dayOfWeek: number, minuteOfDay: number): boolean {
+  if (periods.length === 0) return true;
+
+  // Google represents Open 24/7 as a single period with open {day:0, hour:0, minute:0} and no close
+  if (
+    periods.length === 1 &&
+    periods[0].open.day === 0 &&
+    periods[0].open.hour === 0 &&
+    periods[0].open.minute === 0 &&
+    !periods[0].close
+  ) {
+    return true;
+  }
+
+  const WEEK_MINUTES = 7 * 24 * 60;
+  const target = dayOfWeek * 1440 + minuteOfDay;
+
+  for (const period of periods) {
+    const start = period.open.day * 1440 + period.open.hour * 60 + period.open.minute;
+    if (!period.close) {
+      return true;
+    }
+    const end = period.close.day * 1440 + period.close.hour * 60 + period.close.minute;
+
+    if (end > start) {
+      if (target >= start && target < end) return true;
+    } else {
+      // Wraps across Saturday night -> Sunday morning
+      const wrappedEnd = end + WEEK_MINUTES;
+      if (
+        (target >= start && target < wrappedEnd) ||
+        (target + WEEK_MINUTES >= start && target + WEEK_MINUTES < wrappedEnd)
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function hasAnyOpenPeriodOnDay(periods: GoogleOpeningPeriod[], dayOfWeek: number): boolean {
+  if (periods.length === 0) return true;
+  if (
+    periods.length === 1 &&
+    periods[0].open.day === 0 &&
+    periods[0].open.hour === 0 &&
+    periods[0].open.minute === 0 &&
+    !periods[0].close
+  ) {
+    return true;
+  }
+  return periods.some((p) => p.open.day === dayOfWeek);
+}
+
+/**
+ * Evaluates a place's Google opening hours against a card's scheduled date & time.
+ */
+export function evaluatePlaceHoursForPlan(
+  details: GooglePlaceDetails,
+  itemDate: string | null,
+  timeLabel: string | null,
+  todayIso: string
+): EvaluatedPlaceHours {
+  const businessStatusWarning = formatBusinessStatusWarning(details.businessStatus);
+
+  // Use currentOpeningHours (includes holiday/special hours) when viewing Today or unscheduled;
+  // use regularOpeningHours for future scheduled dates so we evaluate the right weekday reliably.
+  const isToday = Boolean(itemDate && itemDate === todayIso);
+  const useCurrent = Boolean(details.currentOpeningHours && (isToday || !itemDate));
+  const hours = useCurrent
+    ? details.currentOpeningHours
+    : details.regularOpeningHours ?? details.currentOpeningHours;
+
+  const targetWeekday = itemDate ? parseIsoWeekday(itemDate) : parseIsoWeekday(todayIso) ?? new Date().getDay();
+  const safeWeekday = targetWeekday ?? new Date().getDay();
+  const dayLabel = isToday || !itemDate ? 'Today' : WEEKDAY_NAMES_SHORT[safeWeekday];
+
+  if (!hours) {
+    return {
+      dayLabel,
+      dayHoursText: null,
+      isClosedDay: false,
+      timeConflict: null,
+      businessStatusWarning,
+      isUsingCurrentHours: useCurrent,
+      weekdayDescriptions: []
+    };
+  }
+
+  const dayHoursText = getWeekdayDescriptionForDay(hours.weekdayDescriptions, safeWeekday);
+  const isClosedByText = Boolean(dayHoursText && /^closed\b/i.test(dayHoursText));
+  const isClosedByPeriods = hours.periods.length > 0 && !hasAnyOpenPeriodOnDay(hours.periods, safeWeekday);
+  const isClosedDay = isClosedByText || (isClosedByPeriods && !dayHoursText);
+
+  let timeConflict: string | null = null;
+  if (itemDate && isClosedDay) {
+    timeConflict = `Closed ${WEEKDAY_NAMES_SHORT[safeWeekday]}`;
+  } else if (itemDate && timeLabel && hours.periods.length > 0) {
+    const mins = parseTimeLabelMinutes(timeLabel);
+    if (mins !== null && !isOpenAtWeekMinute(hours.periods, safeWeekday, mins)) {
+      timeConflict = `May be closed at ${timeLabel.trim()}`;
+    }
+  }
+
+  return {
+    dayLabel,
+    dayHoursText,
+    isClosedDay,
+    timeConflict,
+    businessStatusWarning,
+    isUsingCurrentHours: useCurrent,
+    weekdayDescriptions: hours.weekdayDescriptions
+  };
+}
