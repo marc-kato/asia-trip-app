@@ -6,20 +6,16 @@ import {
   ArrowUp,
   ArrowUpDown,
   Calendar,
-  Car,
   ChevronDown,
   ChevronUp,
   Clock,
   ExternalLink,
   MapPin,
   Pencil,
-  Plane,
   Plus,
   RotateCcw,
-  Ship,
   Sparkles,
   ThumbsUp,
-  TrainFront,
   Trash2,
   User,
   Users,
@@ -32,9 +28,9 @@ import {
   getEffectiveSortSlot,
   isCustomSorted
 } from '../lib/itinerarySort';
+import { getCategoryIcon } from '../lib/categoryIcon';
 import { getItemLocations } from '../lib/itineraryLocations';
 import { usePlaceDetails } from '../lib/placeDetails';
-import { resolveTransitMode } from '../lib/transitMode';
 import { safeHttpUrl } from '../lib/url';
 import { PlaceInsightsBar } from './PlaceInsightsBar';
 import { TaxiCardModal, type TaxiCardTarget } from './TaxiCardModal';
@@ -539,12 +535,15 @@ export function ItineraryView({
                     )}
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 capitalize text-[11px]">
                       {(() => {
-                        const mode = resolveTransitMode(item);
-                        if (mode === 'plane') return <Plane className="w-3 h-3 text-indigo-600" />;
-                        if (mode === 'car') return <Car className="w-3 h-3 text-teal-700" />;
-                        if (mode === 'train') return <TrainFront className="w-3 h-3 text-amber-700" />;
-                        if (mode === 'boat') return <Ship className="w-3 h-3 text-sky-600" />;
-                        return null;
+                        const CategoryIcon = getCategoryIcon(item);
+                        return (
+                          <CategoryIcon
+                            className={`w-3 h-3 shrink-0 ${
+                              item.category === 'transit' ? 'text-teal-700' : 'text-slate-500'
+                            }`}
+                            aria-hidden="true"
+                          />
+                        );
                       })()}
                       {item.category}
                     </span>

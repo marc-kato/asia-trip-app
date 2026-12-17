@@ -28,6 +28,7 @@ import {
   type DayEntrySortUpdate
 } from '../lib/itinerarySort';
 import { getItemLocations } from '../lib/itineraryLocations';
+import { getCategoryIcon, getCategoryLabel } from '../lib/categoryIcon';
 import { resolveDayTransitModes, resolveTransitMode } from '../lib/transitMode';
 import { getCityStyle } from '../lib/cityColors';
 
@@ -1111,13 +1112,21 @@ export function TripOverviewView({
                                           : '';
                                       label = `${prefix}${p.title}`;
                                       timeHint = p.time_label;
-                                      const dotColor =
-                                        p.status === 'confirmed'
-                                          ? 'bg-emerald-600'
+                                      const CategoryIcon = getCategoryIcon(p);
+                                      const iconTone =
+                                        p.category === 'transit'
+                                          ? 'text-teal-700'
                                           : p.status === 'tentative'
-                                            ? 'bg-amber-600'
-                                            : 'bg-slate-400';
-                                      badge = <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} />;
+                                            ? 'text-amber-700'
+                                            : p.status === 'idea'
+                                              ? 'text-slate-400'
+                                              : 'text-slate-500';
+                                      badge = (
+                                        <CategoryIcon
+                                          className={`w-3 h-3 shrink-0 ${iconTone}`}
+                                          aria-hidden="true"
+                                        />
+                                      );
                                     }
 
                                     const rowTone =
@@ -1258,12 +1267,16 @@ export function TripOverviewView({
 
                                     // Chronological time-aligned plan row
                                     const p = entry.item;
-                                    const dotColor =
-                                      p.status === 'confirmed'
-                                        ? 'bg-emerald-600'
+                                    const CategoryIcon = getCategoryIcon(p);
+                                    const categoryLabel = getCategoryLabel(p.category);
+                                    const iconTone =
+                                      p.category === 'transit'
+                                        ? 'text-teal-700'
                                         : p.status === 'tentative'
-                                          ? 'bg-amber-600'
-                                          : 'bg-slate-400';
+                                          ? 'text-amber-700'
+                                          : p.status === 'idea'
+                                            ? 'text-slate-400'
+                                            : 'text-slate-500';
                                     const planCity = p.city_id !== null ? cityById.get(p.city_id) : undefined;
                                     const showCityHint = city && planCity && planCity.id !== city.id;
                                     const showTravelHint = Boolean(city && p.city_id === null);
@@ -1280,12 +1293,34 @@ export function TripOverviewView({
                                         <span className="w-15 shrink-0 text-[11px] font-medium text-slate-400 truncate pt-[1px]">
                                           {timeText}
                                         </span>
-                                        <span className={`w-2 h-2 rounded-full shrink-0 mt-1 ${dotColor}`} />
-                                        <span className="text-xs font-medium text-slate-800 leading-snug flex-1 min-w-0">
+                                        <span
+                                          className="shrink-0 mt-[1px] inline-flex items-center justify-center"
+                                          title={categoryLabel}
+                                        >
+                                          <CategoryIcon
+                                            className={`w-3.5 h-3.5 ${iconTone}`}
+                                            aria-label={categoryLabel}
+                                          />
+                                        </span>
+                                        <span
+                                          className={`text-xs font-medium leading-snug flex-1 min-w-0 ${
+                                            p.status === 'idea' ? 'text-slate-500' : 'text-slate-800'
+                                          }`}
+                                        >
                                           <span>
                                             {labelPrefix}
                                             {p.title}
                                           </span>
+                                          {p.status === 'tentative' && (
+                                            <span className="ml-1.5 inline-block text-[9px] px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold align-middle">
+                                              Tentative
+                                            </span>
+                                          )}
+                                          {p.status === 'idea' && (
+                                            <span className="ml-1.5 inline-block text-[9px] px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 font-semibold align-middle">
+                                              Idea
+                                            </span>
+                                          )}
                                           {scopeMode === 'everyone' && p.scope === 'individual' && (
                                             <span className="ml-1.5 inline-block text-[9px] px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold align-middle">
                                               Personal
@@ -1349,28 +1384,29 @@ export function TripOverviewView({
           </div>
           <div className="flex flex-wrap gap-1.5">
             {unscheduledTravelPlans.map((p) => {
-              const dotColor =
-                p.status === 'confirmed'
-                  ? 'bg-emerald-600'
+              const CategoryIcon = getCategoryIcon(p);
+              const iconTone =
+                p.category === 'transit'
+                  ? 'text-teal-700'
                   : p.status === 'tentative'
-                    ? 'bg-amber-600'
-                    : 'bg-slate-400';
+                    ? 'text-amber-700'
+                    : 'text-slate-500';
               return canEdit ? (
                 <button
                   key={p.id}
                   type="button"
                   onClick={() => onEditPlan(p)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 hover:bg-teal-50 border border-transparent hover:border-teal-600/40 text-slate-700 text-[11px] max-w-full transition"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 hover:bg-teal-50 border border-transparent hover:border-teal-600/40 text-slate-700 text-[11px] max-w-full transition"
                 >
-                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} />
+                  <CategoryIcon className={`w-3 h-3 shrink-0 ${iconTone}`} aria-hidden="true" />
                   <span className="truncate">{p.title}</span>
                 </button>
               ) : (
                 <span
                   key={p.id}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] max-w-full"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] max-w-full"
                 >
-                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} />
+                  <CategoryIcon className={`w-3 h-3 shrink-0 ${iconTone}`} aria-hidden="true" />
                   <span className="truncate">{p.title}</span>
                 </span>
               );
