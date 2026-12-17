@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowRight,
+  ArrowRightLeft,
   ArrowUp,
   ArrowUpDown,
   Calendar,
@@ -55,6 +56,7 @@ interface ItineraryViewProps {
   onDeleteClick: (item: ItineraryItem) => void;
   onToggleRsvp: (item: ItineraryItem) => void;
   onOpenOnMap: (item: ItineraryItem, locationIndex?: number) => void;
+  onMoveLocation: (item: ItineraryItem, locationIndex: number) => void;
   onReorderItems: (updates: Array<{ id: number; sort_order: number }>) => Promise<void>;
 }
 
@@ -96,6 +98,7 @@ export function ItineraryView({
   onDeleteClick,
   onToggleRsvp,
   onOpenOnMap,
+  onMoveLocation,
   onReorderItems
 }: ItineraryViewProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('mine');
@@ -642,17 +645,33 @@ export function ItineraryView({
                                     </span>
                                   </div>
                                 )}
-                                {spotUrl && (
-                                  <a
-                                    href={spotUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    aria-label={`Open link for ${spot.name || item.title}`}
-                                    title="Open link"
-                                    className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 shrink-0"
-                                  >
-                                    <ExternalLink className="w-3.5 h-3.5" />
-                                  </a>
+                                {(canEditCity || spotUrl) && (
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    {canEditCity && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onMoveLocation(item, spotIdx)}
+                                        aria-label={`Move ${spot.name || 'location'} to another plan`}
+                                        title="Move to another plan"
+                                        className="inline-flex items-center gap-1 px-1.5 py-1 rounded-lg text-[11px] font-medium text-slate-500 hover:text-teal-700 hover:bg-teal-50/80 border border-transparent hover:border-teal-200/80 transition shrink-0"
+                                      >
+                                        <ArrowRightLeft className="w-3 h-3" />
+                                        <span>Move</span>
+                                      </button>
+                                    )}
+                                    {spotUrl && (
+                                      <a
+                                        href={spotUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        aria-label={`Open link for ${spot.name || item.title}`}
+                                        title="Open link"
+                                        className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 shrink-0"
+                                      >
+                                        <ExternalLink className="w-3.5 h-3.5" />
+                                      </a>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                               <PlaceInsightsBar

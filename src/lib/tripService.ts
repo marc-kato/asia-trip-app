@@ -10,7 +10,23 @@ import {
   type PendingMutation
 } from './offlineStore';
 import { createFallbackTripData, type TripData } from '../data/fallbackSeed';
-import type { CheckIn, CheckInStatus, City, DocItem, Flight, ItineraryItem, Stay, TravelDay, Traveler, TravelerRole } from '../data/types';
+import type {
+  CheckIn,
+  CheckInStatus,
+  City,
+  DocItem,
+  Flight,
+  ItemCategory,
+  ItemScope,
+  ItemStatus,
+  ItineraryItem,
+  Stay,
+  TransitMode,
+  TravelDay,
+  Traveler,
+  TravelerRole
+} from '../data/types';
+import { buildLocationFields, getItemLocations } from './itineraryLocations';
 import type { DayEntrySortUpdate } from './itinerarySort';
 
 export type NewCityInput = Omit<City, 'id'>;
@@ -665,6 +681,160 @@ export async function deleteItineraryItem(
   };
   await saveCachedTrip(nextData);
   return { nextData, queued, error: null };
+}
+
+export type MoveLocationDestination =
+  | {
+      kind: 'existing';
+      targetItemId: number;
+    }
+  | {
+      kind: 'new';
+      city_id: number | null;
+      item_date: string | null;
+      time_label: string | null;
+      title: string;
+      category: ItemCategory;
+      transit_mode: TransitMode | null;
+      status: ItemStatus;
+      scope: ItemScope;
+      traveler_ids: number[];
+      created_by: number;
+    };
+
+export interface MoveLocationRequest {
+  sourceItemId: number;
+  locationIndex: number;
+  destination: MoveLocationDestination;
+  deleteEmptySource?: boolean;
+}
+
+/**
+ * Moves a single location entry from one itinerary plan to either an existing plan
+ * or a newly created plan. Writes the destination first so a mid-flight network or
+ * permission failure never drops the location.
+ */
+export async function moveItineraryLocation(
+  req: MoveLocationRequest,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; queued: boolean; error: string | null }> {
+  const sourceItem = currentData.itineraryItems.find((it) => it.id === req.sourceItemId);
+  if (!sourceItem) {
+    return { nextData: currentData, queued: false, error: 'Source plan could not be found.' };
+  }
+
+  const sourceLocations = getItemLocations(sourceItem);
+  if (req.locationIndex < 0 || req.locationIndex >= sourceLocations.length) {
+    return {
+      nextData: currentData,
+      queued: false,
+      error: 'That location was already moved or removed.'
+    };
+  }
+
+  const movingLocation = sourceLocations[req.locationIndex];
+  const remainingLocations = sourceLocations.filter((_, idx) => idx !== req.locationIndex);
+
+  let afterDestinationData = currentData;
+  let queuedAny = false;
+
+  // Step 1: Write destination first (safe against mid-flight failure)
+  if (req.destination.kind === 'existing') {
+    const targetItemId = req.destination.targetItemId;
+    if (targetItemId === req.sourceItemId) {
+      return {
+        nextData: currentData,
+        queued: false,
+        error: 'Choose a different plan to move this location into.'
+      };
+    }
+
+    const targetItem = currentData.itineraryItems.find((it) => it.id === targetItemId);
+    if (!targetItem) {
+      return { nextData: currentData, queued: false, error: 'Target plan could not be found.' };
+    }
+
+    const nextTargetLocations = [...getItemLocations(targetItem), movingLocation];
+    const targetLocationFields = buildLocationFields(nextTargetLocations);
+    const destRes = await updateItineraryItem(targetItem.id, targetLocationFields, currentData, useRemote);
+    if (destRes.error) {
+      return { nextData: currentData, queued: false, error: destRes.error };
+    }
+    afterDestinationData = destRes.nextData;
+    queuedAny = queuedAny || destRes.queued;
+  } else {
+    const trimmedTitle = req.destination.title.trim();
+    if (!trimmedTitle) {
+      return { nextData: currentData, queued: false, error: 'Please enter a title for the new plan.' };
+    }
+
+    const newLocationFields = buildLocationFields([movingLocation]);
+    const newPlanInput: NewItineraryInput = {
+      city_id: req.destination.city_id,
+      item_date: req.destination.item_date,
+      time_label: req.destination.time_label?.trim() || null,
+      sort_order: 0,
+      title: trimmedTitle,
+      category: req.destination.category,
+      transit_mode: req.destination.category === 'transit' ? req.destination.transit_mode : null,
+      status: req.destination.status,
+      scope: req.destination.scope,
+      traveler_ids:
+        req.destination.scope === 'all'
+          ? []
+          : req.destination.traveler_ids.length > 0
+            ? req.destination.traveler_ids
+            : [req.destination.created_by],
+      location_name: newLocationFields.location_name,
+      lat: newLocationFields.lat,
+      lng: newLocationFields.lng,
+      locations: newLocationFields.locations,
+      notes: null,
+      url: null,
+      created_by: req.destination.created_by
+    };
+
+    const destRes = await addItineraryItem(newPlanInput, currentData, useRemote);
+    if (destRes.error) {
+      return { nextData: currentData, queued: false, error: destRes.error };
+    }
+    afterDestinationData = destRes.nextData;
+    queuedAny = queuedAny || destRes.queued;
+  }
+
+  // Step 2: Remove location from source plan (or delete empty source plan if requested)
+  if (remainingLocations.length === 0 && req.deleteEmptySource) {
+    const delRes = await deleteItineraryItem(sourceItem.id, afterDestinationData, useRemote);
+    if (delRes.error) {
+      return {
+        nextData: afterDestinationData,
+        queued: queuedAny,
+        error: `Location was added to the destination, but the empty source plan could not be deleted: ${delRes.error}`
+      };
+    }
+    return {
+      nextData: delRes.nextData,
+      queued: queuedAny || delRes.queued,
+      error: null
+    };
+  }
+
+  const remainingFields = buildLocationFields(remainingLocations);
+  const srcRes = await updateItineraryItem(sourceItem.id, remainingFields, afterDestinationData, useRemote);
+  if (srcRes.error) {
+    return {
+      nextData: afterDestinationData,
+      queued: queuedAny,
+      error: `Location was added to the destination, but could not be removed from "${sourceItem.title}": ${srcRes.error}`
+    };
+  }
+
+  return {
+    nextData: srcRes.nextData,
+    queued: queuedAny || srcRes.queued,
+    error: null
+  };
 }
 
 export async function saveStay(

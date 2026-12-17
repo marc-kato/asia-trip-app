@@ -4,6 +4,7 @@ import {
   AlertCircle,
   Building2,
   Calendar,
+  CheckCircle2,
   CloudOff,
   FileText,
   LogOut,
@@ -32,6 +33,7 @@ import {
   deleteTravelDay,
   fetchTripData,
   flushPendingMutations,
+  moveItineraryLocation,
   saveFlight,
   saveStay,
   saveTicketDoc,
@@ -43,6 +45,7 @@ import {
   updateItineraryItem,
   updateTravelerRole,
   upsertCheckIn,
+  type MoveLocationRequest,
   type NewCityInput,
   type NewFlightInput,
   type NewItineraryInput,
@@ -52,11 +55,12 @@ import {
   type UpsertCheckInInput
 } from './lib/tripService';
 import type { DayEntrySortUpdate } from './lib/itinerarySort';
-import { getLocationPinKey } from './lib/itineraryLocations';
+import { getItemLocations, getLocationPinKey } from './lib/itineraryLocations';
 import type { TripData } from './data/fallbackSeed';
 import type { City, DocItem, Flight, ItineraryItem, Stay, TransitMode, TravelDay, TravelerRole } from './data/types';
 import { AuthGate } from './components/AuthGate';
 import { ItineraryView } from './components/ItineraryView';
+import { MoveLocationModal } from './components/MoveLocationModal';
 import { PlanModal } from './components/PlanModal';
 import { StaysFlightsView, type StaysSectionTab } from './components/StaysFlightsView';
 import { DocsView } from './components/DocsView';
@@ -134,11 +138,17 @@ export default function App() {
   const [pendingCount, setPendingCount] = useState(0);
   const [toastError, setToastError] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const [toastNotice, setToastNotice] = useState<string | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
 
   const [planModalOpen, setPlanModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<ItineraryItem | null>(null);
   const [planDefaultCityId, setPlanDefaultCityId] = useState<number | null>(null);
   const [planDefaultDate, setPlanDefaultDate] = useState<string | null>(null);
+  const [movingLocationTarget, setMovingLocationTarget] = useState<{
+    itemId: number;
+    locationIndex: number;
+  } | null>(null);
   const [addCityModalOpen, setAddCityModalOpen] = useState(false);
   const [editingCity, setEditingCity] = useState<City | null>(null);
   const [travelDayModalOpen, setTravelDayModalOpen] = useState(false);
@@ -170,10 +180,24 @@ export default function App() {
     }, 6000);
   }, []);
 
+  const showSuccessNotice = useCallback((msg: string) => {
+    setToastNotice(msg);
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setToastNotice(null);
+      noticeTimerRef.current = null;
+    }, 4000);
+  }, []);
+
   useEffect(() => {
     return () => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
+      }
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
       }
     };
   }, []);
@@ -333,6 +357,8 @@ export default function App() {
       setLoadedOnce(false);
       setPendingCount(0);
       setToastError(null);
+      setToastNotice(null);
+      setMovingLocationTarget(null);
       initialCityResolvedRef.current = false;
       setActiveCityId(null);
       setPreviewMode(false);
@@ -446,6 +472,34 @@ export default function App() {
     commitTripData(nextData);
     void syncPendingCount();
     return true;
+  }
+
+  async function handleMoveLocation(req: MoveLocationRequest): Promise<string | null> {
+    const latest = tripDataRef.current;
+    if (!latest) return 'Trip data not loaded.';
+
+    const sourceItem = latest.itineraryItems.find((it) => it.id === req.sourceItemId);
+    const movingSpotName =
+      (sourceItem ? getItemLocations(sourceItem)[req.locationIndex]?.name : null) || 'Location';
+    const destination = req.destination;
+    const destinationLabel =
+      destination.kind === 'existing'
+        ? (latest.itineraryItems.find((it) => it.id === destination.targetItemId)?.title ?? 'destination plan')
+        : destination.title.trim();
+
+    const { nextData, error } = await moveItineraryLocation(req, latest, useRemote);
+    if (nextData !== latest) {
+      commitTripData(nextData);
+      void syncPendingCount();
+    }
+    if (error) return error;
+
+    showSuccessNotice(
+      req.destination.kind === 'existing'
+        ? `Moved "${movingSpotName}" to "${destinationLabel}".`
+        : `Moved "${movingSpotName}" into new plan "${destinationLabel}".`
+    );
+    return null;
   }
 
   async function handleReorderItinerary(updates: Array<{ id: number; sort_order: number }>) {
@@ -741,6 +795,25 @@ export default function App() {
             </button>
           </div>
         )}
+        {toastNotice && (
+          <div
+            role="status"
+            className="flex items-start justify-between gap-2 rounded-xl bg-teal-50 border border-teal-200 px-3 py-2 text-xs text-teal-800"
+          >
+            <span className="flex items-start gap-1.5 min-w-0">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5 text-teal-700" />
+              <span className="leading-snug break-words">{toastNotice}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setToastNotice(null)}
+              aria-label="Dismiss notice"
+              className="p-0.5 rounded hover:bg-teal-100 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="min-w-0">
             <h1 className="text-lg font-bold text-slate-900 leading-tight truncate">Asia 2027</h1>
@@ -957,6 +1030,9 @@ export default function App() {
                 setFocusedPinKey(getLocationPinKey(item.id, locationIndex));
                 setActiveTab('map');
               }}
+              onMoveLocation={(item, locationIndex) => {
+                setMovingLocationTarget({ itemId: item.id, locationIndex });
+              }}
               onReorderItems={handleReorderItinerary}
             />
           )
@@ -1080,6 +1156,24 @@ export default function App() {
           onDelete={handleDeletePlan}
         />
       )}
+      {/* Move Location to Existing or New Plan Modal */}
+      {movingLocationTarget && currentTraveler && (() => {
+        const sourceItem = tripData.itineraryItems.find((it) => it.id === movingLocationTarget.itemId);
+        if (!sourceItem) return null;
+        return (
+          <MoveLocationModal
+            key={`${sourceItem.id}-${movingLocationTarget.locationIndex}`}
+            sourceItem={sourceItem}
+            locationIndex={movingLocationTarget.locationIndex}
+            cities={tripData.cities}
+            items={tripData.itineraryItems}
+            travelers={tripData.travelers}
+            currentTravelerId={currentTraveler.id}
+            onClose={() => setMovingLocationTarget(null)}
+            onConfirm={handleMoveLocation}
+          />
+        );
+      })()}
       {/* Add / Edit City Modal */}
       {addCityModalOpen && currentTraveler && (
         <AddCityModal
