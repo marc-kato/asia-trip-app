@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowRight,
@@ -44,6 +44,8 @@ interface ItineraryViewProps {
   todayIso: string;
   todayCityName: string | null;
   canEditCity: boolean;
+  focusedPlanRequest?: { itemId: number; nonce: number } | null;
+  onFocusedPlanHandled?: () => void;
   onJumpToToday: () => void;
   onSwitchCity: (cityId: number) => void;
   onEditCity: (city: City) => void;
@@ -86,6 +88,8 @@ export function ItineraryView({
   todayIso,
   todayCityName,
   canEditCity,
+  focusedPlanRequest = null,
+  onFocusedPlanHandled,
   onJumpToToday,
   onSwitchCity,
   onEditCity,
@@ -104,6 +108,9 @@ export function ItineraryView({
   const [reorderMode, setReorderMode] = useState(false);
   const [expandedLocationsIds, setExpandedLocationsIds] = useState<number[]>([]);
   const [taxiTarget, setTaxiTarget] = useState<TaxiCardTarget | null>(null);
+  const [pendingScrollPlanId, setPendingScrollPlanId] = useState<number | null>(null);
+  const [highlightedPlanId, setHighlightedPlanId] = useState<number | null>(null);
+  const lastHandledNonceRef = useRef<number | null>(null);
 
   function toggleLocationsExpanded(itemId: number) {
     setExpandedLocationsIds((prev) =>
@@ -149,6 +156,57 @@ export function ItineraryView({
     .filter((item) => item.city_id === city.id)
     .filter(matchesActiveFilters)
     .sort(compareItineraryItems);
+
+  // When jumped to a specific plan (e.g. from All Trip), ensure filters reveal it and queue scroll
+  useEffect(() => {
+    if (!focusedPlanRequest || focusedPlanRequest.nonce === lastHandledNonceRef.current) return;
+    const targetItem = items.find(
+      (it) => it.id === focusedPlanRequest.itemId && it.city_id === city.id
+    );
+    if (!targetItem) return;
+
+    lastHandledNonceRef.current = focusedPlanRequest.nonce;
+
+    // Widen filters if the target plan would otherwise be hidden
+    if (selectedPersonId !== null) {
+      setSelectedPersonId(null);
+    }
+    if (statusFilter === 'anytime') {
+      if (targetItem.item_date !== null) setStatusFilter('all');
+    } else if (statusFilter !== 'all' && targetItem.status !== statusFilter) {
+      setStatusFilter('all');
+    }
+    if (targetItem.scope === 'individual') {
+      if (!matchesTraveler(targetItem, currentTravelerId)) {
+        setViewMode('everyone');
+      }
+    } else if (viewMode === 'individual') {
+      setViewMode('mine');
+    }
+
+    setPendingScrollPlanId(targetItem.id);
+    onFocusedPlanHandled?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusedPlanRequest, city.id, items, currentTravelerId]);
+
+  useEffect(() => {
+    if (pendingScrollPlanId === null) return;
+    const targetEl = document.getElementById(`itinerary-plan-${pendingScrollPlanId}`);
+    if (!targetEl) return;
+
+    const planId = pendingScrollPlanId;
+    setPendingScrollPlanId(null);
+    setHighlightedPlanId(planId);
+    targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [pendingScrollPlanId, filtered]);
+
+  useEffect(() => {
+    if (highlightedPlanId === null) return;
+    const timer = window.setTimeout(() => {
+      setHighlightedPlanId(null);
+    }, 2400);
+    return () => window.clearTimeout(timer);
+  }, [highlightedPlanId]);
 
   const visiblePlaceIds = useMemo(() => {
     const ids: string[] = [];
@@ -479,10 +537,17 @@ export function ItineraryView({
                 hasMultipleSpots && !isLocationsExpanded && spots.length > 3 ? spots.slice(0, 3) : spots;
               const hiddenSpotCount = hasMultipleSpots ? Math.max(0, spots.length - visibleSpots.length) : 0;
 
+              const isHighlighted = highlightedPlanId === item.id;
+
               return (
                 <article
                   key={item.id}
-                  className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2 shadow-2xs"
+                  id={`itinerary-plan-${item.id}`}
+                  className={`scroll-mt-32 bg-white border rounded-2xl p-3.5 space-y-2 shadow-2xs transition ${
+                    isHighlighted
+                      ? 'border-teal-600 ring-2 ring-teal-600/35'
+                      : 'border-slate-200'
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <h3 className="text-sm font-semibold text-slate-900 leading-snug">{item.title}</h3>

@@ -128,6 +128,10 @@ export default function App() {
   const refreshSeqRef = useRef(0);
   const [previewTravelerId, setPreviewTravelerId] = useState<number>(1);
   const [focusedPinKey, setFocusedPinKey] = useState<string | null>(null);
+  const [focusedPlanRequest, setFocusedPlanRequest] = useState<{
+    itemId: number;
+    nonce: number;
+  } | null>(null);
   const [staysSectionRequest, setStaysSectionRequest] = useState<{
     section: StaysSectionTab;
     nonce: number;
@@ -888,7 +892,10 @@ export default function App() {
             {(activeTab === 'itinerary' || activeTab === 'stays') && (
               <button
                 type="button"
-                onClick={() => setShowOverview(true)}
+                onClick={() => {
+                  setShowOverview(true);
+                  setFocusedPlanRequest(null);
+                }}
                 className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border transition ${
                   showOverview
                     ? 'bg-teal-700 text-white border-teal-700'
@@ -911,6 +918,7 @@ export default function App() {
                     setShowOverview(false);
                     setActiveCityId(c.id);
                     setFocusedPinKey(null);
+                    setFocusedPlanRequest(null);
                   }}
                   className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border transition inline-flex items-center gap-1.5 ${
                     active
@@ -967,6 +975,23 @@ export default function App() {
               onOpenCity={(cityId) => {
                 setActiveCityId(cityId);
                 setShowOverview(false);
+                setFocusedPlanRequest(null);
+              }}
+              onOpenPlan={(item) => {
+                if (item.city_id !== null) {
+                  if (!myCities.some((c) => c.id === item.city_id)) {
+                    setShowAllSideCities(true);
+                  }
+                  setActiveCityId(item.city_id);
+                  setShowOverview(false);
+                  setFocusedPinKey(null);
+                  setFocusedPlanRequest({ itemId: item.id, nonce: Date.now() });
+                } else if (canAddCity) {
+                  setEditingItem(item);
+                  setPlanDefaultCityId(item.city_id);
+                  setPlanDefaultDate(item.item_date);
+                  setPlanModalOpen(true);
+                }
               }}
               onEditPlan={(item) => {
                 setEditingItem(item);
@@ -998,13 +1023,19 @@ export default function App() {
               todayIso={todayIso}
               todayCityName={todayCity?.name ?? null}
               canEditCity={canAddCity}
+              focusedPlanRequest={focusedPlanRequest}
+              onFocusedPlanHandled={() => setFocusedPlanRequest(null)}
               onJumpToToday={() => {
-                if (todayCity) setActiveCityId(todayCity.id);
+                if (todayCity) {
+                  setActiveCityId(todayCity.id);
+                  setFocusedPlanRequest(null);
+                }
               }}
               onSwitchCity={(cityId) => {
                 setActiveCityId(cityId);
                 setShowOverview(false);
                 setFocusedPinKey(null);
+                setFocusedPlanRequest(null);
               }}
               onEditCity={(cityToEdit) => {
                 setEditingCity(cityToEdit);

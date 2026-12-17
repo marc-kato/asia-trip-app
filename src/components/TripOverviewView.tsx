@@ -50,6 +50,7 @@ interface TripOverviewViewProps {
   todayIso: string;
   canEdit: boolean;
   onOpenCity: (cityId: number) => void;
+  onOpenPlan: (item: ItineraryItem) => void;
   onEditPlan: (item: ItineraryItem) => void;
   onOpenFlights: () => void;
   onAddTravelDay: (suggestedDate: string) => void;
@@ -137,6 +138,7 @@ export function TripOverviewView({
   todayIso,
   canEdit,
   onOpenCity,
+  onOpenPlan,
   onEditPlan,
   onOpenFlights,
   onAddTravelDay,
@@ -800,17 +802,32 @@ export function TripOverviewView({
                         </button>
                       );
                     }
-                    if (connector.kind === 'plan' && canEdit) {
-                      return (
-                        <button
-                          type="button"
-                          onClick={() => onEditPlan(connector.item)}
-                          title="Tap to edit transit plan"
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition max-w-[85%] ${pillClass}`}
-                        >
-                          {content}
-                        </button>
-                      );
+                    if (connector.kind === 'plan') {
+                      if (connector.item.city_id !== null) {
+                        const connectorCity = cityById.get(connector.item.city_id);
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => onOpenPlan(connector.item)}
+                            title={`Open in ${connectorCity?.name ?? 'city'} itinerary`}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition max-w-[85%] ${pillClass}`}
+                          >
+                            {content}
+                          </button>
+                        );
+                      }
+                      if (canEdit) {
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => onEditPlan(connector.item)}
+                            title="Tap to edit transit plan"
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition max-w-[85%] ${pillClass}`}
+                          >
+                            {content}
+                          </button>
+                        );
+                      }
                     }
                     return (
                       <div
@@ -1335,6 +1352,20 @@ export function TripOverviewView({
                                         )}
                                       </>
                                     );
+
+                                    if (p.city_id !== null) {
+                                      return (
+                                        <button
+                                          key={`plan-${p.id}`}
+                                          type="button"
+                                          onClick={() => onOpenPlan(p)}
+                                          title={`Open in ${planCity?.name ?? 'city'} itinerary`}
+                                          className="w-full flex items-start gap-2 text-left rounded-lg -mx-1.5 px-1.5 py-0.5 hover:bg-slate-50 transition"
+                                        >
+                                          {rowInner}
+                                        </button>
+                                      );
+                                    }
 
                                     return canEdit ? (
                                       <button
