@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
   AlertCircle,
@@ -313,6 +313,13 @@ export default function App() {
       refreshData();
     }
   }, [activeTab, useRemote, refreshData]);
+
+  // Reset scroll to the top when switching tabs (unless jumping to a specific plan)
+  useLayoutEffect(() => {
+    if (activeTab === 'itinerary' && focusedPlanRequest) return;
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
 
   // Listen for online/offline events & auto-flush pending writes on reconnect
   useEffect(() => {
@@ -1058,6 +1065,9 @@ export default function App() {
               }}
               onToggleRsvp={handleToggleRsvp}
               onOpenOnMap={(item, locationIndex = 0) => {
+                if (item.city_id !== null) {
+                  setActiveCityId(item.city_id);
+                }
                 setFocusedPinKey(getLocationPinKey(item.id, locationIndex));
                 setActiveTab('map');
               }}

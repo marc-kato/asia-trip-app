@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {
@@ -617,6 +617,15 @@ export function CityMapView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Ensure the map canvas starts visible at the top when opening the Map tab (including after lazy load)
+  useLayoutEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    const rafId = window.requestAnimationFrame(() => {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, []);
+
   useEffect(() => {
     if (!focusedPinKey) {
       lastAppliedFocusRef.current = null;
@@ -628,6 +637,7 @@ export function CityMapView({
     lastAppliedFocusRef.current = focusedPinKey;
     setSelectedKey(focusedPinKey);
     setFilterKind((prev) => (prev === 'all' || prev === target.kind ? prev : 'all'));
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
     if (mapRef.current && mapLoadedRef.current) {
       mapRef.current.flyTo({
         center: [target.lng, target.lat],
