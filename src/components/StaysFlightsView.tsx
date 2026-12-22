@@ -1212,7 +1212,7 @@ export function StaysFlightsView({
         <ModalShell
           onClose={() => setModalOpen(false)}
           ariaLabel={editingStay ? 'Edit Stay' : `Add Stay in ${stayModalCity.name}`}
-          maxHeightClass="max-h-[85vh]"
+          maxHeightClass="max-h-[85%]"
         >
           <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
             <h3 className="text-base font-bold text-slate-900">
@@ -1374,7 +1374,7 @@ export function StaysFlightsView({
         <ModalShell
           onClose={() => setFlightModalOpen(false)}
           ariaLabel={editingFlight ? 'Edit Flight and Seats' : 'Add Flight'}
-          maxHeightClass="max-h-[88vh]"
+          maxHeightClass="max-h-[88%]"
         >
           <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
             <h3 className="text-base font-bold text-slate-900">

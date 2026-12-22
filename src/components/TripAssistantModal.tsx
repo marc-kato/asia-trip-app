@@ -685,7 +685,8 @@ export function TripAssistantModal({
       onClose={onClose}
       ariaLabel="Trip Assistant"
       maxWidthClass="sm:max-w-lg"
-      maxHeightClass="max-h-[88vh]"
+      maxHeightClass="max-h-[88%]"
+      heightClass="h-[min(600px,88%)]"
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-200 bg-white shrink-0">
@@ -766,7 +767,7 @@ export function TripAssistantModal({
       )}
 
       {/* Messages area */}
-      <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 bg-slate-50 min-h-[300px]">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3 space-y-3 bg-slate-50">
         {messages.length === 0 ? (
           <div className="py-4 space-y-4">
             <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-2 shadow-2xs">
@@ -1069,7 +1070,7 @@ export function TripAssistantModal({
             </div>
           </div>
         ) : (
-          <form onSubmit={handleFormSubmit} className="flex items-center gap-2">
+          <form onSubmit={handleFormSubmit} className="flex items-center gap-2 w-full min-w-0">
             {canRecordVoice && (
               <button
                 type="button"
@@ -1084,13 +1085,19 @@ export function TripAssistantModal({
             )}
             <input
               type="text"
+              enterKeyHint="send"
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              onFocus={() => {
+                window.requestAnimationFrame(() => {
+                  scrollEndRef.current?.scrollIntoView({ block: 'end' });
+                });
+              }}
               disabled={!isOnline || sending}
               placeholder={
                 isOnline ? 'Ask about the trip or say what to update…' : 'Offline — connect to chat'
               }
-              className="flex-1 min-w-0 h-10 px-3.5 rounded-2xl border border-slate-200 bg-slate-50 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-600 focus:bg-white transition disabled:opacity-50"
+              className="flex-1 w-full min-w-0 h-10 px-3.5 rounded-2xl border border-slate-200 bg-slate-50 text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-600 focus:bg-white transition disabled:opacity-50"
             />
             <button
               type="submit"
