@@ -135,8 +135,9 @@ export const FALLBACK_ITINERARY: ItineraryItem[] = [
 ];
 
 export const FALLBACK_DOCS: DocItem[] = [
-  { id: 1, kind: 'visa', city_id: null, title: 'Laos Tourist eVisa — Print Approval', due_date: '2027-01-01', url: 'https://laoevisa.gov.la', notes: 'Apply early and carry a printed copy.', checked_by: [], sort_order: 1, created_by: null },
-  { id: 2, kind: 'visa', city_id: 5, title: 'Thailand Digital Arrival Card (TDAC)', due_date: '2027-01-15', url: 'https://tdac.immigration.go.th', notes: 'Submit 1–3 days before arriving in Bangkok.', checked_by: [], sort_order: 2, created_by: null },
+  { id: 1, kind: 'visa', city_id: null, title: 'Laos Tourist eVisa — Print Approval', due_date: '2027-01-01', remind_date: '2026-12-20', remind_time: null, url: 'https://laoevisa.gov.la', notes: 'Apply early and carry a printed copy.', checked_by: [], sort_order: 1, created_by: null },
+  { id: 2, kind: 'visa', city_id: 5, title: 'Thailand Digital Arrival Card (TDAC)', due_date: '2027-01-18', remind_date: '2027-01-15', remind_time: '09:00', url: 'https://tdac.immigration.go.th', notes: 'Submit 1–3 days before arriving in Bangkok.', checked_by: [], sort_order: 2, created_by: null },
+  { id: 5, kind: 'ticket', city_id: 3, title: 'Laos–China Railway (Vientiane → Luang Prabang)', due_date: '2027-01-14', remind_date: '2027-01-11', remind_time: '06:30', url: null, notes: 'Tickets open 3 days before departure at 6:30 AM Laos time.', track_per_person: false, traveler_ids: [1, 2, 3, 4], responsible_ids: [1], checked_by: [], sort_order: 1, created_by: 1 },
   { id: 3, kind: 'shopping', city_id: null, title: 'Travel adapter & power bank', due_date: null, url: null, notes: null, checked_by: [], sort_order: 10, created_by: 1 },
   { id: 4, kind: 'shopping', city_id: null, title: 'Local snacks & souvenirs', due_date: null, url: null, notes: null, checked_by: [], sort_order: 11, created_by: 1 }
 ];

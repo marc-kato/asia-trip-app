@@ -1,6 +1,25 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ExternalLink, FileCheck2, Pencil, Plus, ShoppingBag, Ticket, Trash2, User } from 'lucide-react';
+import {
+  Bell,
+  CalendarPlus,
+  ExternalLink,
+  FileCheck2,
+  Pencil,
+  Plus,
+  ShoppingBag,
+  Ticket,
+  Trash2,
+  User
+} from 'lucide-react';
 import type { City, DocItem, Traveler, TravelerRole } from '../data/types';
+import {
+  exportAllRemindersIcs,
+  exportDocReminderIcs,
+  formatReminderBadgeText,
+  formatShortDate,
+  getDocReminderInfo,
+  type DocReminderInfo
+} from '../lib/docReminders';
 import { safeHttpUrl } from '../lib/url';
 import { AdminPasswordPanel } from './AdminPasswordPanel';
 import { CurrencyConverter } from './CurrencyConverter';
@@ -11,8 +30,10 @@ interface DocsViewProps {
   docs: DocItem[];
   travelers: Traveler[];
   currentTraveler: Traveler;
+  todayIso: string;
   useRemote: boolean;
   isOnline: boolean;
+  onNotify?: (message: string) => void;
   onToggleDoc: (doc: DocItem, targetTravelerId: number) => Promise<void>;
   onSaveTicket: (input: TicketFormInput, editingId: number | null) => Promise<string | null>;
   onDeleteTicket: (doc: DocItem) => Promise<void>;
@@ -21,16 +42,17 @@ interface DocsViewProps {
   onChangeTravelerRole: (travelerId: number, role: TravelerRole) => Promise<string | null>;
 }
 
-function formatTicketDate(isoDate: string): string {
-  const parts = isoDate.split('-').map(Number);
-  if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDate;
-  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
-  return dt.toLocaleDateString('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    timeZone: 'UTC'
-  });
+function getReminderPillClasses(info: DocReminderInfo): string {
+  if (info.urgency === 'overdue') {
+    return 'bg-red-50 text-red-700 border-red-200';
+  }
+  if (info.urgency === 'today') {
+    return 'bg-amber-100 text-amber-900 border-amber-300';
+  }
+  if (info.urgency === 'soon') {
+    return 'bg-amber-50 text-amber-800 border-amber-200';
+  }
+  return 'bg-teal-50 text-teal-800 border-teal-200';
 }
 
 export function DocsView({
@@ -38,8 +60,10 @@ export function DocsView({
   docs,
   travelers,
   currentTraveler,
+  todayIso,
   useRemote,
   isOnline,
+  onNotify,
   onToggleDoc,
   onSaveTicket,
   onDeleteTicket,
@@ -111,9 +135,33 @@ export function DocsView({
     return ticketFilter === 'done' ? s.isDone : !s.isDone;
   });
 
+  const exportableReminders = [...visas, ...tickets].filter((doc) => {
+    const info = getDocReminderInfo(doc, selectedTraveler.id, todayIso);
+    return info.shouldRemindTraveler && Boolean(info.remindDate);
+  });
+  const urgentReminderCount = exportableReminders.filter((doc) => {
+    const info = getDocReminderInfo(doc, selectedTraveler.id, todayIso);
+    return info.urgency === 'overdue' || info.urgency === 'today' || info.urgency === 'soon';
+  }).length;
+
   const shopping = docs.filter((d) => d.kind === 'shopping' && d.created_by === selectedTraveler.id);
   const travelerById = new Map(travelers.map((t) => [t.id, t.display_name]));
   const totalWithEmail = travelers.filter((t) => Boolean(t.email)).length || travelers.length;
+
+  function handleExportSingleIcs(doc: DocItem) {
+    if (exportDocReminderIcs(doc)) {
+      onNotify?.(`Calendar reminder downloaded for "${doc.title}". Open the .ics file to save to your calendar.`);
+    }
+  }
+
+  function handleExportAllIcs() {
+    const count = exportAllRemindersIcs(exportableReminders);
+    if (count > 0) {
+      onNotify?.(
+        `Exported ${count} calendar reminder${count === 1 ? '' : 's'} (.ics). Open the file to add them to your calendar.`
+      );
+    }
+  }
 
   async function handleAddShopping(e: FormEvent) {
     e.preventDefault();
@@ -149,6 +197,32 @@ export function DocsView({
           ))}
         </select>
       </div>
+
+      {/* Calendar Reminders Summary & 1-Tap Bulk .ics Export */}
+      {exportableReminders.length > 0 && (
+        <div className="bg-teal-50/70 border border-teal-200 rounded-2xl px-3.5 py-3 flex items-center justify-between gap-3 shadow-2xs">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <Bell className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-teal-950">
+                {exportableReminders.length} open reminder{exportableReminders.length === 1 ? '' : 's'}
+                {urgentReminderCount > 0 ? ` · ${urgentReminderCount} due soon` : ''}
+              </div>
+              <p className="text-[11px] text-teal-800 leading-snug">
+                Save to Apple or Google Calendar for offline phone alerts.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleExportAllIcs}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold shrink-0 transition"
+          >
+            <CalendarPlus className="w-3.5 h-3.5" />
+            Export All
+          </button>
+        </div>
+      )}
 
       {/* Visas & Digital Cards */}
       <section className="space-y-2">
@@ -207,6 +281,9 @@ export function DocsView({
               const requiredTotal = appliesToAll
                 ? Math.max(totalWithEmail, completedNames.length)
                 : assignedIds.length;
+              const reminderInfo = getDocReminderInfo(doc, selectedTraveler.id, todayIso);
+              const reminderBadge = formatReminderBadgeText(reminderInfo);
+              const canExportCalendar = !done && appliesToSelected && Boolean(doc.remind_date || doc.due_date);
               return (
                 <div
                   key={doc.id}
@@ -271,6 +348,16 @@ export function DocsView({
                         )}
                       </div>
                     </div>
+                    {reminderBadge && appliesToSelected && (
+                      <div className="pt-0.5">
+                        <span
+                          className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full border ${getReminderPillClasses(reminderInfo)}`}
+                        >
+                          <Bell className="w-3 h-3 shrink-0" />
+                          {reminderBadge}
+                        </span>
+                      </div>
+                    )}
                     {!appliesToAll && assignedNames.length > 0 && (
                       <div className="text-[11px] text-indigo-700 font-medium">
                         For: {assignedNames.join(', ')}
@@ -282,19 +369,33 @@ export function DocsView({
                       </div>
                     )}
                     {doc.due_date && (
-                      <div className="text-xs font-medium text-amber-700">Target date: {formatTicketDate(doc.due_date)}</div>
+                      <div className="text-xs font-medium text-amber-700">Target date: {formatShortDate(doc.due_date)}</div>
                     )}
                     {doc.notes && <p className="text-xs text-slate-500 leading-relaxed">{doc.notes}</p>}
-                    {safeHttpUrl(doc.url) && (
-                      <a
-                        href={safeHttpUrl(doc.url)!}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline pt-0.5"
-                      >
-                        Open Official Portal
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
+                    {(safeHttpUrl(doc.url) || canExportCalendar) && (
+                      <div className="flex flex-wrap items-center gap-3 pt-1">
+                        {safeHttpUrl(doc.url) && (
+                          <a
+                            href={safeHttpUrl(doc.url)!}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline"
+                          >
+                            Open Official Portal
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                        {canExportCalendar && (
+                          <button
+                            type="button"
+                            onClick={() => handleExportSingleIcs(doc)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-[11px] font-semibold transition"
+                          >
+                            <CalendarPlus className="w-3 h-3 shrink-0" />
+                            Add to Calendar
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -405,6 +506,9 @@ export function DocsView({
               const requiredTotal = appliesToAll
                 ? Math.max(totalWithEmail, completedNames.length)
                 : assignedIds.length;
+              const reminderInfo = getDocReminderInfo(doc, selectedTraveler.id, todayIso);
+              const reminderBadge = formatReminderBadgeText(reminderInfo);
+              const canExportCalendar = !itemDone && appliesToSelected && Boolean(doc.remind_date || doc.due_date);
               return (
                 <div
                   key={doc.id}
@@ -497,6 +601,16 @@ export function DocsView({
                         )}
                       </div>
                     </div>
+                    {reminderBadge && appliesToSelected && (
+                      <div className="pt-0.5">
+                        <span
+                          className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full border ${getReminderPillClasses(reminderInfo)}`}
+                        >
+                          <Bell className="w-3 h-3 shrink-0" />
+                          {reminderBadge}
+                        </span>
+                      </div>
+                    )}
                     {isSharedTask && responsibleNames.length > 0 && (
                       <div className="text-[11px] text-amber-800 font-medium">
                         Responsible: {responsibleNames.join(', ')}
@@ -520,22 +634,36 @@ export function DocsView({
                     )}
                     {doc.due_date && (
                       <div className="text-xs font-medium text-amber-700">
-                        Date: {formatTicketDate(doc.due_date)}
+                        Date: {formatShortDate(doc.due_date)}
                       </div>
                     )}
                     {doc.notes && (
                       <p className="text-xs text-slate-500 leading-relaxed whitespace-pre-line">{doc.notes}</p>
                     )}
-                    {safeHttpUrl(doc.url) && (
-                      <a
-                        href={safeHttpUrl(doc.url)!}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline pt-0.5"
-                      >
-                        Open Booking / Ticket Link
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
+                    {(safeHttpUrl(doc.url) || canExportCalendar) && (
+                      <div className="flex flex-wrap items-center gap-3 pt-1">
+                        {safeHttpUrl(doc.url) && (
+                          <a
+                            href={safeHttpUrl(doc.url)!}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline"
+                          >
+                            Open Booking / Ticket Link
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                        {canExportCalendar && (
+                          <button
+                            type="button"
+                            onClick={() => handleExportSingleIcs(doc)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-[11px] font-semibold transition"
+                          >
+                            <CalendarPlus className="w-3 h-3 shrink-0" />
+                            Add to Calendar
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>

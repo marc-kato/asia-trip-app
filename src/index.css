@@ -14,7 +14,8 @@
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   }
 
-  input[type="date"] {
+  input[type="date"],
+  input[type="time"] {
     min-width: 0;
     max-width: 100%;
     box-sizing: border-box;
@@ -119,10 +120,12 @@ html[data-theme="neon"] {
   --color-amber-50: #451a03;
   --color-amber-100: #78350f;
   --color-amber-200: #92400e;
+  --color-amber-300: #b45309;
   --color-amber-600: #d97706;
   --color-amber-700: #b45309;
   --color-amber-800: #fde68a;
   --color-amber-900: #fef3c7;
+  --color-amber-950: #fef3c7;
 
   --color-indigo-50: #1e1b4b;
   --color-indigo-200: #4338ca;

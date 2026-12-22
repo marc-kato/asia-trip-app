@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import type { Session } from '@supabase/supabase-js';
 import {
   AlertCircle,
+  Bell,
   Building2,
   Calendar,
   CheckCircle2,
@@ -18,6 +19,7 @@ import {
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { clearOfflineData, loadPendingMutations } from './lib/offlineStore';
 import { applyTheme, getSavedTheme, type ThemeId } from './lib/theme';
+import { formatReminderTime, getActionableDocReminders } from './lib/docReminders';
 import {
   addCity,
   addItineraryItem,
@@ -161,6 +163,7 @@ export default function App() {
   const [travelDaySuggestedTitle, setTravelDaySuggestedTitle] = useState('');
   const [travelDaySuggestedIcon, setTravelDaySuggestedIcon] = useState<TransitMode | null>(null);
   const [showAllSideCities, setShowAllSideCities] = useState(false);
+  const [dismissedReminderKey, setDismissedReminderKey] = useState<string | null>(null);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [themeId, setThemeId] = useState<ThemeId>(() => getSavedTheme());
   const lastAutoSyncRef = useRef<number>(0);
@@ -766,6 +769,23 @@ export default function App() {
   const todayIso = getLocalTodayIso();
   const todayCity = tripData.cities.find((c) => todayIso >= c.start_date && todayIso <= c.end_date) ?? null;
 
+  const actionableReminders = currentTraveler
+    ? getActionableDocReminders(tripData.docs, currentTraveler.id, todayIso)
+    : [];
+  const hasUrgentReminder = actionableReminders.some(
+    (r) => r.urgency === 'overdue' || r.urgency === 'today'
+  );
+  const topReminder = actionableReminders[0] ?? null;
+  const reminderBannerKey =
+    actionableReminders.length > 0
+      ? `${currentTraveler?.id ?? 0}:${actionableReminders.map((r) => `${r.doc.id}-${r.urgency}`).join(',')}`
+      : null;
+  const showReminderBanner =
+    Boolean(topReminder) &&
+    activeTab !== 'docs' &&
+    reminderBannerKey !== null &&
+    dismissedReminderKey !== reminderBannerKey;
+
   // Show group cities + current traveler's side-trip cities (and allow toggling other travelers' side trips)
   const myCities = tripData.cities.filter(
     (c) =>
@@ -786,6 +806,60 @@ export default function App() {
             onUpdate={appUpdate.applyUpdate}
             onDismiss={appUpdate.dismissUpdate}
           />
+        )}
+        {showReminderBanner && topReminder && (
+          <div
+            role="status"
+            className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+              hasUrgentReminder
+                ? 'bg-amber-50 border-amber-200 text-amber-950'
+                : 'bg-teal-50 border-teal-200 text-teal-950'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => setActiveTab('docs')}
+              className="flex items-center gap-2 min-w-0 flex-1 text-left"
+            >
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold shrink-0 ${
+                  topReminder.urgency === 'overdue'
+                    ? 'bg-red-600 text-white'
+                    : hasUrgentReminder
+                      ? 'bg-amber-600 text-white'
+                      : 'bg-teal-700 text-white'
+                }`}
+              >
+                <Bell className="w-3 h-3" />
+                {topReminder.urgency === 'overdue'
+                  ? 'Overdue'
+                  : topReminder.urgency === 'today'
+                    ? topReminder.doc.kind === 'visa'
+                      ? 'Due Today'
+                      : 'Buy Today'
+                    : `In ${topReminder.daysUntil}d`}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-semibold truncate">{topReminder.doc.title}</span>
+                <span className="block text-[11px] opacity-80 truncate">
+                  {formatReminderTime(topReminder.remindTime)
+                    ? `${formatReminderTime(topReminder.remindTime)} · `
+                    : ''}
+                  {actionableReminders.length > 1
+                    ? `+${actionableReminders.length - 1} more due soon · Tap to open Docs`
+                    : 'Tap to open in Docs & Tickets'}
+                </span>
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissedReminderKey(reminderBannerKey)}
+              aria-label="Dismiss reminder banner"
+              className="p-1 rounded-lg opacity-65 hover:opacity-100 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         )}
         {toastError && (
           <div
@@ -1137,8 +1211,10 @@ export default function App() {
             docs={tripData.docs}
             travelers={tripData.travelers}
             currentTraveler={currentTraveler}
+            todayIso={todayIso}
             useRemote={useRemote}
             isOnline={isOnline}
+            onNotify={showSuccessNotice}
             onToggleDoc={handleToggleDoc}
             onSaveTicket={handleSaveTicket}
             onDeleteTicket={handleDeleteTicket}
@@ -1163,16 +1239,29 @@ export default function App() {
           ] as const
         ).map(([id, label, Icon]) => {
           const active = activeTab === id;
+          const badgeCount = id === 'docs' ? actionableReminders.length : 0;
           return (
             <button
               key={id}
               type="button"
               onClick={() => setActiveTab(id)}
+              aria-label={badgeCount > 0 ? `${label} (${badgeCount} due reminders)` : label}
               className={`flex flex-col items-center gap-0.5 py-1 rounded-xl text-[11px] font-semibold transition ${
                 active ? 'text-teal-700 bg-teal-50/70' : 'text-slate-500 hover:text-slate-800'
               }`}
             >
-              <Icon className="w-5 h-5" />
+              <span className="relative inline-flex">
+                <Icon className="w-5 h-5" />
+                {badgeCount > 0 && (
+                  <span
+                    className={`absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full text-[10px] font-bold leading-none flex items-center justify-center text-white shadow-xs ${
+                      hasUrgentReminder ? 'bg-red-600' : 'bg-amber-600'
+                    }`}
+                  >
+                    {badgeCount > 9 ? '9+' : badgeCount}
+                  </span>
+                )}
+              </span>
               <span>{label}</span>
             </button>
           );

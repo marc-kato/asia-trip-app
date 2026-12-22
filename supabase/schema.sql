@@ -134,6 +134,8 @@ create table if not exists public.docs_and_lists (
   city_id bigint references public.cities (id) on delete set null,
   title text not null,
   due_date date,
+  remind_date date,
+  remind_time text check (remind_time is null or remind_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
   url text check (url is null or url ~* '^https?://'),
   notes text,
   track_per_person boolean not null default true,
@@ -142,12 +144,18 @@ create table if not exists public.docs_and_lists (
   checked_by bigint[] not null default '{}',
   sort_order integer not null default 0,
   created_by bigint references public.travelers (id) on delete set null,
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  constraint docs_and_lists_remind_time_requires_date_check check (
+    remind_time is null or remind_date is not null
+  )
 );
 
 create index if not exists docs_and_lists_city_id_idx on public.docs_and_lists (city_id);
 create index if not exists docs_and_lists_kind_idx on public.docs_and_lists (kind);
 create index if not exists docs_and_lists_created_by_idx on public.docs_and_lists (created_by);
+create index if not exists docs_and_lists_remind_date_idx
+  on public.docs_and_lists (remind_date)
+  where remind_date is not null;
 
 create table if not exists public.check_ins (
   traveler_id bigint primary key references public.travelers (id) on delete cascade,

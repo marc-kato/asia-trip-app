@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { CheckSquare, FileCheck2, Ticket, UserCheck, Users, X } from 'lucide-react';
+import { Bell, CheckSquare, FileCheck2, Ticket, UserCheck, Users, X } from 'lucide-react';
 import { ModalShell } from './ModalShell';
+import { describeReminderLeadTime, normalizeRemindTime } from '../lib/docReminders';
 import { normalizeUserUrlInput } from '../lib/url';
 import type { DocItem, Traveler } from '../data/types';
 
@@ -8,6 +9,8 @@ export interface TicketFormInput {
   kind: 'visa' | 'ticket';
   title: string;
   due_date: string | null;
+  remind_date: string | null;
+  remind_time: string | null;
   url: string | null;
   notes: string | null;
   track_per_person: boolean;
@@ -44,6 +47,8 @@ export function TicketModal({
 
   const [title, setTitle] = useState(editingTicket?.title ?? '');
   const [dueDate, setDueDate] = useState(editingTicket?.due_date ?? '');
+  const [remindDate, setRemindDate] = useState(editingTicket?.remind_date ?? '');
+  const [remindTime, setRemindTime] = useState(normalizeRemindTime(editingTicket?.remind_time) ?? '');
   const [url, setUrl] = useState(editingTicket?.url ?? '');
   const [notes, setNotes] = useState(editingTicket?.notes ?? '');
   const [trackingMode, setTrackingMode] = useState<TrackingMode>(initialMode);
@@ -83,6 +88,9 @@ export function TicketModal({
       return;
     }
 
+    const cleanRemindDate = remindDate.trim() || null;
+    const cleanRemindTime = cleanRemindDate ? normalizeRemindTime(remindTime) : null;
+
     setSaving(true);
     setError(null);
     try {
@@ -91,6 +99,8 @@ export function TicketModal({
           kind,
           title: title.trim(),
           due_date: dueDate.trim() || null,
+          remind_date: cleanRemindDate,
+          remind_time: cleanRemindTime,
           url: urlCheck.value,
           notes: notes.trim() || null,
           track_per_person: isVisa ? true : trackingMode === 'per_person',
@@ -180,6 +190,69 @@ export function TicketModal({
               onChange={(e) => setDueDate(e.target.value)}
               className="block w-full min-w-0 max-w-full px-3 py-2 text-base rounded-xl border border-slate-300 bg-white"
             />
+          </div>
+
+          {/* Optional Buy / Reminder Date + Time */}
+          <div className="space-y-2 rounded-xl bg-teal-50/60 border border-teal-200 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-teal-900 flex items-center gap-1.5">
+                <Bell className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                {isVisa ? 'Reminder Date & Time (Optional)' : 'Buy / Remind On (Optional)'}
+              </label>
+              {(remindDate || remindTime) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRemindDate('');
+                    setRemindTime('');
+                  }}
+                  className="text-[11px] font-semibold text-teal-700 hover:underline"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="space-y-1 min-w-0">
+                <span className="text-[11px] font-medium text-slate-600 block">Date</span>
+                <input
+                  type="date"
+                  aria-label={isVisa ? 'Reminder date' : 'Buy or remind date'}
+                  value={remindDate}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setRemindDate(next);
+                    if (!next) setRemindTime('');
+                  }}
+                  className="block w-full min-w-0 max-w-full px-3 py-2 text-base rounded-xl border border-slate-300 bg-white"
+                />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[11px] font-medium text-slate-600">Time (optional)</span>
+                  {remindTime && (
+                    <button
+                      type="button"
+                      onClick={() => setRemindTime('')}
+                      className="text-[11px] font-medium text-slate-500 hover:underline"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="time"
+                  aria-label="Reminder time (optional)"
+                  value={remindTime}
+                  disabled={!remindDate}
+                  onChange={(e) => setRemindTime(e.target.value)}
+                  className="block w-full min-w-0 max-w-full px-3 py-2 text-base rounded-xl border border-slate-300 bg-white disabled:bg-slate-100 disabled:text-slate-400"
+                />
+              </div>
+            </div>
+            <p className="text-[11px] text-teal-800/90 leading-snug">
+              {describeReminderLeadTime(remindDate || null, dueDate || null, remindTime || null)}
+            </p>
           </div>
 
           {/* Tracking Style: Per Person vs Group / Shared Booking */}

@@ -103,6 +103,8 @@ export interface DocItem {
   city_id: number | null;
   title: string;
   due_date: string | null;
+  remind_date?: string | null;
+  remind_time?: string | null;
   url: string | null;
   notes: string | null;
   track_per_person?: boolean;

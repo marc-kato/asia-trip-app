@@ -1178,6 +1178,8 @@ export interface SaveTicketInput {
   kind: 'visa' | 'ticket';
   title: string;
   due_date: string | null;
+  remind_date: string | null;
+  remind_time: string | null;
   url: string | null;
   notes: string | null;
   track_per_person: boolean;
@@ -1193,8 +1195,15 @@ export async function saveTicketDoc(
   useRemote: boolean
 ): Promise<{ nextData: TripData; queued: boolean; error: string | null }> {
   const existing = editingId !== null ? currentData.docs.find((d) => d.id === editingId) ?? null : null;
+  const cleanRemindDate = input.remind_date?.trim() || null;
+  const cleanRemindTime = cleanRemindDate ? input.remind_time?.trim() || null : null;
   const includeResponsible =
     input.responsible_ids.length > 0 || (existing?.responsible_ids?.length ?? 0) > 0;
+  const includeReminder =
+    Boolean(cleanRemindDate) ||
+    Boolean(cleanRemindTime) ||
+    Boolean(existing?.remind_date) ||
+    Boolean(existing?.remind_time);
 
   if (editingId !== null && existing) {
     const patch: Record<string, unknown> = {
@@ -1204,7 +1213,8 @@ export async function saveTicketDoc(
       notes: input.notes,
       track_per_person: input.track_per_person,
       traveler_ids: input.traveler_ids,
-      ...(includeResponsible ? { responsible_ids: input.responsible_ids } : {})
+      ...(includeResponsible ? { responsible_ids: input.responsible_ids } : {}),
+      ...(includeReminder ? { remind_date: cleanRemindDate, remind_time: cleanRemindTime } : {})
     };
 
     if (useRemote && supabase && navigator.onLine && editingId > 0) {
@@ -1227,9 +1237,12 @@ export async function saveTicketDoc(
         return {
           nextData: currentData,
           queued: false,
-          error: error.message.includes('responsible_ids')
-            ? 'Run supabase/migrations/013_docs_responsible_ids.sql in Supabase SQL Editor first to use Shared Task responsibility.'
-            : `Could not update booking (${error.message}). Make sure SQL migrations 008, 009 & 013 were run in Supabase.`
+          error:
+            error.message.includes('remind_date') || error.message.includes('remind_time')
+              ? 'Run supabase/migrations/019_doc_reminders.sql in Supabase SQL Editor first to save reminder dates and times.'
+              : error.message.includes('responsible_ids')
+                ? 'Run supabase/migrations/013_docs_responsible_ids.sql in Supabase SQL Editor first to use Shared Task responsibility.'
+                : `Could not update booking (${error.message}). Make sure SQL migrations 008, 009, 013 & 019 were run in Supabase.`
         };
       }
     }
@@ -1254,7 +1267,15 @@ export async function saveTicketDoc(
     const nextData: TripData = {
       ...currentData,
       docs: currentData.docs.map((d) =>
-        d.id === editingId ? { ...d, ...patch, responsible_ids: input.responsible_ids } : d
+        d.id === editingId
+          ? {
+              ...d,
+              ...patch,
+              responsible_ids: input.responsible_ids,
+              remind_date: cleanRemindDate,
+              remind_time: cleanRemindTime
+            }
+          : d
       )
     };
     await saveCachedTrip(nextData);
@@ -1266,6 +1287,7 @@ export async function saveTicketDoc(
     city_id: null,
     title: input.title,
     due_date: input.due_date,
+    ...(includeReminder ? { remind_date: cleanRemindDate, remind_time: cleanRemindTime } : {}),
     url: input.url,
     notes: input.notes,
     track_per_person: input.track_per_person,
@@ -1292,9 +1314,12 @@ export async function saveTicketDoc(
       return {
         nextData: currentData,
         queued: false,
-        error: error.message.includes('responsible_ids')
-          ? 'Run supabase/migrations/013_docs_responsible_ids.sql in Supabase SQL Editor first to use Shared Task responsibility.'
-          : `Could not add booking (${error.message}). Make sure SQL migrations 008, 009 & 013 were run in Supabase.`
+        error:
+          error.message.includes('remind_date') || error.message.includes('remind_time')
+            ? 'Run supabase/migrations/019_doc_reminders.sql in Supabase SQL Editor first to save reminder dates and times.'
+            : error.message.includes('responsible_ids')
+              ? 'Run supabase/migrations/013_docs_responsible_ids.sql in Supabase SQL Editor first to use Shared Task responsibility.'
+              : `Could not add booking (${error.message}). Make sure SQL migrations 008, 009, 013 & 019 were run in Supabase.`
       };
     }
   }
@@ -1312,7 +1337,16 @@ export async function saveTicketDoc(
 
   const nextData: TripData = {
     ...currentData,
-    docs: [...currentData.docs, { ...newDoc, responsible_ids: input.responsible_ids, id: tempId }]
+    docs: [
+      ...currentData.docs,
+      {
+        ...newDoc,
+        responsible_ids: input.responsible_ids,
+        remind_date: cleanRemindDate,
+        remind_time: cleanRemindTime,
+        id: tempId
+      }
+    ]
   };
   await saveCachedTrip(nextData);
   return { nextData, queued: useRemote, error: null };
