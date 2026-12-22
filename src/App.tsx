@@ -13,6 +13,7 @@ import {
   Palette,
   Plus,
   RefreshCw,
+  Sparkles,
   Wifi,
   X
 } from 'lucide-react';
@@ -20,6 +21,9 @@ import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { clearOfflineData, loadPendingMutations } from './lib/offlineStore';
 import { applyTheme, getSavedTheme, type ThemeId } from './lib/theme';
 import { formatReminderTime, getActionableDocReminders } from './lib/docReminders';
+import { executeAssistantAction } from './lib/assistantExecutor';
+import type { AssistantAction, AssistantChatMessage } from './lib/assistantService';
+import type { PlaceResult } from './lib/placeSearch';
 import {
   addCity,
   addItineraryItem,
@@ -71,6 +75,7 @@ const CityMapView = lazy(() =>
   import('./components/CityMapView').then((mod) => ({ default: mod.CityMapView }))
 );
 import { ThemePickerModal } from './components/ThemePickerModal';
+import { TripAssistantModal } from './components/TripAssistantModal';
 import { TripOverviewView, type OpenTravelDayRequest } from './components/TripOverviewView';
 import { AddCityModal } from './components/AddCityModal';
 import { TravelDayModal } from './components/TravelDayModal';
@@ -165,6 +170,8 @@ export default function App() {
   const [showAllSideCities, setShowAllSideCities] = useState(false);
   const [dismissedReminderKey, setDismissedReminderKey] = useState<string | null>(null);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantMessages, setAssistantMessages] = useState<AssistantChatMessage[]>([]);
   const [themeId, setThemeId] = useState<ThemeId>(() => getSavedTheme());
   const lastAutoSyncRef = useRef<number>(0);
   const appUpdate = useAppUpdate();
@@ -373,6 +380,8 @@ export default function App() {
       setToastError(null);
       setToastNotice(null);
       setMovingLocationTarget(null);
+      setAssistantOpen(false);
+      setAssistantMessages([]);
       initialCityResolvedRef.current = false;
       setActiveCityId(null);
       setPreviewMode(false);
@@ -764,6 +773,58 @@ export default function App() {
     if (error) return error;
     commitTripData(nextData);
     return null;
+  }
+
+  async function handleExecuteAssistantAction(
+    action: AssistantAction,
+    preResolvedPlace?: PlaceResult | null
+  ) {
+    if (!currentTraveler) {
+      return { error: 'Traveler profile not loaded.' };
+    }
+    return executeAssistantAction(
+      action,
+      {
+        getLatestData: () => tripDataRef.current,
+        commitTripData,
+        syncPendingCount,
+        currentTraveler,
+        activeCity,
+        useRemote,
+        onNavigate: ({ tab, cityId, itemId, showOverview: nextOverview }) => {
+          if (cityId !== undefined) {
+            if (!myCities.some((c) => c.id === cityId)) {
+              setShowAllSideCities(true);
+            }
+            setActiveCityId(cityId);
+            setShowOverview(false);
+          }
+          if (nextOverview !== undefined) {
+            setShowOverview(nextOverview);
+          }
+          if (itemId !== undefined) {
+            const latest = tripDataRef.current;
+            const targetItem = latest?.itineraryItems.find((it) => it.id === itemId);
+            if (targetItem) {
+              if (targetItem.city_id !== null) {
+                setActiveCityId(targetItem.city_id);
+                setShowOverview(false);
+              }
+              if (tab === 'map') {
+                setFocusedPinKey(getLocationPinKey(targetItem.id, 0));
+              } else {
+                setFocusedPlanRequest({ itemId: targetItem.id, nonce: Date.now() });
+              }
+            }
+          }
+          if (tab) {
+            setActiveTab(tab);
+          }
+        },
+        onNotify: showSuccessNotice
+      },
+      preResolvedPlace
+    );
   }
 
   const todayIso = getLocalTodayIso();
@@ -1225,6 +1286,25 @@ export default function App() {
         )}
       </main>
 
+      {/* Floating AI Trip Assistant Button */}
+      {currentTraveler && !assistantOpen && (
+        <div
+          className="pointer-events-none fixed inset-x-0 mx-auto w-full max-w-lg px-4 flex justify-end z-30"
+          style={{ bottom: 'calc(4.75rem + env(safe-area-inset-bottom))' }}
+        >
+          <button
+            type="button"
+            onClick={() => setAssistantOpen(true)}
+            aria-label="Open AI Trip Assistant"
+            title="Talk to Trip Assistant (Gemini)"
+            className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full bg-teal-700 hover:bg-teal-800 active:scale-95 text-white text-xs font-semibold shadow-lg shadow-teal-900/20 border border-white/15 transition"
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>Assistant</span>
+          </button>
+        </div>
+      )}
+
       {/* Bottom Tab Navigation */}
       <nav
         className="fixed bottom-0 inset-x-0 mx-auto w-full max-w-lg bg-white/95 backdrop-blur border-t border-slate-200 px-2 pt-2 grid grid-cols-4 z-30"
@@ -1364,6 +1444,23 @@ export default function App() {
             setPlanDefaultDate(item.item_date);
             setPlanModalOpen(true);
           }}
+        />
+      )}
+
+      {/* AI Trip Assistant Modal */}
+      {assistantOpen && currentTraveler && (
+        <TripAssistantModal
+          tripData={tripData}
+          currentTraveler={currentTraveler}
+          activeCity={activeCity}
+          activeTab={activeTab}
+          todayIso={todayIso}
+          isOnline={isOnline}
+          previewMode={previewMode}
+          messages={assistantMessages}
+          setMessages={setAssistantMessages}
+          onExecuteAction={handleExecuteAssistantAction}
+          onClose={() => setAssistantOpen(false)}
         />
       )}
 

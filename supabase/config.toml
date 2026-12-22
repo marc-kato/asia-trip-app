@@ -7,3 +7,6 @@ verify_jwt = false
 
 [functions.place-search]
 verify_jwt = false
+
+[functions.trip-assistant]
+verify_jwt = false

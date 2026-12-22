@@ -1,0 +1,984 @@
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type FormEvent,
+  type SetStateAction
+} from 'react';
+import {
+  AlertCircle,
+  Calendar,
+  Check,
+  CheckCircle2,
+  CheckSquare,
+  CloudOff,
+  Compass,
+  Loader2,
+  MapPin,
+  Mic,
+  Pencil,
+  PlusCircle,
+  RotateCcw,
+  Send,
+  ShoppingBag,
+  Sparkles,
+  Square,
+  Trash2,
+  Undo2,
+  Volume2,
+  VolumeX,
+  X
+} from 'lucide-react';
+import type { TripData } from '../data/fallbackSeed';
+import type { City, Traveler } from '../data/types';
+import {
+  buildCompactTripContext,
+  resolveLocationForAssistant,
+  sendAssistantMessage,
+  type ActionCardState,
+  type AssistantAction,
+  type AssistantChatMessage,
+  type AssistantHistoryTurn
+} from '../lib/assistantService';
+import type { PlaceResult } from '../lib/placeSearch';
+import {
+  isSpeechSynthesisSupported,
+  isVoiceRecordingSupported,
+  MAX_RECORDING_SECONDS,
+  speakAssistantReply,
+  startVoiceRecording,
+  stopAssistantSpeech,
+  type ActiveVoiceRecording,
+  type RecordedAudioClip
+} from '../lib/voiceRecorder';
+import { ModalShell } from './ModalShell';
+
+export interface AssistantActionExecutionResult {
+  error: string | null;
+  detailText?: string;
+  undoLabel?: string;
+  undoFn?: () => Promise<string | null>;
+}
+
+interface TripAssistantModalProps {
+  tripData: TripData;
+  currentTraveler: Traveler;
+  activeCity: City;
+  activeTab: 'itinerary' | 'map' | 'stays' | 'docs';
+  todayIso: string;
+  isOnline: boolean;
+  previewMode: boolean;
+  messages: AssistantChatMessage[];
+  setMessages: Dispatch<SetStateAction<AssistantChatMessage[]>>;
+  onExecuteAction: (
+    action: AssistantAction,
+    preResolvedPlace?: PlaceResult | null
+  ) => Promise<AssistantActionExecutionResult>;
+  onClose: () => void;
+}
+
+function makeMsgId(): string {
+  return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function formatDuration(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function formatIsoDateShort(iso: string): string {
+  const match = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return iso;
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+}
+
+function getActionIcon(tool: string) {
+  switch (tool) {
+    case 'add_plan':
+      return PlusCircle;
+    case 'update_plan':
+      return Pencil;
+    case 'delete_plan':
+    case 'delete_shopping_item':
+      return Trash2;
+    case 'toggle_rsvp':
+      return CheckCircle2;
+    case 'toggle_doc_check':
+      return CheckSquare;
+    case 'add_shopping_item':
+      return ShoppingBag;
+    case 'check_in':
+    case 'clear_check_in':
+      return MapPin;
+    case 'save_travel_day':
+      return Calendar;
+    case 'navigate_app':
+      return Compass;
+    default:
+      return Sparkles;
+  }
+}
+
+export function TripAssistantModal({
+  tripData,
+  currentTraveler,
+  activeCity,
+  activeTab,
+  todayIso,
+  isOnline,
+  previewMode,
+  messages,
+  setMessages,
+  onExecuteAction,
+  onClose
+}: TripAssistantModalProps) {
+  const [input, setInput] = useState('');
+  const [sending, setSending] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSec, setRecordingSec] = useState(0);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [readAloud, setReadAloud] = useState(false);
+
+  const recorderRef = useRef<ActiveVoiceRecording | null>(null);
+  const recordTimerRef = useRef<number | null>(null);
+  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const readAloudRef = useRef(readAloud);
+  readAloudRef.current = readAloud;
+
+  const canRecordVoice = useMemo(() => isVoiceRecordingSupported(), []);
+  const canSpeak = useMemo(() => isSpeechSynthesisSupported(), []);
+  const canEditShared = currentTraveler.role === 'admin' || currentTraveler.role === 'editor';
+
+  const starterPrompts = useMemo(() => {
+    const prompts = [
+      `What's our schedule in ${activeCity.name}?`,
+      `What's left on my checklist?`,
+      `What flight do we take next?`
+    ];
+    if (canEditShared) {
+      prompts.push(`Add a dinner plan in ${activeCity.name} at 7pm`);
+    } else {
+      prompts.push(`Add sunscreen to my shopping list`);
+    }
+    return prompts;
+  }, [activeCity.name, canEditShared]);
+
+  useEffect(() => {
+    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, sending]);
+
+  useEffect(() => {
+    return () => {
+      recorderRef.current?.cancel();
+      recorderRef.current = null;
+      if (recordTimerRef.current !== null) {
+        window.clearInterval(recordTimerRef.current);
+      }
+      abortRef.current?.abort();
+      stopAssistantSpeech();
+    };
+  }, []);
+
+  function updateActionState(
+    messageId: string,
+    actionId: string,
+    updater: (prev: ActionCardState) => ActionCardState
+  ) {
+    setMessages((prev) =>
+      prev.map((m) => {
+        if (m.id !== messageId || !m.actions) return m;
+        return {
+          ...m,
+          actions: m.actions.map((card) => (card.action.id === actionId ? updater(card) : card))
+        };
+      })
+    );
+  }
+
+  async function runActionCard(messageId: string, card: ActionCardState) {
+    updateActionState(messageId, card.action.id, (prev) => ({
+      ...prev,
+      status: 'applying',
+      errorMessage: undefined
+    }));
+
+    const result = await onExecuteAction(card.action, card.resolvedPlace ?? null);
+    if (result.error) {
+      updateActionState(messageId, card.action.id, (prev) => ({
+        ...prev,
+        status: 'error',
+        errorMessage: result.error ?? 'Could not apply this action.'
+      }));
+      return;
+    }
+
+    updateActionState(messageId, card.action.id, (prev) => ({
+      ...prev,
+      status: 'applied',
+      detailText: result.detailText ?? prev.detailText,
+      undoLabel: result.undoLabel,
+      undoFn: result.undoFn
+    }));
+  }
+
+  async function handleUndoAction(messageId: string, card: ActionCardState) {
+    if (!card.undoFn) return;
+    updateActionState(messageId, card.action.id, (prev) => ({
+      ...prev,
+      status: 'applying',
+      errorMessage: undefined
+    }));
+
+    const err = await card.undoFn();
+    if (err) {
+      updateActionState(messageId, card.action.id, (prev) => ({
+        ...prev,
+        status: 'applied',
+        errorMessage: `Undo failed: ${err}`
+      }));
+      return;
+    }
+
+    updateActionState(messageId, card.action.id, (prev) => ({
+      ...prev,
+      status: 'undone',
+      undoFn: undefined
+    }));
+  }
+
+  function handleCancelAction(messageId: string, actionId: string) {
+    updateActionState(messageId, actionId, (prev) => ({
+      ...prev,
+      status: 'cancelled'
+    }));
+  }
+
+  async function submitTurn(opts: { text?: string; audio?: RecordedAudioClip | null }) {
+    const cleanText = opts.text?.trim() ?? '';
+    const audio = opts.audio ?? null;
+    if ((!cleanText && !audio) || sending) return;
+
+    setVoiceError(null);
+    stopAssistantSpeech();
+
+    const userMessage: AssistantChatMessage = {
+      id: makeMsgId(),
+      role: 'user',
+      text: cleanText || `Voice note (${formatDuration(audio?.durationSec ?? 1)})`,
+      voiceDurationSec: audio ? audio.durationSec : undefined,
+      createdAt: new Date().toISOString()
+    };
+
+    const history: AssistantHistoryTurn[] = messages
+      .filter((m) => !m.error && !m.setupHint)
+      .slice(-10)
+      .map((m) => ({
+        role: m.role === 'user' ? 'user' : 'model',
+        text: m.text
+      }));
+
+    setMessages((prev) => [...prev, userMessage]);
+    setInput('');
+    setSending(true);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      const context = buildCompactTripContext(tripData, {
+        todayIso,
+        activeCityId: activeCity.id,
+        activeTab,
+        currentTravelerId: currentTraveler.id
+      });
+
+      const res = await sendAssistantMessage({
+        message: cleanText || undefined,
+        audio,
+        history,
+        context,
+        signal: controller.signal
+      });
+
+      const assistantMsgId = makeMsgId();
+      const actionCards: ActionCardState[] = res.actions.map((action) => ({
+        action,
+        status: action.tier === 'auto' ? 'applying' : 'pending'
+      }));
+
+      const assistantMessage: AssistantChatMessage = {
+        id: assistantMsgId,
+        role: 'assistant',
+        text: res.reply,
+        createdAt: new Date().toISOString(),
+        actions: actionCards.length > 0 ? actionCards : undefined,
+        error: Boolean(res.error) && res.configured,
+        setupHint: !res.configured
+      };
+
+      setMessages((prev) => [...prev, assistantMessage]);
+
+      if (readAloudRef.current && res.configured && !res.error) {
+        speakAssistantReply(res.reply);
+      }
+
+      // Auto-execute tier="auto" actions sequentially, and enrich place previews for tier="confirm" plans
+      for (const card of actionCards) {
+        if (card.action.tier === 'auto') {
+          await runActionCard(assistantMsgId, card);
+        } else if (
+          (card.action.tool === 'add_plan' || card.action.tool === 'update_plan') &&
+          typeof card.action.args.location_name === 'string' &&
+          card.action.args.location_name.trim().length >= 2
+        ) {
+          const targetCityId =
+            typeof card.action.args.city_id === 'number' ? card.action.args.city_id : activeCity.id;
+          const targetCity = tripData.cities.find((c) => c.id === targetCityId) ?? activeCity;
+          void resolveLocationForAssistant(card.action.args.location_name, targetCity, tripData).then(
+            ({ matchedPlace }) => {
+              if (matchedPlace) {
+                updateActionState(assistantMsgId, card.action.id, (prev) => ({
+                  ...prev,
+                  resolvedPlace: matchedPlace
+                }));
+              }
+            }
+          );
+        }
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: makeMsgId(),
+          role: 'assistant',
+          text: 'Something went wrong talking to Trip Assistant. Please try again.',
+          createdAt: new Date().toISOString(),
+          error: true
+        }
+      ]);
+    } finally {
+      setSending(false);
+      abortRef.current = null;
+    }
+  }
+
+  function handleFormSubmit(e: FormEvent) {
+    e.preventDefault();
+    void submitTurn({ text: input });
+  }
+
+  async function handleStartRecording() {
+    if (sending || isRecording) return;
+    setVoiceError(null);
+    stopAssistantSpeech();
+
+    try {
+      const active = await startVoiceRecording({
+        maxSeconds: MAX_RECORDING_SECONDS,
+        onAutoStop: (clip) => {
+          recorderRef.current = null;
+          if (recordTimerRef.current !== null) {
+            window.clearInterval(recordTimerRef.current);
+            recordTimerRef.current = null;
+          }
+          setIsRecording(false);
+          setRecordingSec(0);
+          void submitTurn({ audio: clip });
+        },
+        onError: (msg) => {
+          recorderRef.current = null;
+          if (recordTimerRef.current !== null) {
+            window.clearInterval(recordTimerRef.current);
+            recordTimerRef.current = null;
+          }
+          setIsRecording(false);
+          setRecordingSec(0);
+          setVoiceError(msg);
+        }
+      });
+
+      recorderRef.current = active;
+      setIsRecording(true);
+      setRecordingSec(0);
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordingSec((s) => Math.min(MAX_RECORDING_SECONDS, s + 1));
+      }, 1000);
+    } catch (err) {
+      setVoiceError(err instanceof Error ? err.message : 'Could not start microphone.');
+    }
+  }
+
+  async function handleStopAndSendRecording() {
+    const active = recorderRef.current;
+    if (!active) return;
+    recorderRef.current = null;
+    if (recordTimerRef.current !== null) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    setIsRecording(false);
+    setRecordingSec(0);
+
+    try {
+      const clip = await active.stop();
+      await submitTurn({ audio: clip });
+    } catch (err) {
+      setVoiceError(err instanceof Error ? err.message : 'Could not capture voice clip.');
+    }
+  }
+
+  function handleCancelRecording() {
+    recorderRef.current?.cancel();
+    recorderRef.current = null;
+    if (recordTimerRef.current !== null) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    setIsRecording(false);
+    setRecordingSec(0);
+  }
+
+  function renderActionPreviewDetails(card: ActionCardState) {
+    const { action, resolvedPlace } = card;
+    const args = action.args;
+
+    if (action.tool === 'add_plan' || action.tool === 'update_plan') {
+      const existingItem =
+        action.tool === 'update_plan' && typeof args.item_id === 'number'
+          ? tripData.itineraryItems.find((it) => it.id === args.item_id)
+          : null;
+      const cityId =
+        typeof args.city_id === 'number'
+          ? args.city_id
+          : existingItem?.city_id ?? null;
+      const cityName = cityId !== null ? tripData.cities.find((c) => c.id === cityId)?.name : null;
+      const dateStr = typeof args.item_date === 'string' ? formatIsoDateShort(args.item_date) : null;
+      const timeStr = typeof args.time_label === 'string' ? args.time_label : null;
+      const categoryStr = typeof args.category === 'string' ? args.category : null;
+      const statusStr = typeof args.status === 'string' ? args.status : null;
+      const locationStr = typeof args.location_name === 'string' ? args.location_name : null;
+      const notesStr = typeof args.notes === 'string' ? args.notes : null;
+
+      return (
+        <div className="space-y-1 text-[11px] text-slate-600">
+          {existingItem && (
+            <div className="font-semibold text-slate-800">
+              Plan: {existingItem.title}
+              {typeof args.title === 'string' && args.title !== existingItem.title
+                ? ` -> ${args.title}`
+                : ''}
+            </div>
+          )}
+          <div className="flex flex-wrap gap-1.5">
+            {cityName && (
+              <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium">
+                {cityName}
+              </span>
+            )}
+            {dateStr && (
+              <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium">
+                {dateStr}
+              </span>
+            )}
+            {timeStr && (
+              <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium">
+                {timeStr}
+              </span>
+            )}
+            {categoryStr && (
+              <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 font-medium capitalize">
+                {categoryStr}
+              </span>
+            )}
+            {statusStr && (
+              <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium capitalize">
+                {statusStr}
+              </span>
+            )}
+          </div>
+          {locationStr && (
+            <div className="flex items-start gap-1 text-slate-700">
+              <MapPin className="w-3.5 h-3.5 shrink-0 mt-0.5 text-teal-700" />
+              <span className="min-w-0">
+                <span className="font-medium">{resolvedPlace?.name || locationStr}</span>
+                {resolvedPlace && (
+                  <span className="block text-[10px] text-emerald-700">
+                    Matched on map
+                    {resolvedPlace.rating ? ` · ★ ${resolvedPlace.rating.toFixed(1)}` : ''}
+                    {resolvedPlace.address ? ` · ${resolvedPlace.address}` : ''}
+                  </span>
+                )}
+              </span>
+            </div>
+          )}
+          {notesStr && <p className="text-slate-600 italic line-clamp-2">“{notesStr}”</p>}
+        </div>
+      );
+    }
+
+    if (action.tool === 'delete_plan') {
+      const target =
+        typeof args.item_id === 'number'
+          ? tripData.itineraryItems.find((it) => it.id === args.item_id)
+          : null;
+      if (!target) return null;
+      const cityName =
+        target.city_id !== null ? tripData.cities.find((c) => c.id === target.city_id)?.name : null;
+      return (
+        <div className="text-[11px] text-red-800">
+          <strong>{target.title}</strong>
+          {(cityName || target.item_date) && (
+            <span className="opacity-80">
+              {' '}
+              ({[cityName, target.item_date ? formatIsoDateShort(target.item_date) : null]
+                .filter(Boolean)
+                .join(' · ')})
+            </span>
+          )}
+        </div>
+      );
+    }
+
+    if (action.tool === 'delete_shopping_item') {
+      const target =
+        typeof args.doc_id === 'number'
+          ? tripData.docs.find((d) => d.id === args.doc_id)
+          : null;
+      if (!target) return null;
+      return (
+        <div className="text-[11px] text-red-800">
+          Remove <strong>{target.title}</strong> from shopping list
+        </div>
+      );
+    }
+
+    if (action.tool === 'save_travel_day') {
+      return (
+        <div className="flex flex-wrap gap-1.5 text-[11px] text-slate-700">
+          {typeof args.day_date === 'string' && (
+            <span className="px-2 py-0.5 rounded-full bg-slate-100 font-medium">
+              {formatIsoDateShort(args.day_date)}
+            </span>
+          )}
+          {typeof args.time_label === 'string' && (
+            <span className="px-2 py-0.5 rounded-full bg-slate-100 font-medium">
+              {args.time_label}
+            </span>
+          )}
+          {typeof args.notes === 'string' && (
+            <span className="w-full text-slate-600">{args.notes}</span>
+          )}
+        </div>
+      );
+    }
+
+    if (action.tool === 'toggle_doc_check') {
+      const doc =
+        typeof args.doc_id === 'number' ? tripData.docs.find((d) => d.id === args.doc_id) : null;
+      const targetTraveler =
+        typeof args.target_traveler_id === 'number'
+          ? tripData.travelers.find((t) => t.id === args.target_traveler_id)
+          : null;
+      if (!doc) return null;
+      return (
+        <div className="text-[11px] text-slate-600">
+          <strong>{doc.title}</strong>
+          {targetTraveler && targetTraveler.id !== currentTraveler.id
+            ? ` (for ${targetTraveler.display_name})`
+            : ''}
+        </div>
+      );
+    }
+
+    return null;
+  }
+
+  return (
+    <ModalShell
+      onClose={onClose}
+      ariaLabel="Trip Assistant"
+      maxWidthClass="sm:max-w-lg"
+      maxHeightClass="max-h-[88vh]"
+    >
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-200 bg-white shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-2xl bg-teal-700 text-white flex items-center justify-center shrink-0 shadow-xs">
+            <Sparkles className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-sm font-bold text-slate-900 leading-tight truncate">
+              Trip Assistant
+            </h2>
+            <p className="text-[11px] text-slate-500 truncate">
+              Gemini · Voice &amp; Text · {activeCity.name}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {canSpeak && (
+            <button
+              type="button"
+              onClick={() => {
+                setReadAloud((v) => {
+                  const next = !v;
+                  if (!next) stopAssistantSpeech();
+                  return next;
+                });
+              }}
+              aria-label={readAloud ? 'Mute spoken replies' : 'Read replies aloud'}
+              title={readAloud ? 'Read aloud: ON' : 'Read aloud: OFF'}
+              className={`p-1.5 rounded-xl transition ${
+                readAloud
+                  ? 'bg-teal-50 text-teal-700'
+                  : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              {readAloud ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+            </button>
+          )}
+          {messages.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                stopAssistantSpeech();
+                setMessages([]);
+                setVoiceError(null);
+              }}
+              aria-label="Clear conversation"
+              title="New conversation"
+              className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close assistant"
+            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Status banners (Offline / Preview mode) */}
+      {!isOnline && (
+        <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 flex items-center gap-2 text-xs text-amber-900 shrink-0">
+          <CloudOff className="w-3.5 h-3.5 shrink-0" />
+          <span>You&apos;re offline. Trip Assistant needs internet to talk to Gemini.</span>
+        </div>
+      )}
+      {isOnline && previewMode && (
+        <div className="px-4 py-2 bg-indigo-50 border-b border-indigo-200 flex items-center gap-2 text-xs text-indigo-900 shrink-0">
+          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+          <span>Local Preview Mode: sign in with Supabase to connect the live Gemini Edge Function.</span>
+        </div>
+      )}
+
+      {/* Messages area */}
+      <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 bg-slate-50 min-h-[300px]">
+        {messages.length === 0 ? (
+          <div className="py-4 space-y-4">
+            <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-2 shadow-2xs">
+              <p className="text-xs font-semibold text-slate-900">
+                Hi {currentTraveler.display_name}! Ask me anything about the trip or tell me what to update.
+              </p>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Tap the mic to speak naturally or type below. Personal toggles (RSVPs, checklists, shopping, check-ins) apply right away with Undo; shared plan edits always ask you to confirm first.
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 px-1">
+                Try asking
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {starterPrompts.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    disabled={!isOnline || sending}
+                    onClick={() => void submitTurn({ text: prompt })}
+                    className="text-left text-xs px-3 py-2 rounded-2xl bg-white border border-slate-200 text-slate-700 hover:border-teal-600 hover:text-teal-700 transition disabled:opacity-50"
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : (
+          messages.map((msg) => (
+            <div
+              key={msg.id}
+              className={`flex flex-col gap-2 ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
+            >
+              <div
+                className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap break-words ${
+                  msg.role === 'user'
+                    ? 'bg-teal-700 text-white rounded-br-md'
+                    : msg.error
+                      ? 'bg-red-50 border border-red-200 text-red-800 rounded-bl-md'
+                      : msg.setupHint
+                        ? 'bg-amber-50 border border-amber-200 text-amber-950 rounded-bl-md'
+                        : 'bg-white border border-slate-200 text-slate-800 rounded-bl-md shadow-2xs'
+                }`}
+              >
+                {msg.voiceDurationSec !== undefined && (
+                  <span className="inline-flex items-center gap-1 font-semibold mr-1.5 opacity-90">
+                    <Mic className="w-3 h-3" />
+                  </span>
+                )}
+                {msg.text}
+              </div>
+
+              {msg.actions && msg.actions.length > 0 && (
+                <div className="w-full max-w-[95%] space-y-2">
+                  {msg.actions.map((card) => {
+                    const Icon = getActionIcon(card.action.tool);
+                    const isDelete =
+                      card.action.tool === 'delete_plan' ||
+                      card.action.tool === 'delete_shopping_item';
+                    const isPendingConfirm =
+                      card.action.tier === 'confirm' && card.status === 'pending';
+
+                    return (
+                      <div
+                        key={card.action.id}
+                        className={`rounded-2xl border p-3 space-y-2.5 bg-white shadow-2xs ${
+                          isDelete && card.status === 'pending'
+                            ? 'border-red-200 bg-red-50/40'
+                            : card.status === 'applied'
+                              ? 'border-emerald-200'
+                              : card.status === 'error'
+                                ? 'border-red-200'
+                                : 'border-slate-200'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-start gap-2 min-w-0">
+                            <Icon
+                              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                                isDelete
+                                  ? 'text-red-600'
+                                  : card.status === 'applied'
+                                    ? 'text-emerald-600'
+                                    : 'text-teal-700'
+                              }`}
+                            />
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-slate-900 leading-snug">
+                                {card.action.summary}
+                              </p>
+                              {card.detailText && (
+                                <p className="text-[11px] text-slate-500 mt-0.5">
+                                  {card.detailText}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Status pill */}
+                          {card.status === 'applying' && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-semibold shrink-0">
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                              Saving
+                            </span>
+                          )}
+                          {card.status === 'applied' && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold shrink-0">
+                              <Check className="w-3 h-3" />
+                              Applied
+                            </span>
+                          )}
+                          {card.status === 'cancelled' && (
+                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[10px] font-semibold shrink-0">
+                              Cancelled
+                            </span>
+                          )}
+                          {card.status === 'undone' && (
+                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[10px] font-semibold shrink-0">
+                              Undone
+                            </span>
+                          )}
+                        </div>
+
+                        {renderActionPreviewDetails(card)}
+
+                        {card.errorMessage && (
+                          <div className="rounded-xl bg-red-50 border border-red-200 px-2.5 py-1.5 text-[11px] text-red-700 flex items-start gap-1.5">
+                            <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                            <span>{card.errorMessage}</span>
+                          </div>
+                        )}
+
+                        {isPendingConfirm && (
+                          <div className="flex items-center gap-2 pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => void runActionCard(msg.id, card)}
+                              className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold text-white transition inline-flex items-center justify-center gap-1.5 ${
+                                isDelete
+                                  ? 'bg-red-600 hover:bg-red-700'
+                                  : 'bg-teal-700 hover:bg-teal-800'
+                              }`}
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              {isDelete ? 'Confirm Delete' : 'Confirm'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCancelAction(msg.id, card.action.id)}
+                              className="py-2 px-3 rounded-xl text-xs font-semibold border border-slate-200 text-slate-600 hover:bg-slate-50 transition"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
+
+                        {card.status === 'error' && card.action.tier === 'confirm' && (
+                          <div className="flex items-center gap-2 pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => void runActionCard(msg.id, card)}
+                              className="py-1.5 px-3 rounded-xl text-xs font-semibold bg-teal-700 text-white hover:bg-teal-800 transition"
+                            >
+                              Retry
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCancelAction(msg.id, card.action.id)}
+                              className="py-1.5 px-3 rounded-xl text-xs font-semibold border border-slate-200 text-slate-600 hover:bg-slate-50 transition"
+                            >
+                              Dismiss
+                            </button>
+                          </div>
+                        )}
+
+                        {card.status === 'applied' && card.undoFn && (
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => void handleUndoAction(msg.id, card)}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-teal-700 px-2 py-1 rounded-lg hover:bg-slate-100 transition"
+                            >
+                              <Undo2 className="w-3 h-3" />
+                              {card.undoLabel || 'Undo'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ))
+        )}
+
+        {sending && (
+          <div className="flex items-start">
+            <div className="rounded-2xl rounded-bl-md bg-white border border-slate-200 px-3.5 py-2.5 text-xs text-slate-500 inline-flex items-center gap-2 shadow-2xs">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700" />
+              <span>Thinking…</span>
+            </div>
+          </div>
+        )}
+
+        <div ref={scrollEndRef} />
+      </div>
+
+      {/* Voice error toast */}
+      {voiceError && (
+        <div className="px-4 py-2 bg-red-50 border-t border-red-200 flex items-center justify-between gap-2 text-xs text-red-700 shrink-0">
+          <span className="flex items-center gap-1.5 min-w-0">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{voiceError}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setVoiceError(null)}
+            aria-label="Dismiss voice error"
+            className="p-0.5 rounded hover:bg-red-100 shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Input / Recording Composer */}
+      <div className="px-3 py-2.5 border-t border-slate-200 bg-white shrink-0">
+        {isRecording ? (
+          <div className="flex items-center justify-between gap-2 rounded-2xl bg-red-50 border border-red-200 px-3 py-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-2.5 h-2.5 rounded-full bg-red-600 animate-pulse shrink-0" />
+              <span className="text-xs font-semibold text-red-800 truncate">
+                Listening… {formatDuration(recordingSec)} / {formatDuration(MAX_RECORDING_SECONDS)}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleCancelRecording}
+                className="px-2.5 py-1.5 rounded-xl text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleStopAndSendRecording()}
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold text-white bg-red-600 hover:bg-red-700 transition inline-flex items-center gap-1.5"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                Send
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={handleFormSubmit} className="flex items-center gap-2">
+            {canRecordVoice && (
+              <button
+                type="button"
+                onClick={() => void handleStartRecording()}
+                disabled={!isOnline || sending}
+                aria-label="Record voice message"
+                title="Tap to speak"
+                className="w-10 h-10 rounded-2xl border border-slate-200 bg-slate-50 text-slate-700 hover:border-teal-600 hover:text-teal-700 hover:bg-teal-50 flex items-center justify-center shrink-0 transition disabled:opacity-45"
+              >
+                <Mic className="w-4 h-4" />
+              </button>
+            )}
+            <input
+              type="text"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              disabled={!isOnline || sending}
+              placeholder={
+                isOnline ? 'Ask about the trip or say what to update…' : 'Offline — connect to chat'
+              }
+              className="flex-1 min-w-0 h-10 px-3.5 rounded-2xl border border-slate-200 bg-slate-50 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-600 focus:bg-white transition disabled:opacity-50"
+            />
+            <button
+              type="submit"
+              disabled={!isOnline || sending || !input.trim()}
+              aria-label="Send message"
+              className="w-10 h-10 rounded-2xl bg-teal-700 text-white hover:bg-teal-800 flex items-center justify-center shrink-0 transition disabled:opacity-40"
+            >
+              <Send className="w-4 h-4" />
+            </button>
+          </form>
+        )}
+      </div>
+    </ModalShell>
+  );
+}

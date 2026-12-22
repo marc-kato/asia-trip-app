@@ -1,0 +1,609 @@
+import type { TripData } from '../data/fallbackSeed';
+import type {
+  City,
+  ItemCategory,
+  ItemScope,
+  ItemStatus,
+  ItineraryItem,
+  ItineraryLocation,
+  TransitMode,
+  Traveler
+} from '../data/types';
+import type { AssistantActionExecutionResult } from '../components/TripAssistantModal';
+import { resolveLocationForAssistant, type AssistantAction } from './assistantService';
+import { buildLocationFields, getItemLocations } from './itineraryLocations';
+import type { PlaceResult } from './placeSearch';
+import {
+  addItineraryItem,
+  addShoppingItem,
+  clearCheckIn,
+  deleteItineraryItem,
+  deleteShoppingItem,
+  saveTravelDay,
+  toggleDocCheck,
+  toggleItineraryRsvp,
+  updateItineraryItem,
+  upsertCheckIn,
+  type NewItineraryInput,
+  type NewTravelDayInput
+} from './tripService';
+
+export interface AssistantExecutorDeps {
+  getLatestData: () => TripData | null;
+  commitTripData: (next: TripData) => void;
+  syncPendingCount: () => Promise<void>;
+  currentTraveler: Traveler;
+  activeCity: City;
+  useRemote: boolean;
+  onNavigate: (target: {
+    tab?: 'itinerary' | 'map' | 'stays' | 'docs';
+    cityId?: number;
+    itemId?: number;
+    showOverview?: boolean;
+  }) => void;
+  onNotify?: (msg: string) => void;
+}
+
+function placeResultToLocation(place: PlaceResult): ItineraryLocation {
+  return {
+    name: place.name,
+    lat: place.lat,
+    lng: place.lng,
+    ...(place.googlePlaceId ? { google_place_id: place.googlePlaceId } : {}),
+    ...(place.googleMapsUri ? { google_maps_uri: place.googleMapsUri } : {}),
+    ...(place.websiteUri ? { url: place.websiteUri } : {})
+  };
+}
+
+export async function executeAssistantAction(
+  action: AssistantAction,
+  deps: AssistantExecutorDeps,
+  preResolvedPlace?: PlaceResult | null
+): Promise<AssistantActionExecutionResult> {
+  const latest = deps.getLatestData();
+  if (!latest) return { error: 'Trip data is not loaded yet.' };
+
+  const canEditShared =
+    deps.currentTraveler.role === 'admin' || deps.currentTraveler.role === 'editor';
+  const args = action.args;
+
+  switch (action.tool) {
+    case 'toggle_rsvp': {
+      const itemId = typeof args.item_id === 'number' ? args.item_id : null;
+      const item = itemId !== null ? latest.itineraryItems.find((it) => it.id === itemId) : null;
+      if (!item) return { error: 'Could not find that itinerary item.' };
+
+      const currentlyGoing = (item.rsvp_ids ?? []).includes(deps.currentTraveler.id);
+      const desiredGoing = typeof args.going === 'boolean' ? args.going : !currentlyGoing;
+      if (currentlyGoing === desiredGoing) {
+        return {
+          error: null,
+          detailText: desiredGoing
+            ? `You're already marked going to "${item.title}".`
+            : `You're already not RSVPed to "${item.title}".`
+        };
+      }
+
+      const { nextData, error } = await toggleItineraryRsvp(
+        item,
+        deps.currentTraveler.id,
+        latest,
+        deps.useRemote
+      );
+      if (error) return { error };
+      deps.commitTripData(nextData);
+      void deps.syncPendingCount();
+
+      const updatedItem = nextData.itineraryItems.find((it) => it.id === item.id) ?? item;
+      return {
+        error: null,
+        detailText: desiredGoing
+          ? `Marked going to "${item.title}".`
+          : `Removed RSVP from "${item.title}".`,
+        undoLabel: 'Undo',
+        undoFn: async () => {
+          const cur = deps.getLatestData();
+          if (!cur) return 'Trip data unavailable.';
+          const curItem = cur.itineraryItems.find((it) => it.id === updatedItem.id);
+          if (!curItem) return 'Item no longer exists.';
+          const res = await toggleItineraryRsvp(
+            curItem,
+            deps.currentTraveler.id,
+            cur,
+            deps.useRemote
+          );
+          if (res.error) return res.error;
+          deps.commitTripData(res.nextData);
+          void deps.syncPendingCount();
+          return null;
+        }
+      };
+    }
+
+    case 'toggle_doc_check': {
+      const docId = typeof args.doc_id === 'number' ? args.doc_id : null;
+      const doc = docId !== null ? latest.docs.find((d) => d.id === docId) : null;
+      if (!doc) return { error: 'Could not find that checklist or document item.' };
+
+      const requestedTarget =
+        typeof args.target_traveler_id === 'number' ? args.target_traveler_id : deps.currentTraveler.id;
+      const targetTravelerId = canEditShared ? requestedTarget : deps.currentTraveler.id;
+      const isSingleGroupCheck = doc.kind === 'ticket' && doc.track_per_person === false;
+      const currentlyChecked = isSingleGroupCheck
+        ? doc.checked_by.length > 0
+        : doc.checked_by.includes(targetTravelerId);
+      const desiredChecked = typeof args.checked === 'boolean' ? args.checked : !currentlyChecked;
+
+      if (currentlyChecked === desiredChecked) {
+        return {
+          error: null,
+          detailText: desiredChecked
+            ? `"${doc.title}" is already checked off.`
+            : `"${doc.title}" is already unchecked.`
+        };
+      }
+
+      const { nextData, error } = await toggleDocCheck(doc, targetTravelerId, latest, deps.useRemote);
+      if (error) return { error };
+      deps.commitTripData(nextData);
+      void deps.syncPendingCount();
+
+      return {
+        error: null,
+        detailText: desiredChecked
+          ? `Checked off "${doc.title}".`
+          : `Unchecked "${doc.title}".`,
+        undoLabel: 'Undo',
+        undoFn: async () => {
+          const cur = deps.getLatestData();
+          if (!cur) return 'Trip data unavailable.';
+          const curDoc = cur.docs.find((d) => d.id === doc.id);
+          if (!curDoc) return 'Item no longer exists.';
+          const res = await toggleDocCheck(curDoc, targetTravelerId, cur, deps.useRemote);
+          if (res.error) return res.error;
+          deps.commitTripData(res.nextData);
+          void deps.syncPendingCount();
+          return null;
+        }
+      };
+    }
+
+    case 'add_shopping_item': {
+      const title = typeof args.title === 'string' ? args.title.trim() : '';
+      if (!title) return { error: 'Missing shopping item title.' };
+
+      const prevIds = new Set(latest.docs.map((d) => d.id));
+      const { nextData, error } = await addShoppingItem(
+        title,
+        deps.currentTraveler.id,
+        latest,
+        deps.useRemote
+      );
+      if (error) return { error };
+      deps.commitTripData(nextData);
+      void deps.syncPendingCount();
+
+      const addedDoc = nextData.docs.find((d) => !prevIds.has(d.id));
+      return {
+        error: null,
+        detailText: `Added "${title}" to your personal shopping list.`,
+        undoLabel: addedDoc ? 'Undo' : undefined,
+        undoFn: addedDoc
+          ? async () => {
+              const cur = deps.getLatestData();
+              if (!cur) return 'Trip data unavailable.';
+              const res = await deleteShoppingItem(addedDoc.id, cur, deps.useRemote);
+              if (res.error) return res.error;
+              deps.commitTripData(res.nextData);
+              void deps.syncPendingCount();
+              return null;
+            }
+          : undefined
+      };
+    }
+
+    case 'delete_shopping_item': {
+      const docId = typeof args.doc_id === 'number' ? args.doc_id : null;
+      const doc = docId !== null ? latest.docs.find((d) => d.id === docId) : null;
+      if (!doc) return { error: 'Could not find that shopping item.' };
+
+      const { nextData, error } = await deleteShoppingItem(doc.id, latest, deps.useRemote);
+      if (error) return { error };
+      deps.commitTripData(nextData);
+      void deps.syncPendingCount();
+
+      return {
+        error: null,
+        detailText: `Removed "${doc.title}".`
+      };
+    }
+
+    case 'check_in': {
+      const placeName = typeof args.place_name === 'string' ? args.place_name.trim() : '';
+      if (!placeName) return { error: 'Missing place name for check-in.' };
+
+      const cityId = typeof args.city_id === 'number' ? args.city_id : deps.activeCity.id;
+      const targetCity = latest.cities.find((c) => c.id === cityId) ?? deps.activeCity;
+      const status = args.status === 'left' ? 'left' : 'here';
+      const note = typeof args.note === 'string' ? args.note.trim() || null : null;
+
+      const prevCheckIn =
+        (latest.checkIns ?? []).find((c) => c.traveler_id === deps.currentTraveler.id) ?? null;
+
+      const resolved = await resolveLocationForAssistant(placeName, targetCity, latest);
+      const lat = resolved.location.lat ?? targetCity.center_lat;
+      const lng = resolved.location.lng ?? targetCity.center_lng;
+      const finalName = resolved.location.name || placeName;
+
+      const { nextData, error } = await upsertCheckIn(
+        {
+          traveler_id: deps.currentTraveler.id,
+          city_id: targetCity.id,
+          place_name: finalName,
+          lat,
+          lng,
+          status,
+          note
+        },
+        latest,
+        deps.useRemote
+      );
+      if (error) return { error };
+      deps.commitTripData(nextData);
+
+      return {
+        error: null,
+        detailText:
+          status === 'left'
+            ? `Updated status: left ${finalName}.`
+            : `Checked in at ${finalName} (${targetCity.name}).`,
+        undoLabel: 'Undo',
+        undoFn: async () => {
+          const cur = deps.getLatestData();
+          if (!cur) return 'Trip data unavailable.';
+          if (prevCheckIn) {
+            const res = await upsertCheckIn(
+              {
+                traveler_id: prevCheckIn.traveler_id,
+                city_id: prevCheckIn.city_id,
+                place_name: prevCheckIn.place_name,
+                lat: prevCheckIn.lat,
+                lng: prevCheckIn.lng,
+                status: prevCheckIn.status,
+                note: prevCheckIn.note
+              },
+              cur,
+              deps.useRemote
+            );
+            if (res.error) return res.error;
+            deps.commitTripData(res.nextData);
+            return null;
+          }
+          const res = await clearCheckIn(deps.currentTraveler.id, cur, deps.useRemote);
+          if (res.error) return res.error;
+          deps.commitTripData(res.nextData);
+          return null;
+        }
+      };
+    }
+
+    case 'clear_check_in': {
+      const prevCheckIn =
+        (latest.checkIns ?? []).find((c) => c.traveler_id === deps.currentTraveler.id) ?? null;
+      if (!prevCheckIn) {
+        return { error: null, detailText: 'You did not have an active check-in.' };
+      }
+
+      const { nextData, error } = await clearCheckIn(
+        deps.currentTraveler.id,
+        latest,
+        deps.useRemote
+      );
+      if (error) return { error };
+      deps.commitTripData(nextData);
+
+      return {
+        error: null,
+        detailText: `Cleared check-in from ${prevCheckIn.place_name}.`,
+        undoLabel: 'Undo',
+        undoFn: async () => {
+          const cur = deps.getLatestData();
+          if (!cur) return 'Trip data unavailable.';
+          const res = await upsertCheckIn(
+            {
+              traveler_id: prevCheckIn.traveler_id,
+              city_id: prevCheckIn.city_id,
+              place_name: prevCheckIn.place_name,
+              lat: prevCheckIn.lat,
+              lng: prevCheckIn.lng,
+              status: prevCheckIn.status,
+              note: prevCheckIn.note
+            },
+            cur,
+            deps.useRemote
+          );
+          if (res.error) return res.error;
+          deps.commitTripData(res.nextData);
+          return null;
+        }
+      };
+    }
+
+    case 'navigate_app': {
+      const tab =
+        args.tab === 'itinerary' || args.tab === 'map' || args.tab === 'stays' || args.tab === 'docs'
+          ? args.tab
+          : undefined;
+      const cityId = typeof args.city_id === 'number' ? args.city_id : undefined;
+      const itemId = typeof args.item_id === 'number' ? args.item_id : undefined;
+      const showOverview = typeof args.show_overview === 'boolean' ? args.show_overview : undefined;
+
+      deps.onNavigate({ tab, cityId, itemId, showOverview });
+
+      const cityName =
+        cityId !== undefined ? latest.cities.find((c) => c.id === cityId)?.name : undefined;
+      const parts = [
+        tab ? `${tab.charAt(0).toUpperCase()}${tab.slice(1)} tab` : null,
+        cityName ?? (showOverview ? 'All Trip overview' : null)
+      ].filter(Boolean);
+
+      return {
+        error: null,
+        detailText: parts.length > 0 ? `Switched to ${parts.join(' · ')}.` : 'Updated view.'
+      };
+    }
+
+    case 'add_plan': {
+      if (!canEditShared) {
+        return { error: 'Only editors and admins can add shared itinerary plans.' };
+      }
+      const title = typeof args.title === 'string' ? args.title.trim() : '';
+      if (!title) return { error: 'Plan title is required.' };
+
+      const cityId = typeof args.city_id === 'number' ? args.city_id : null;
+      const targetCity =
+        (cityId !== null ? latest.cities.find((c) => c.id === cityId) : null) ?? deps.activeCity;
+      const itemDate = typeof args.item_date === 'string' ? args.item_date : null;
+      const timeLabel = typeof args.time_label === 'string' ? args.time_label.trim() || null : null;
+      const category = (
+        typeof args.category === 'string' ? args.category : 'activity'
+      ) as ItemCategory;
+      const transitMode =
+        category === 'transit' && typeof args.transit_mode === 'string'
+          ? (args.transit_mode as TransitMode)
+          : null;
+      const status = (typeof args.status === 'string' ? args.status : 'tentative') as ItemStatus;
+      const scope = (typeof args.scope === 'string' ? args.scope : 'all') as ItemScope;
+      const travelerIds =
+        scope === 'individual' && Array.isArray(args.traveler_ids) && args.traveler_ids.length > 0
+          ? args.traveler_ids.filter((id): id is number => typeof id === 'number')
+          : scope === 'individual'
+            ? [deps.currentTraveler.id]
+            : [];
+      const notes = typeof args.notes === 'string' ? args.notes.trim() || null : null;
+      const url = typeof args.url === 'string' ? args.url.trim() || null : null;
+
+      const rawLocName = typeof args.location_name === 'string' ? args.location_name.trim() : '';
+      let locations: ItineraryLocation[] = [];
+      if (preResolvedPlace) {
+        locations = [placeResultToLocation(preResolvedPlace)];
+      } else if (rawLocName) {
+        const resolved = await resolveLocationForAssistant(rawLocName, targetCity, latest);
+        locations = [resolved.location];
+      }
+
+      const locFields = buildLocationFields(locations);
+
+      const sameBucket = latest.itineraryItems.filter(
+        (it) => it.city_id === cityId && it.item_date === itemDate
+      );
+      const nextSortOrder =
+        sameBucket.length > 0 ? Math.max(...sameBucket.map((it) => it.sort_order)) + 10 : 10;
+
+      const input: NewItineraryInput = {
+        city_id: cityId,
+        item_date: itemDate,
+        time_label: timeLabel,
+        sort_order: nextSortOrder,
+        title,
+        category,
+        transit_mode: transitMode,
+        status,
+        scope,
+        traveler_ids: travelerIds,
+        location_name: locFields.location_name,
+        lat: locFields.lat,
+        lng: locFields.lng,
+        locations: locFields.locations,
+        notes,
+        url,
+        rsvp_ids: [],
+        created_by: deps.currentTraveler.id
+      };
+
+      const prevIds = new Set(latest.itineraryItems.map((it) => it.id));
+      const { nextData, error } = await addItineraryItem(input, latest, deps.useRemote);
+      if (error) return { error };
+      deps.commitTripData(nextData);
+      void deps.syncPendingCount();
+
+      const created = nextData.itineraryItems.find((it) => !prevIds.has(it.id));
+      deps.onNotify?.(`Added "${title}" to itinerary.`);
+
+      return {
+        error: null,
+        detailText: locFields.lat !== null
+          ? `Added "${title}" with map pin.`
+          : `Added "${title}" to itinerary.`,
+        undoLabel: created ? 'Undo' : undefined,
+        undoFn: created
+          ? async () => {
+              const cur = deps.getLatestData();
+              if (!cur) return 'Trip data unavailable.';
+              const res = await deleteItineraryItem(created.id, cur, deps.useRemote);
+              if (res.error) return res.error;
+              deps.commitTripData(res.nextData);
+              void deps.syncPendingCount();
+              return null;
+            }
+          : undefined
+      };
+    }
+
+    case 'update_plan': {
+      if (!canEditShared) {
+        return { error: 'Only editors and admins can edit shared itinerary plans.' };
+      }
+      const itemId = typeof args.item_id === 'number' ? args.item_id : null;
+      const existing = itemId !== null ? latest.itineraryItems.find((it) => it.id === itemId) : null;
+      if (!existing) return { error: 'Could not find that itinerary plan to update.' };
+
+      const patch: Partial<NewItineraryInput> = {};
+      if (typeof args.title === 'string' && args.title.trim()) patch.title = args.title.trim();
+      if (typeof args.city_id === 'number') patch.city_id = args.city_id;
+      if (args.item_date === null || typeof args.item_date === 'string') {
+        patch.item_date = args.item_date;
+      }
+      if (args.time_label === null || typeof args.time_label === 'string') {
+        patch.time_label = args.time_label;
+      }
+      if (typeof args.category === 'string') patch.category = args.category as ItemCategory;
+      if (typeof args.transit_mode === 'string') {
+        patch.transit_mode = args.transit_mode as TransitMode;
+      }
+      if (typeof args.status === 'string') patch.status = args.status as ItemStatus;
+      if (typeof args.scope === 'string') patch.scope = args.scope as ItemScope;
+      if (Array.isArray(args.traveler_ids)) {
+        patch.traveler_ids = args.traveler_ids.filter((id): id is number => typeof id === 'number');
+      }
+      if (args.notes === null || typeof args.notes === 'string') patch.notes = args.notes;
+      if (typeof args.url === 'string') patch.url = args.url;
+
+      if (typeof args.location_name === 'string' && args.location_name.trim()) {
+        const targetCityId =
+          typeof patch.city_id === 'number' ? patch.city_id : existing.city_id;
+        const targetCity =
+          (targetCityId !== null ? latest.cities.find((c) => c.id === targetCityId) : null) ??
+          deps.activeCity;
+
+        const newLoc = preResolvedPlace
+          ? placeResultToLocation(preResolvedPlace)
+          : (await resolveLocationForAssistant(args.location_name.trim(), targetCity, latest))
+              .location;
+        const currentLocs = getItemLocations(existing);
+        const updatedLocs = currentLocs.length > 1 ? [newLoc, ...currentLocs.slice(1)] : [newLoc];
+        const locFields = buildLocationFields(updatedLocs);
+        patch.locations = locFields.locations;
+        patch.location_name = locFields.location_name;
+        patch.lat = locFields.lat;
+        patch.lng = locFields.lng;
+      }
+
+      const prevSnapshot: ItineraryItem = { ...existing };
+      const { nextData, error } = await updateItineraryItem(
+        existing.id,
+        patch,
+        latest,
+        deps.useRemote
+      );
+      if (error) return { error };
+      deps.commitTripData(nextData);
+      void deps.syncPendingCount();
+      deps.onNotify?.(`Updated "${patch.title ?? existing.title}".`);
+
+      return {
+        error: null,
+        detailText: `Updated "${patch.title ?? existing.title}".`,
+        undoLabel: 'Undo',
+        undoFn: async () => {
+          const cur = deps.getLatestData();
+          if (!cur) return 'Trip data unavailable.';
+          const restorePatch: Partial<NewItineraryInput> = {
+            city_id: prevSnapshot.city_id,
+            item_date: prevSnapshot.item_date,
+            time_label: prevSnapshot.time_label,
+            title: prevSnapshot.title,
+            category: prevSnapshot.category,
+            transit_mode: prevSnapshot.transit_mode ?? null,
+            status: prevSnapshot.status,
+            scope: prevSnapshot.scope,
+            traveler_ids: prevSnapshot.traveler_ids,
+            location_name: prevSnapshot.location_name,
+            lat: prevSnapshot.lat,
+            lng: prevSnapshot.lng,
+            locations: prevSnapshot.locations ?? [],
+            notes: prevSnapshot.notes,
+            url: prevSnapshot.url
+          };
+          const res = await updateItineraryItem(prevSnapshot.id, restorePatch, cur, deps.useRemote);
+          if (res.error) return res.error;
+          deps.commitTripData(res.nextData);
+          void deps.syncPendingCount();
+          return null;
+        }
+      };
+    }
+
+    case 'delete_plan': {
+      if (!canEditShared) {
+        return { error: 'Only editors and admins can delete shared itinerary plans.' };
+      }
+      const itemId = typeof args.item_id === 'number' ? args.item_id : null;
+      const existing = itemId !== null ? latest.itineraryItems.find((it) => it.id === itemId) : null;
+      if (!existing) return { error: 'Could not find that itinerary plan.' };
+
+      const { nextData, error } = await deleteItineraryItem(existing.id, latest, deps.useRemote);
+      if (error) return { error };
+      deps.commitTripData(nextData);
+      void deps.syncPendingCount();
+      deps.onNotify?.(`Deleted "${existing.title}".`);
+
+      return {
+        error: null,
+        detailText: `Deleted "${existing.title}".`
+      };
+    }
+
+    case 'save_travel_day': {
+      if (!canEditShared) {
+        return { error: 'Only editors and admins can add or edit travel day cards.' };
+      }
+      const dayDate = typeof args.day_date === 'string' ? args.day_date : '';
+      const title = typeof args.title === 'string' ? args.title.trim() : '';
+      if (!dayDate || !title) return { error: 'Travel day requires a date and title.' };
+
+      const editingId = typeof args.travel_day_id === 'number' ? args.travel_day_id : null;
+      const scope = (typeof args.scope === 'string' ? args.scope : 'all') as ItemScope;
+      const travelerIds =
+        scope === 'individual' && Array.isArray(args.traveler_ids) && args.traveler_ids.length > 0
+          ? args.traveler_ids.filter((id): id is number => typeof id === 'number')
+          : scope === 'individual'
+            ? [deps.currentTraveler.id]
+            : [];
+
+      const input: NewTravelDayInput = {
+        day_date: dayDate,
+        time_label: typeof args.time_label === 'string' ? args.time_label.trim() || null : null,
+        title,
+        notes: typeof args.notes === 'string' ? args.notes.trim() || null : null,
+        icon: typeof args.icon === 'string' ? (args.icon as TransitMode) : null,
+        scope,
+        traveler_ids: travelerIds,
+        created_by: deps.currentTraveler.id
+      };
+
+      const { nextData, error } = await saveTravelDay(input, editingId, latest, deps.useRemote);
+      if (error) return { error };
+      deps.commitTripData(nextData);
+      deps.onNotify?.(`Saved travel day "${title}".`);
+
+      return {
+        error: null,
+        detailText: editingId ? `Updated travel day "${title}".` : `Added travel day "${title}".`
+      };
+    }
+
+    default:
+      return { error: `Unsupported action: ${action.tool}` };
+  }
+}

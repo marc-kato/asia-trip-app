@@ -34,3 +34,21 @@ git commit -m "chore: Phase 0 PWA scaffold and Supabase schema/seed"
 git remote add origin https://github.com/marc-kato/asia-trip-app.git
 git push -u origin main
 ```
+
+## AI Trip Assistant Setup (Gemini)
+
+The built-in **Trip Assistant** (voice + text chat with tiered action cards) runs through the [`trip-assistant`](supabase/functions/trip-assistant/index.ts) Supabase Edge Function so your Gemini API key stays server-side.
+
+1. Create a Gemini API key in **Google AI Studio** (`aistudio.google.com`).
+2. Add the secret in Supabase (**Dashboard → Edge Functions → Secrets** or via CLI):
+   ```bash
+   supabase secrets set GEMINI_API_KEY="your-gemini-api-key"
+   # Optional: override model (defaults to gemini-3.8-flash)
+   # supabase secrets set GEMINI_MODEL="gemini-3.8-flash"
+   ```
+3. Deploy the Edge Function:
+   ```bash
+   supabase functions deploy trip-assistant --no-verify-jwt
+   ```
+   *(JWT and traveler role verification are performed inside the function, matching `place-search`.)*
+
