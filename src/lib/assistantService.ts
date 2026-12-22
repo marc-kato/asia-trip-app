@@ -179,11 +179,20 @@ export function buildCompactTripContext(
   };
 }
 
-async function getAccessToken(): Promise<string | null> {
+const ASSISTANT_REQUEST_TIMEOUT_MS = 32_000;
+const SESSION_LOOKUP_TIMEOUT_MS = 5_000;
+
+async function getAccessToken(providedToken?: string | null): Promise<string | null> {
+  if (providedToken && providedToken.trim()) {
+    return providedToken.trim();
+  }
   if (!isSupabaseConfigured || !supabase) return null;
   try {
-    const { data } = await supabase.auth.getSession();
-    return data.session?.access_token ?? null;
+    const result = await Promise.race([
+      supabase.auth.getSession(),
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), SESSION_LOOKUP_TIMEOUT_MS))
+    ]);
+    return result?.data.session?.access_token ?? null;
   } catch {
     return null;
   }
@@ -194,6 +203,7 @@ export async function sendAssistantMessage(params: {
   audio?: RecordedAudioClip | null;
   history: AssistantHistoryTurn[];
   context: Record<string, unknown>;
+  accessToken?: string | null;
   signal?: AbortSignal;
 }): Promise<AssistantApiResponse> {
   if (!navigator.onLine) {
@@ -205,7 +215,7 @@ export async function sendAssistantMessage(params: {
     };
   }
 
-  const token = await getAccessToken();
+  const token = await getAccessToken(params.accessToken);
   if (!token || !supabaseUrl || !supabaseKey) {
     return {
       configured: false,
@@ -216,10 +226,26 @@ export async function sendAssistantMessage(params: {
     };
   }
 
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeoutId = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, ASSISTANT_REQUEST_TIMEOUT_MS);
+
+  const onParentAbort = () => controller.abort();
+  if (params.signal) {
+    if (params.signal.aborted) {
+      window.clearTimeout(timeoutId);
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    params.signal.addEventListener('abort', onParentAbort, { once: true });
+  }
+
   try {
     const res = await fetch(`${supabaseUrl}/functions/v1/trip-assistant`, {
       method: 'POST',
-      signal: params.signal,
+      signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
@@ -281,6 +307,15 @@ export async function sendAssistantMessage(params: {
       actions: Array.isArray(json.actions) ? json.actions : []
     };
   } catch (err) {
+    if (timedOut) {
+      return {
+        configured: true,
+        reply:
+          'Trip Assistant timed out waiting for Gemini. Please try again (and make sure the latest `trip-assistant` Edge Function is deployed in Supabase).',
+        actions: [],
+        error: 'timeout'
+      };
+    }
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw err;
     }
@@ -290,6 +325,9 @@ export async function sendAssistantMessage(params: {
       actions: [],
       error: 'network_error'
     };
+  } finally {
+    window.clearTimeout(timeoutId);
+    params.signal?.removeEventListener('abort', onParentAbort);
   }
 }
 

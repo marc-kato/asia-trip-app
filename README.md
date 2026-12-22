@@ -43,8 +43,8 @@ The built-in **Trip Assistant** (voice + text chat with tiered action cards) run
 2. Add the secret in Supabase (**Dashboard → Edge Functions → Secrets** or via CLI):
    ```bash
    supabase secrets set GEMINI_API_KEY="your-gemini-api-key"
-   # Optional: override model (defaults to gemini-3.8-flash)
-   # supabase secrets set GEMINI_MODEL="gemini-3.8-flash"
+   # Optional: override model (defaults to gemini-3.5-flash-lite)
+   # supabase secrets set GEMINI_MODEL="gemini-3.5-flash-lite"
    ```
 3. Deploy the Edge Function:
    ```bash

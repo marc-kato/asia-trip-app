@@ -1457,6 +1457,7 @@ export default function App() {
           todayIso={todayIso}
           isOnline={isOnline}
           previewMode={previewMode}
+          accessToken={session?.access_token ?? null}
           messages={assistantMessages}
           setMessages={setAssistantMessages}
           onExecuteAction={handleExecuteAssistantAction}

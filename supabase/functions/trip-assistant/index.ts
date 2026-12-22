@@ -6,9 +6,10 @@
 //   GEMINI_API_KEY = Google AI Studio Gemini API key
 //
 // Optional secrets:
-//   GEMINI_MODEL    = Gemini model ID (defaults to "gemini-3.8-flash")
-//   ALLOWED_ORIGINS = comma-separated list of allowed web origins
-//                     (e.g. "https://asia-trip-app.your-domain.workers.dev,http://localhost:5173")
+//   GEMINI_MODEL          = Gemini model ID (defaults to "gemini-3.5-flash-lite")
+//   GEMINI_THINKING_LEVEL = "LOW" | "MEDIUM" | "HIGH" (defaults to "LOW" for snappy chat)
+//   ALLOWED_ORIGINS       = comma-separated list of allowed web origins
+//                           (e.g. "https://asia-trip-app.your-domain.workers.dev,http://localhost:5173")
 //
 // Security & Cost Controls:
 // 1. Verifies the caller's JWT via Supabase Auth (`getUser`), checks `email_confirmed_at`,
@@ -20,7 +21,9 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 
 const DEFAULT_DEV_ORIGINS = new Set(['http://localhost:5173', 'http://127.0.0.1:5173']);
-const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const VALID_THINKING_LEVELS = new Set(['LOW', 'MEDIUM', 'HIGH']);
+const GEMINI_TIMEOUT_MS = 25_000;
 
 const MAX_MESSAGE_CHARS = 2000;
 const MAX_HISTORY_TURNS = 12;
@@ -999,7 +1002,7 @@ Deno.serve(async (req) => {
           : serialized;
     }
 
-    // 6. Build Gemini conversation turns
+    // 6. Build Gemini conversation turns (enforce alternating user/model turns)
     const contents: Array<{ role: 'user' | 'model'; parts: GeminiPart[] }> = [];
 
     if (Array.isArray(body.history)) {
@@ -1009,8 +1012,18 @@ Deno.serve(async (req) => {
         const role = (turn as { role?: unknown }).role;
         const text = cleanOptionalString((turn as { text?: unknown }).text, MAX_HISTORY_TEXT_CHARS);
         if ((role === 'user' || role === 'model') && text) {
-          contents.push({ role, parts: [{ text }] });
+          if (contents.length === 0 && role === 'model') continue;
+          const prev = contents[contents.length - 1];
+          if (prev && prev.role === role) {
+            prev.parts.push({ text });
+          } else {
+            contents.push({ role, parts: [{ text }] });
+          }
         }
+      }
+      // Drop any trailing user turn from history before appending the new user turn
+      while (contents.length > 0 && contents[contents.length - 1].role === 'user') {
+        contents.pop();
       }
     }
 
@@ -1030,6 +1043,17 @@ Deno.serve(async (req) => {
     const canEditShared = traveler.role === 'admin' || traveler.role === 'editor';
     const functionDeclarations = buildFunctionDeclarations(canEditShared);
 
+    const rawThinking = (Deno.env.get('GEMINI_THINKING_LEVEL') ?? 'LOW').trim().toUpperCase();
+    const thinkingLevel = VALID_THINKING_LEVELS.has(rawThinking) ? rawThinking : 'LOW';
+    const supportsThinkingLevel = /^gemini-[34]/i.test(geminiModel);
+
+    const generationConfig: Record<string, unknown> = {
+      maxOutputTokens: 2048
+    };
+    if (supportsThinkingLevel) {
+      generationConfig.thinkingConfig = { thinkingLevel };
+    }
+
     const geminiPayload = {
       systemInstruction: {
         parts: [{ text: buildSystemInstruction(traveler, contextJson) }]
@@ -1041,39 +1065,68 @@ Deno.serve(async (req) => {
           mode: 'AUTO'
         }
       },
-      generationConfig: {
-        temperature: 0.25,
-        maxOutputTokens: 1024
-      }
+      generationConfig
     };
 
     const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       geminiModel
     )}:generateContent`;
 
-    const geminiRes = await fetch(geminiUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': geminiApiKey
-      },
-      body: JSON.stringify(geminiPayload)
-    });
+    const geminiAbort = new AbortController();
+    const geminiTimeoutId = setTimeout(() => geminiAbort.abort(), GEMINI_TIMEOUT_MS);
+
+    let geminiRes: Response;
+    try {
+      geminiRes = await fetch(geminiUrl, {
+        method: 'POST',
+        signal: geminiAbort.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': geminiApiKey
+        },
+        body: JSON.stringify(geminiPayload)
+      });
+    } catch (fetchErr) {
+      clearTimeout(geminiTimeoutId);
+      const isTimeout =
+        (fetchErr instanceof DOMException && fetchErr.name === 'AbortError') ||
+        (fetchErr instanceof Error && fetchErr.name === 'AbortError');
+      if (isTimeout) {
+        console.error('trip-assistant: Gemini request timed out', { model: geminiModel });
+        return jsonResponse(
+          {
+            error: `Gemini (${geminiModel}) took too long to respond. Please try again in a moment.`
+          },
+          504,
+          origin
+        );
+      }
+      console.error('trip-assistant: Gemini network error', fetchErr);
+      return jsonResponse(
+        { error: 'Could not reach Gemini API right now. Please try again.' },
+        502,
+        origin
+      );
+    } finally {
+      clearTimeout(geminiTimeoutId);
+    }
 
     const geminiJson = (await geminiRes.json().catch(() => ({}))) as GeminiResponse;
 
     if (!geminiRes.ok) {
-      console.error(
-        'trip-assistant: Gemini API error',
-        geminiRes.status,
-        geminiJson.error?.message ?? 'unknown error'
-      );
+      const rawErrMsg = (geminiJson.error?.message ?? '').replace(/\s+/g, ' ').trim();
+      console.error('trip-assistant: Gemini API error', geminiRes.status, rawErrMsg || 'unknown');
+      const shortReason = rawErrMsg ? ` (${rawErrMsg.slice(0, 140)})` : '';
       const userMessage =
         geminiRes.status === 429
-          ? 'Gemini rate limit reached right now. Please try again in a moment.'
+          ? 'Gemini rate limit reached right now. Please wait a few seconds and try again.'
           : geminiRes.status === 401 || geminiRes.status === 403
-            ? 'Gemini API key was rejected. Check GEMINI_API_KEY in Supabase secrets.'
-            : 'Trip Assistant could not reach Gemini right now. Please try again.';
+            ? `Gemini API key was rejected${shortReason}. Check GEMINI_API_KEY in Supabase secrets.`
+            : geminiRes.status === 404
+              ? `Gemini model "${geminiModel}" was not found${shortReason}. Check GEMINI_MODEL in Supabase secrets.`
+              : geminiRes.status === 503
+                ? 'Gemini is temporarily overloaded right now. Please try again in a moment.'
+                : `Gemini returned an error (HTTP ${geminiRes.status})${shortReason}.`;
       return jsonResponse({ error: userMessage }, 502, origin);
     }
 

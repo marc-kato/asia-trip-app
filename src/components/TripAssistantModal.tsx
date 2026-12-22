@@ -70,6 +70,7 @@ interface TripAssistantModalProps {
   todayIso: string;
   isOnline: boolean;
   previewMode: boolean;
+  accessToken?: string | null;
   messages: AssistantChatMessage[];
   setMessages: Dispatch<SetStateAction<AssistantChatMessage[]>>;
   onExecuteAction: (
@@ -131,6 +132,7 @@ export function TripAssistantModal({
   todayIso,
   isOnline,
   previewMode,
+  accessToken,
   messages,
   setMessages,
   onExecuteAction,
@@ -302,6 +304,7 @@ export function TripAssistantModal({
         audio,
         history,
         context,
+        accessToken,
         signal: controller.signal
       });
 
@@ -888,9 +891,20 @@ export function TripAssistantModal({
 
         {sending && (
           <div className="flex items-start">
-            <div className="rounded-2xl rounded-bl-md bg-white border border-slate-200 px-3.5 py-2.5 text-xs text-slate-500 inline-flex items-center gap-2 shadow-2xs">
+            <div className="rounded-2xl rounded-bl-md bg-white border border-slate-200 px-3.5 py-2 text-xs text-slate-500 inline-flex items-center gap-2.5 shadow-2xs">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700" />
               <span>Thinking…</span>
+              <button
+                type="button"
+                onClick={() => {
+                  abortRef.current?.abort();
+                  abortRef.current = null;
+                  setSending(false);
+                }}
+                className="text-[11px] font-semibold text-slate-400 hover:text-red-600 transition"
+              >
+                Cancel
+              </button>
             </div>
           </div>
         )}
