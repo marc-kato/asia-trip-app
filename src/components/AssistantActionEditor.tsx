@@ -518,7 +518,7 @@ export function AssistantActionEditor({
                               prev.map((r) => (r.key === row.key ? { ...r, note: next } : r))
                             );
                           }}
-                          placeholder="Location note…"
+                          placeholder="Travel tip / spot note…"
                           className="w-full px-2 py-1 rounded-lg border border-slate-200 bg-white text-[11px] text-slate-700 placeholder:text-slate-400 focus:outline-none focus:border-teal-600"
                         />
                       )}

@@ -5,17 +5,20 @@ import {
   ArrowRightLeft,
   ArrowUp,
   ArrowUpDown,
+  Banknote,
   Calendar,
   ChevronDown,
   ChevronUp,
   Clock,
   ExternalLink,
+  Lightbulb,
   MapPin,
   Pencil,
   Plus,
   RotateCcw,
   Sparkles,
   ThumbsUp,
+  TrainFront,
   Trash2,
   User,
   Users,
@@ -106,6 +109,7 @@ export function ItineraryView({
   const [includeGroupForPerson, setIncludeGroupForPerson] = useState<boolean>(true);
   const [statusFilter, setStatusFilter] = useState<'all' | 'anytime' | ItemStatus>('all');
   const [reorderMode, setReorderMode] = useState(false);
+  const [expandedTipsCityId, setExpandedTipsCityId] = useState<number | null>(null);
   const [expandedLocationsIds, setExpandedLocationsIds] = useState<number[]>([]);
   const [taxiTarget, setTaxiTarget] = useState<TaxiCardTarget | null>(null);
   const [pendingScrollPlanId, setPendingScrollPlanId] = useState<number | null>(null);
@@ -257,55 +261,132 @@ export function ItineraryView({
       )}
 
       {/* City Summary Banner */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <div className="text-sm font-bold text-slate-900 truncate">{city.name}</div>
-            {canEditCity && (
-              <button
-                type="button"
-                onClick={() => onEditCity(city)}
-                aria-label={`Edit or remove ${city.name}`}
-                title={`Edit or remove ${city.name}`}
-                className="p-1 rounded-lg text-slate-400 hover:text-teal-700 hover:bg-slate-100 shrink-0 transition"
-              >
-                <Pencil className="w-3.5 h-3.5" />
-              </button>
+      {(() => {
+        const transitTips = city.transit_tips?.trim() || null;
+        const exchangeTips = city.exchange_tips?.trim() || null;
+        const hasCityTips = Boolean(transitTips || exchangeTips);
+        const cityTipsOpen = hasCityTips && expandedTipsCityId === city.id;
+        return (
+          <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <div className="text-sm font-bold text-slate-900 truncate">{city.name}</div>
+                  {canEditCity && (
+                    <button
+                      type="button"
+                      onClick={() => onEditCity(city)}
+                      aria-label={`Edit or remove ${city.name}`}
+                      title={`Edit or remove ${city.name}`}
+                      className="p-1 rounded-lg text-slate-400 hover:text-teal-700 hover:bg-slate-100 shrink-0 transition"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-0.5">
+                  <div className="text-xs text-slate-500 flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 shrink-0 text-teal-700" />
+                    <span>
+                      {formatDateHeading(city.start_date)} – {formatDateHeading(city.end_date)}
+                    </span>
+                  </div>
+                  {hasCityTips && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedTipsCityId((prev) => (prev === city.id ? null : city.id))
+                      }
+                      aria-expanded={cityTipsOpen}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border transition ${
+                        cityTipsOpen
+                          ? 'bg-amber-100 text-amber-900 border-amber-300'
+                          : 'bg-amber-50/90 text-amber-800 border-amber-200/90 hover:bg-amber-100/80'
+                      }`}
+                    >
+                      <Lightbulb className="w-3 h-3 text-amber-600 shrink-0" />
+                      <span>City Tips</span>
+                      {cityTipsOpen ? (
+                        <ChevronUp className="w-3 h-3 shrink-0" />
+                      ) : (
+                        <ChevronDown className="w-3 h-3 shrink-0" />
+                      )}
+                    </button>
+                  )}
+                </div>
+              </div>
+              {canEditCity && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setReorderMode((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border text-xs font-semibold transition ${
+                      reorderMode
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-200 hover:border-teal-600'
+                    }`}
+                    title="Reorder plans within a day"
+                  >
+                    <ArrowUpDown className="w-3.5 h-3.5" />
+                    {reorderMode ? 'Done' : 'Reorder'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onAddClick}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 transition"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add Plan
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {cityTipsOpen && (
+              <div className="pt-2.5 border-t border-slate-100 space-y-2">
+                {transitTips && (
+                  <div className="flex items-start gap-2 rounded-xl bg-slate-50 border border-slate-200/80 px-2.5 py-2 text-xs">
+                    <TrainFront className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" />
+                    <div className="min-w-0 flex-1">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        Getting Around
+                      </span>
+                      <p className="text-slate-700 leading-snug whitespace-pre-line break-words">
+                        {transitTips}
+                      </p>
+                    </div>
+                  </div>
+                )}
+                {exchangeTips && (
+                  <div className="flex items-start gap-2 rounded-xl bg-amber-50/70 border border-amber-200/80 px-2.5 py-2 text-xs">
+                    <Banknote className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+                    <div className="min-w-0 flex-1">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-amber-700">
+                        Money &amp; Exchange
+                      </span>
+                      <p className="text-amber-950 leading-snug whitespace-pre-line break-words">
+                        {exchangeTips}
+                      </p>
+                    </div>
+                  </div>
+                )}
+                {canEditCity && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => onEditCity(city)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:underline"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      Edit city tips
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
           </div>
-          <div className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
-            <Calendar className="w-3.5 h-3.5 shrink-0 text-teal-700" />
-            <span>
-              {formatDateHeading(city.start_date)} – {formatDateHeading(city.end_date)}
-            </span>
-          </div>
-        </div>
-        {canEditCity && (
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setReorderMode((v) => !v)}
-              className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border text-xs font-semibold transition ${
-                reorderMode
-                  ? 'bg-slate-900 text-white border-slate-900'
-                  : 'bg-white text-slate-700 border-slate-200 hover:border-teal-600'
-              }`}
-              title="Reorder plans within a day"
-            >
-              <ArrowUpDown className="w-3.5 h-3.5" />
-              {reorderMode ? 'Done' : 'Reorder'}
-            </button>
-            <button
-              type="button"
-              onClick={onAddClick}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 transition"
-            >
-              <Plus className="w-4 h-4" />
-              Add Plan
-            </button>
-          </div>
-        )}
-      </div>
+        );
+      })()}
 
       {reorderMode && canEditCity && (
         <div className="bg-teal-50 border border-teal-200 rounded-xl px-3 py-2 text-xs text-teal-800 flex items-center justify-between gap-2">
@@ -683,29 +764,15 @@ export function ItineraryView({
                                     title={`Show ${spot.name || 'location'} on map`}
                                   >
                                     <MapPin className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" />
-                                    <span className="min-w-0 flex-1">
-                                      <span className="block text-xs font-medium text-teal-800 group-hover:underline break-words">
-                                        {spot.name || 'Show on map'}
-                                      </span>
-                                      {spot.note && (
-                                        <span className="block text-[11px] text-slate-500 break-words">
-                                          {spot.note}
-                                        </span>
-                                      )}
+                                    <span className="min-w-0 flex-1 block text-xs font-medium text-teal-800 group-hover:underline break-words">
+                                      {spot.name || 'Show on map'}
                                     </span>
                                   </button>
                                 ) : (
                                   <div className="min-w-0 flex-1 inline-flex items-start gap-1.5">
                                     <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                                    <span className="min-w-0 flex-1">
-                                      <span className="block text-xs font-medium text-slate-700 break-words">
-                                        {spot.name}
-                                      </span>
-                                      {spot.note && (
-                                        <span className="block text-[11px] text-slate-500 break-words">
-                                          {spot.note}
-                                        </span>
-                                      )}
+                                    <span className="min-w-0 flex-1 block text-xs font-medium text-slate-700 break-words">
+                                      {spot.name}
                                     </span>
                                   </div>
                                 )}
@@ -738,6 +805,14 @@ export function ItineraryView({
                                   </div>
                                 )}
                               </div>
+                              {spot.note && (
+                                <div className="mt-1.5 flex items-start gap-1.5 rounded-lg bg-amber-50/85 border border-amber-200/80 px-2 py-1.5 text-[11px] text-amber-950 leading-snug">
+                                  <Lightbulb className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                                  <span className="min-w-0 flex-1 whitespace-pre-line break-words">
+                                    {spot.note}
+                                  </span>
+                                </div>
+                              )}
                               <PlaceInsightsBar
                                 location={spot}
                                 fallbackTitle={spot.name || item.title}

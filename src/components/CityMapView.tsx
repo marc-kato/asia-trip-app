@@ -13,6 +13,7 @@ import {
   Download,
   Flag,
   Footprints,
+  Lightbulb,
   Loader2,
   LocateFixed,
   MapPin,
@@ -20,7 +21,6 @@ import {
   Radio,
   RefreshCw,
   RotateCcw,
-  StickyNote,
   Volume2,
   VolumeX,
   X
@@ -1411,13 +1411,13 @@ export function CityMapView({
           {(selectedPin.locationNote || selectedPin.details) && (
             <div className="space-y-2">
               {selectedPin.locationNote && (
-                <div className="flex items-start gap-2 rounded-xl bg-teal-50 border border-teal-200 px-3 py-2">
-                  <StickyNote className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" />
+                <div className="flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2">
+                  <Lightbulb className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
                   <div className="min-w-0">
-                    <span className="block text-[10px] font-bold uppercase tracking-wider text-teal-700">
-                      Location Note
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-amber-700">
+                      Location Tip
                     </span>
-                    <p className="text-xs font-semibold text-teal-900 leading-snug break-words">
+                    <p className="text-xs font-medium text-amber-950 leading-snug whitespace-pre-line break-words">
                       {selectedPin.locationNote}
                     </p>
                   </div>

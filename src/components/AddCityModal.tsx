@@ -434,22 +434,22 @@ export function AddCityModal({
             <div className="space-y-3 pt-1 border-t border-slate-100">
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-slate-700">Transit Tips (optional)</label>
-                <input
-                  type="text"
+                <textarea
+                  rows={2}
                   value={transitTips}
                   onChange={(e) => setTransitTips(e.target.value)}
-                  placeholder="MTR, taxis, ride apps..."
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                  placeholder="MTR, taxis, ferries, ride apps..."
+                  className="w-full px-3 py-2 text-base sm:text-xs rounded-xl border border-slate-300 resize-y"
                 />
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-slate-700">Currency / Exchange Tips (optional)</label>
-                <input
-                  type="text"
+                <textarea
+                  rows={2}
                   value={exchangeTips}
                   onChange={(e) => setExchangeTips(e.target.value)}
-                  placeholder="Best exchange booths, cash tips..."
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                  placeholder="Octopus card, best exchange booths, cash tips..."
+                  className="w-full px-3 py-2 text-base sm:text-xs rounded-xl border border-slate-300 resize-y"
                 />
               </div>
             </div>

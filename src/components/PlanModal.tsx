@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react';
-import { AlertTriangle, ArrowDown, ArrowUp, Car, Clock, MapPin, Plane, Plus, Ship, Sparkles, TrainFront, Trash2, User, Users, X } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowUp, Car, Clock, Lightbulb, Link2, MapPin, Plane, Plus, Ship, Sparkles, TrainFront, Trash2, User, Users, X } from 'lucide-react';
 import type { City, ItemCategory, ItemScope, ItemStatus, ItineraryItem, ItineraryLocation, TransitMode, Traveler } from '../data/types';
 import type { NewItineraryInput } from '../lib/tripService';
 import type { PlaceResult } from '../lib/placeSearch';
@@ -468,37 +468,43 @@ export function PlanModal({
                 {locationDrafts[0].showExtras ? (
                   <div className="space-y-1.5 pt-0.5">
                     <div className="relative">
-                      <Clock className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={locationDrafts[0].hoursNote}
-                        onChange={(e) =>
-                          updateLocationDraft(locationDrafts[0].key, { hoursNote: e.target.value })
-                        }
-                        placeholder="Hours note / offline override (e.g. Tue–Sun 11:30–22:00, Last entry 4:30 PM)"
-                        className="w-full pl-8 pr-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
-                      />
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <input
-                        type="text"
+                      <Lightbulb className="w-3.5 h-3.5 text-amber-500 absolute left-2.5 top-2.5 pointer-events-none" />
+                      <textarea
+                        rows={2}
                         value={locationDrafts[0].note}
                         onChange={(e) =>
                           updateLocationDraft(locationDrafts[0].key, { note: e.target.value })
                         }
-                        placeholder="Spot note (e.g. Speakeasy, Live music)"
-                        className="w-full px-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
+                        placeholder="Travel tip / spot note (e.g. Runs downhill 6–10 AM, uphill after 10 AM; cash only)"
+                        className="w-full pl-8 pr-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white resize-y"
                       />
-                      <input
-                        type="text"
-                        inputMode="url"
-                        value={locationDrafts[0].url}
-                        onChange={(e) =>
-                          updateLocationDraft(locationDrafts[0].key, { url: e.target.value })
-                        }
-                        placeholder="Spot link (https://...)"
-                        className="w-full px-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
-                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      <div className="relative">
+                        <Clock className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={locationDrafts[0].hoursNote}
+                          onChange={(e) =>
+                            updateLocationDraft(locationDrafts[0].key, { hoursNote: e.target.value })
+                          }
+                          placeholder="Custom hours (offline, e.g. Last entry 4:30 PM)"
+                          className="w-full pl-8 pr-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
+                        />
+                      </div>
+                      <div className="relative">
+                        <Link2 className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          inputMode="url"
+                          value={locationDrafts[0].url}
+                          onChange={(e) =>
+                            updateLocationDraft(locationDrafts[0].key, { url: e.target.value })
+                          }
+                          placeholder="Spot link (https://...)"
+                          className="w-full pl-8 pr-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
+                        />
+                      </div>
                     </div>
                     {!locationDrafts[0].hoursNote.trim() &&
                       !locationDrafts[0].note.trim() &&
@@ -508,7 +514,7 @@ export function PlanModal({
                           onClick={() => updateLocationDraft(locationDrafts[0].key, { showExtras: false })}
                           className="text-[11px] font-medium text-slate-500 hover:text-slate-700"
                         >
-                          Hide hours / spot extras
+                          Hide tip / hours / link
                         </button>
                       )}
                   </div>
@@ -518,8 +524,8 @@ export function PlanModal({
                     onClick={() => updateLocationDraft(locationDrafts[0].key, { showExtras: true })}
                     className="text-[11px] font-medium text-teal-700 hover:underline inline-flex items-center gap-1"
                   >
-                    <Clock className="w-3 h-3" />
-                    + Add custom hours (offline) or spot note
+                    <Lightbulb className="w-3 h-3 text-amber-500" />
+                    + Add travel tip, custom hours, or link
                   </button>
                 )}
               </div>
@@ -606,31 +612,37 @@ export function PlanModal({
                     {draft.showExtras ? (
                       <div className="space-y-1.5 pt-0.5">
                         <div className="relative">
-                          <Clock className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="text"
-                            value={draft.hoursNote}
-                            onChange={(e) => updateLocationDraft(draft.key, { hoursNote: e.target.value })}
-                            placeholder="Hours note / offline override (e.g. Open 18:00–01:00)"
-                            className="w-full pl-8 pr-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
+                          <Lightbulb className="w-3.5 h-3.5 text-amber-500 absolute left-2.5 top-2.5 pointer-events-none" />
+                          <textarea
+                            rows={2}
+                            value={draft.note}
+                            onChange={(e) => updateLocationDraft(draft.key, { note: e.target.value })}
+                            placeholder="Travel tip / spot note (e.g. Runs downhill 6–10 AM, uphill after 10 AM; cash only)"
+                            className="w-full pl-8 pr-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white resize-y"
                           />
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                          <input
-                            type="text"
-                            value={draft.note}
-                            onChange={(e) => updateLocationDraft(draft.key, { note: e.target.value })}
-                            placeholder="Spot note (e.g. Speakeasy, Live music)"
-                            className="w-full px-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
-                          />
-                          <input
-                            type="text"
-                            inputMode="url"
-                            value={draft.url}
-                            onChange={(e) => updateLocationDraft(draft.key, { url: e.target.value })}
-                            placeholder="Spot link (https://...)"
-                            className="w-full px-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
-                          />
+                          <div className="relative">
+                            <Clock className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              type="text"
+                              value={draft.hoursNote}
+                              onChange={(e) => updateLocationDraft(draft.key, { hoursNote: e.target.value })}
+                              placeholder="Custom hours (offline, e.g. Open 18:00–01:00)"
+                              className="w-full pl-8 pr-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
+                            />
+                          </div>
+                          <div className="relative">
+                            <Link2 className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              type="text"
+                              inputMode="url"
+                              value={draft.url}
+                              onChange={(e) => updateLocationDraft(draft.key, { url: e.target.value })}
+                              placeholder="Spot link (https://...)"
+                              className="w-full pl-8 pr-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
+                            />
+                          </div>
                         </div>
                         {!draft.hoursNote.trim() && !draft.note.trim() && !draft.url.trim() && (
                           <button
@@ -638,7 +650,7 @@ export function PlanModal({
                             onClick={() => updateLocationDraft(draft.key, { showExtras: false })}
                             className="text-[11px] font-medium text-slate-500 hover:text-slate-700"
                           >
-                            Hide hours / spot note / link
+                            Hide tip / hours / link
                           </button>
                         )}
                       </div>
@@ -646,9 +658,10 @@ export function PlanModal({
                       <button
                         type="button"
                         onClick={() => updateLocationDraft(draft.key, { showExtras: true })}
-                        className="text-[11px] font-medium text-teal-700 hover:underline"
+                        className="text-[11px] font-medium text-teal-700 hover:underline inline-flex items-center gap-1"
                       >
-                        + Add hours, note, or link for this spot
+                        <Lightbulb className="w-3 h-3 text-amber-500" />
+                        + Add travel tip, hours, or link for this spot
                       </button>
                     )}
                   </div>
