@@ -1,4 +1,5 @@
 import type { City, ItemCategory } from '../data/types';
+import type { GooglePlacePriceRange } from './placeDetails';
 import { isSupabaseConfigured, supabase, supabaseKey, supabaseUrl } from './supabase';
 
 export interface PlaceResult {
@@ -16,6 +17,7 @@ export interface PlaceResult {
   rating?: number | null;
   userRatingCount?: number | null;
   priceLevel?: string | null;
+  priceRange?: GooglePlacePriceRange | null;
   source?: 'google' | 'osm';
 }
 

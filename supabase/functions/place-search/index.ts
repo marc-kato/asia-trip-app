@@ -38,7 +38,8 @@ const GOOGLE_SEARCH_FIELD_MASK = [
   'places.businessStatus',
   'places.rating',
   'places.userRatingCount',
-  'places.priceLevel'
+  'places.priceLevel',
+  'places.priceRange'
 ].join(',');
 
 const GOOGLE_DETAILS_FIELD_MASK = [
@@ -52,6 +53,7 @@ const GOOGLE_DETAILS_FIELD_MASK = [
   'rating',
   'userRatingCount',
   'priceLevel',
+  'priceRange',
   'regularOpeningHours',
   'currentOpeningHours',
   'editorialSummary',
@@ -118,6 +120,17 @@ interface GooglePlacePhoto {
   authorAttributions?: Array<{ displayName?: string; uri?: string }>;
 }
 
+interface GooglePlaceMoney {
+  currencyCode?: string;
+  units?: string | number;
+  nanos?: number;
+}
+
+interface GooglePlacePriceRange {
+  startPrice?: GooglePlaceMoney;
+  endPrice?: GooglePlaceMoney;
+}
+
 interface GooglePlaceItem {
   id?: string;
   displayName?: { text?: string; languageCode?: string };
@@ -132,6 +145,7 @@ interface GooglePlaceItem {
   rating?: number;
   userRatingCount?: number;
   priceLevel?: string;
+  priceRange?: GooglePlacePriceRange;
   regularOpeningHours?: GoogleOpeningHours;
   currentOpeningHours?: GoogleOpeningHours;
   editorialSummary?: { text?: string; languageCode?: string };
@@ -391,6 +405,36 @@ function sanitizeOpeningHours(raw?: GoogleOpeningHours | null) {
   };
 }
 
+function sanitizeMoney(raw?: GooglePlaceMoney | null): { currencyCode: string; amount: number } | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const currencyCode = typeof raw.currencyCode === 'string' ? raw.currencyCode.trim().toUpperCase() : '';
+  if (!/^[A-Z]{3}$/.test(currencyCode)) return null;
+  const unitsNum =
+    typeof raw.units === 'number'
+      ? raw.units
+      : typeof raw.units === 'string' && raw.units.trim().length > 0
+        ? Number(raw.units.trim())
+        : 0;
+  const nanosNum = typeof raw.nanos === 'number' && Number.isFinite(raw.nanos) ? raw.nanos : 0;
+  if (!Number.isFinite(unitsNum)) return null;
+  const amount = unitsNum + nanosNum / 1e9;
+  if (!Number.isFinite(amount) || amount < 0) return null;
+  return { currencyCode, amount };
+}
+
+function sanitizePriceRange(raw?: GooglePlacePriceRange | null) {
+  if (!raw || typeof raw !== 'object') return null;
+  const startPrice = sanitizeMoney(raw.startPrice);
+  const endPrice = sanitizeMoney(raw.endPrice);
+  if (!startPrice && !endPrice) return null;
+  if (!endPrice && startPrice && startPrice.amount <= 0) return null;
+  if (endPrice && endPrice.amount <= 0 && (!startPrice || startPrice.amount <= 0)) return null;
+  return {
+    ...(startPrice ? { startPrice } : {}),
+    ...(endPrice ? { endPrice } : {})
+  };
+}
+
 function mapSearchPlace(p: GooglePlaceItem, idx: number, fallbackName: string, cityName: string) {
   const pLat = p.location!.latitude!;
   const pLng = p.location!.longitude!;
@@ -420,6 +464,7 @@ function mapSearchPlace(p: GooglePlaceItem, idx: number, fallbackName: string, c
         ? p.userRatingCount
         : null,
     priceLevel: typeof p.priceLevel === 'string' ? p.priceLevel : null,
+    priceRange: sanitizePriceRange(p.priceRange),
     source: 'google' as const
   };
 }
@@ -544,6 +589,7 @@ async function fetchPlaceDetailsById(googleApiKey: string, placeId: string) {
           ? p.userRatingCount
           : null,
       priceLevel: typeof p.priceLevel === 'string' ? p.priceLevel : null,
+      priceRange: sanitizePriceRange(p.priceRange),
       regularOpeningHours: sanitizeOpeningHours(p.regularOpeningHours),
       currentOpeningHours: sanitizeOpeningHours(p.currentOpeningHours),
       editorialSummary: p.editorialSummary?.text?.trim() || null,

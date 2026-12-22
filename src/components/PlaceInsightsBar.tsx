@@ -15,6 +15,7 @@ import type { City, ItineraryLocation } from '../data/types';
 import {
   evaluatePlaceHoursForPlan,
   formatPriceLevel,
+  formatPriceRange,
   formatRatingCount,
   type GooglePlaceDetails
 } from '../lib/placeDetails';
@@ -55,6 +56,7 @@ export function PlaceInsightsBar({
     : null;
 
   const priceLabel = formatPriceLevel(details?.priceLevel);
+  const priceRangeLabel = formatPriceRange(details?.priceRange);
   const ratingCount = formatRatingCount(details?.userRatingCount);
   const mapsUrl = safeHttpUrl(details?.googleMapsUri ?? location.google_maps_uri ?? null);
   const websiteUrl = safeHttpUrl(details?.websiteUri ?? null);
@@ -78,6 +80,7 @@ export function PlaceInsightsBar({
       evaluated?.timeConflict ||
       (details?.rating !== null && details?.rating !== undefined) ||
       priceLabel ||
+      priceRangeLabel ||
       mapsUrl
   );
 
@@ -132,7 +135,19 @@ export function PlaceInsightsBar({
               </span>
             )}
             {priceLabel && (
-              <span className="font-semibold text-slate-600">· {priceLabel}</span>
+              <span className="font-semibold text-slate-600">
+                {details && details.rating !== null ? '· ' : ''}
+                {priceLabel}
+              </span>
+            )}
+            {priceRangeLabel && (
+              <span
+                className="font-medium text-slate-600"
+                title="Estimated price per person (Google Maps)"
+              >
+                {(details && details.rating !== null) || priceLabel ? '· ' : ''}
+                {priceRangeLabel}
+              </span>
             )}
             {details?.reservable && (
               <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200/80 font-medium text-[10px]">

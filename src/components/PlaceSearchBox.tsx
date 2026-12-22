@@ -12,6 +12,7 @@ import {
 import {
   formatBusinessStatusWarning,
   formatPriceLevel,
+  formatPriceRange,
   formatRatingCount
 } from '../lib/placeDetails';
 
@@ -369,7 +370,8 @@ export function PlaceSearchBox({
       {showDropdown && results.length > 0 && (
         <div className="rounded-xl border border-slate-200 bg-white shadow-md divide-y divide-slate-100 max-h-52 overflow-y-auto">
           {results.map((place) => {
-            const priceLabel = formatPriceLevel(place.priceLevel);
+            const priceRangeLabel = formatPriceRange(place.priceRange);
+            const priceLabel = priceRangeLabel ?? formatPriceLevel(place.priceLevel);
             const ratingCount = formatRatingCount(place.userRatingCount);
             const statusWarn = formatBusinessStatusWarning(place.businessStatus);
             return (
@@ -395,7 +397,12 @@ export function PlaceSearchBox({
                           </span>
                         )}
                         {priceLabel && (
-                          <span className="font-semibold text-slate-500">{priceLabel}</span>
+                          <span
+                            className="font-semibold text-slate-500"
+                            title={priceRangeLabel ? 'Estimated price per person (Google Maps)' : undefined}
+                          >
+                            {priceLabel}
+                          </span>
                         )}
                       </div>
                     ) : null}

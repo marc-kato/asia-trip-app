@@ -19,6 +19,16 @@ export interface GoogleOpeningHours {
   weekdayDescriptions: string[];
 }
 
+export interface GooglePlaceMoney {
+  currencyCode: string;
+  amount: number;
+}
+
+export interface GooglePlacePriceRange {
+  startPrice?: GooglePlaceMoney | null;
+  endPrice?: GooglePlaceMoney | null;
+}
+
 export interface GooglePlaceDetails {
   googlePlaceId: string;
   displayName: string | null;
@@ -30,6 +40,7 @@ export interface GooglePlaceDetails {
   rating: number | null;
   userRatingCount: number | null;
   priceLevel: string | null;
+  priceRange?: GooglePlacePriceRange | null;
   regularOpeningHours: GoogleOpeningHours | null;
   currentOpeningHours: GoogleOpeningHours | null;
   editorialSummary: string | null;
@@ -88,6 +99,84 @@ export function formatPriceLevel(priceLevel?: string | null): string | null {
     default:
       return null;
   }
+}
+
+const CURRENCY_PREFIXES: Record<string, string> = {
+  USD: '$',
+  HKD: 'HK$',
+  MOP: 'MOP ',
+  THB: '฿',
+  LAK: '₭',
+  JPY: '¥',
+  CNY: '¥',
+  TWD: 'NT$',
+  KRW: '₩',
+  SGD: 'S$',
+  VND: '₫',
+  MYR: 'RM',
+  IDR: 'Rp',
+  PHP: '₱',
+  EUR: '€',
+  GBP: '£'
+};
+
+function formatCurrencyAmount(amount: number): string {
+  const isWhole = Math.abs(amount - Math.round(amount)) < 0.005;
+  return isWhole
+    ? Math.round(amount).toLocaleString('en-US')
+    : amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function getCurrencyPrefix(currencyCode: string): string {
+  const code = currencyCode.trim().toUpperCase();
+  return CURRENCY_PREFIXES[code] ?? `${code} `;
+}
+
+export function formatPriceRange(priceRange?: GooglePlacePriceRange | null): string | null {
+  if (!priceRange) return null;
+  const start =
+    priceRange.startPrice &&
+    typeof priceRange.startPrice.amount === 'number' &&
+    Number.isFinite(priceRange.startPrice.amount) &&
+    priceRange.startPrice.amount >= 0 &&
+    typeof priceRange.startPrice.currencyCode === 'string' &&
+    priceRange.startPrice.currencyCode.trim().length > 0
+      ? priceRange.startPrice
+      : null;
+  const end =
+    priceRange.endPrice &&
+    typeof priceRange.endPrice.amount === 'number' &&
+    Number.isFinite(priceRange.endPrice.amount) &&
+    priceRange.endPrice.amount > 0 &&
+    typeof priceRange.endPrice.currencyCode === 'string' &&
+    priceRange.endPrice.currencyCode.trim().length > 0
+      ? priceRange.endPrice
+      : null;
+
+  if (start && end) {
+    if (start.amount <= 0) {
+      return `Up to ${getCurrencyPrefix(end.currencyCode)}${formatCurrencyAmount(end.amount)}`;
+    }
+    const startPrefix = getCurrencyPrefix(start.currencyCode);
+    const startText = `${startPrefix}${formatCurrencyAmount(start.amount)}`;
+    if (start.currencyCode.toUpperCase() === end.currencyCode.toUpperCase()) {
+      if (Math.abs(start.amount - end.amount) < 0.005) {
+        return startText;
+      }
+      return `${startText}–${formatCurrencyAmount(end.amount)}`;
+    }
+    return `${startText}–${getCurrencyPrefix(end.currencyCode)}${formatCurrencyAmount(end.amount)}`;
+  }
+
+  if (start && start.amount > 0) {
+    return `${getCurrencyPrefix(start.currencyCode)}${formatCurrencyAmount(start.amount)}+`;
+  }
+
+  if (end) {
+    return `Up to ${getCurrencyPrefix(end.currencyCode)}${formatCurrencyAmount(end.amount)}`;
+  }
+
+  return null;
 }
 
 export function formatRatingCount(count?: number | null): string | null {
