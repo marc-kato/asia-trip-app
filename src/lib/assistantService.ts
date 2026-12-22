@@ -3,7 +3,6 @@ import type { City, ItineraryLocation } from '../data/types';
 import { getItemLocations } from './itineraryLocations';
 import { searchPlaces, type PlaceResult } from './placeSearch';
 import { isSupabaseConfigured, supabase, supabaseKey, supabaseUrl } from './supabase';
-import type { RecordedAudioClip } from './voiceRecorder';
 
 export type AssistantActionTier = 'auto' | 'confirm';
 
@@ -105,7 +104,6 @@ export interface AssistantChatMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
-  voiceDurationSec?: number;
   createdAt: string;
   actions?: ActionCardState[];
   error?: boolean;
@@ -257,8 +255,7 @@ async function getAccessToken(providedToken?: string | null): Promise<string | n
 }
 
 export async function sendAssistantMessage(params: {
-  message?: string;
-  audio?: RecordedAudioClip | null;
+  message: string;
   history: AssistantHistoryTurn[];
   context: Record<string, unknown>;
   accessToken?: string | null;
@@ -310,10 +307,7 @@ export async function sendAssistantMessage(params: {
         apikey: supabaseKey
       },
       body: JSON.stringify({
-        message: params.message?.trim() || undefined,
-        audio: params.audio
-          ? { data: params.audio.data, mimeType: params.audio.mimeType }
-          : undefined,
+        message: params.message.trim(),
         history: params.history.slice(-10),
         context: params.context
       })
