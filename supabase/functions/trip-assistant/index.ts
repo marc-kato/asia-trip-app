@@ -22,8 +22,15 @@ import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 
 const DEFAULT_DEV_ORIGINS = new Set(['http://localhost:5173', 'http://127.0.0.1:5173']);
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_GEMINI_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3.6-flash',
+  'gemini-3.8-flash'
+];
 const VALID_THINKING_LEVELS = new Set(['LOW', 'MEDIUM', 'HIGH']);
-const GEMINI_TIMEOUT_MS = 25_000;
+const GEMINI_ATTEMPT_TIMEOUT_MS = 12_000;
+const GEMINI_TOTAL_BUDGET_MS = 26_000;
 
 const MAX_MESSAGE_CHARS = 2000;
 const MAX_HISTORY_TURNS = 12;
@@ -1045,16 +1052,9 @@ Deno.serve(async (req) => {
 
     const rawThinking = (Deno.env.get('GEMINI_THINKING_LEVEL') ?? 'LOW').trim().toUpperCase();
     const thinkingLevel = VALID_THINKING_LEVELS.has(rawThinking) ? rawThinking : 'LOW';
-    const supportsThinkingLevel = /^gemini-[34]/i.test(geminiModel);
 
-    const generationConfig: Record<string, unknown> = {
-      maxOutputTokens: 2048
-    };
-    if (supportsThinkingLevel) {
-      generationConfig.thinkingConfig = { thinkingLevel };
-    }
-
-    const geminiPayload = {
+    const candidateModels = Array.from(new Set([geminiModel, ...FALLBACK_GEMINI_MODELS]));
+    const basePayload = {
       systemInstruction: {
         parts: [{ text: buildSystemInstruction(traveler, contextJson) }]
       },
@@ -1064,70 +1064,101 @@ Deno.serve(async (req) => {
         functionCallingConfig: {
           mode: 'AUTO'
         }
-      },
-      generationConfig
+      }
     };
 
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      geminiModel
-    )}:generateContent`;
+    const startedAt = Date.now();
+    let resolvedModel = geminiModel;
+    let geminiJson: GeminiResponse | null = null;
+    let lastStatus = 503;
+    let lastErrMsg = '';
+    let lastTimedOut = false;
 
-    const geminiAbort = new AbortController();
-    const geminiTimeoutId = setTimeout(() => geminiAbort.abort(), GEMINI_TIMEOUT_MS);
+    for (const modelName of candidateModels) {
+      const elapsed = Date.now() - startedAt;
+      const remainingBudget = GEMINI_TOTAL_BUDGET_MS - elapsed;
+      if (remainingBudget < 2_500) break;
 
-    let geminiRes: Response;
-    try {
-      geminiRes = await fetch(geminiUrl, {
-        method: 'POST',
-        signal: geminiAbort.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': geminiApiKey
-        },
-        body: JSON.stringify(geminiPayload)
-      });
-    } catch (fetchErr) {
-      clearTimeout(geminiTimeoutId);
-      const isTimeout =
-        (fetchErr instanceof DOMException && fetchErr.name === 'AbortError') ||
-        (fetchErr instanceof Error && fetchErr.name === 'AbortError');
-      if (isTimeout) {
-        console.error('trip-assistant: Gemini request timed out', { model: geminiModel });
-        return jsonResponse(
-          {
-            error: `Gemini (${geminiModel}) took too long to respond. Please try again in a moment.`
-          },
-          504,
-          origin
-        );
+      const attemptTimeout = Math.min(GEMINI_ATTEMPT_TIMEOUT_MS, remainingBudget);
+      const generationConfig: Record<string, unknown> = {
+        maxOutputTokens: 2048
+      };
+      if (/^gemini-[34]/i.test(modelName)) {
+        generationConfig.thinkingConfig = { thinkingLevel };
       }
-      console.error('trip-assistant: Gemini network error', fetchErr);
-      return jsonResponse(
-        { error: 'Could not reach Gemini API right now. Please try again.' },
-        502,
-        origin
-      );
-    } finally {
-      clearTimeout(geminiTimeoutId);
+
+      const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        modelName
+      )}:generateContent`;
+
+      const geminiAbort = new AbortController();
+      const geminiTimeoutId = setTimeout(() => geminiAbort.abort(), attemptTimeout);
+
+      try {
+        const res = await fetch(geminiUrl, {
+          method: 'POST',
+          signal: geminiAbort.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': geminiApiKey
+          },
+          body: JSON.stringify({ ...basePayload, generationConfig })
+        });
+        clearTimeout(geminiTimeoutId);
+
+        const parsed = (await res.json().catch(() => ({}))) as GeminiResponse;
+
+        if (res.ok) {
+          resolvedModel = modelName;
+          geminiJson = parsed;
+          break;
+        }
+
+        const rawErrMsg = (parsed.error?.message ?? '').replace(/\s+/g, ' ').trim();
+        lastStatus = res.status;
+        lastErrMsg = rawErrMsg;
+        lastTimedOut = false;
+        console.warn('trip-assistant: Gemini model attempt failed', {
+          model: modelName,
+          status: res.status,
+          error: rawErrMsg.slice(0, 160)
+        });
+
+        // Immediately fail on auth or bad-request errors (fallback models won't fix these)
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
+          break;
+        }
+        // Retry next fallback model on 503 (overloaded), 504, 429 (quota/RPM), or 404 (model unavailable)
+      } catch (fetchErr) {
+        clearTimeout(geminiTimeoutId);
+        const isTimeout =
+          (fetchErr instanceof DOMException && fetchErr.name === 'AbortError') ||
+          (fetchErr instanceof Error && fetchErr.name === 'AbortError');
+        lastStatus = isTimeout ? 504 : 502;
+        lastTimedOut = isTimeout;
+        lastErrMsg = isTimeout ? 'Request timed out' : 'Network error';
+        console.warn('trip-assistant: Gemini attempt exception', {
+          model: modelName,
+          isTimeout
+        });
+      }
     }
 
-    const geminiJson = (await geminiRes.json().catch(() => ({}))) as GeminiResponse;
-
-    if (!geminiRes.ok) {
-      const rawErrMsg = (geminiJson.error?.message ?? '').replace(/\s+/g, ' ').trim();
-      console.error('trip-assistant: Gemini API error', geminiRes.status, rawErrMsg || 'unknown');
-      const shortReason = rawErrMsg ? ` (${rawErrMsg.slice(0, 140)})` : '';
+    if (!geminiJson) {
+      const shortReason = lastErrMsg ? ` (${lastErrMsg.slice(0, 140)})` : '';
       const userMessage =
-        geminiRes.status === 429
-          ? 'Gemini rate limit reached right now. Please wait a few seconds and try again.'
-          : geminiRes.status === 401 || geminiRes.status === 403
+        lastStatus === 429
+          ? 'Gemini rate limit reached across available models right now. Please wait a few seconds and try again.'
+          : lastStatus === 401 || lastStatus === 403
             ? `Gemini API key was rejected${shortReason}. Check GEMINI_API_KEY in Supabase secrets.`
-            : geminiRes.status === 404
+            : lastStatus === 404
               ? `Gemini model "${geminiModel}" was not found${shortReason}. Check GEMINI_MODEL in Supabase secrets.`
-              : geminiRes.status === 503
-                ? 'Gemini is temporarily overloaded right now. Please try again in a moment.'
-                : `Gemini returned an error (HTTP ${geminiRes.status})${shortReason}.`;
-      return jsonResponse({ error: userMessage }, 502, origin);
+              : lastStatus === 503
+                ? 'All Gemini models are temporarily overloaded right now (free-tier capacity spike). Please try again in a few seconds.'
+                : lastTimedOut
+                  ? 'Gemini took too long to respond across fallback models. Please try again in a moment.'
+                  : `Gemini returned an error (HTTP ${lastStatus})${shortReason}.`;
+      return jsonResponse({ error: userMessage }, lastTimedOut ? 504 : 502, origin);
     }
 
     const parts = geminiJson.candidates?.[0]?.content?.parts ?? [];
@@ -1171,7 +1202,7 @@ Deno.serve(async (req) => {
     return jsonResponse(
       {
         configured: true,
-        model: geminiModel,
+        model: resolvedModel,
         reply,
         actions
       },
