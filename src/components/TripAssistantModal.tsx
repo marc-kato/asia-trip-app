@@ -35,6 +35,8 @@ import type { TripData } from '../data/fallbackSeed';
 import type { City, Traveler } from '../data/types';
 import {
   buildCompactTripContext,
+  extractLocationInputs,
+  getActionLocationInputs,
   resolveLocationForAssistant,
   sendAssistantMessage,
   type ActionCardState,
@@ -75,7 +77,8 @@ interface TripAssistantModalProps {
   setMessages: Dispatch<SetStateAction<AssistantChatMessage[]>>;
   onExecuteAction: (
     action: AssistantAction,
-    preResolvedPlace?: PlaceResult | null
+    preResolvedPlace?: PlaceResult | null,
+    preResolvedPlaces?: Record<string, PlaceResult>
   ) => Promise<AssistantActionExecutionResult>;
   onClose: () => void;
 }
@@ -209,7 +212,11 @@ export function TripAssistantModal({
       errorMessage: undefined
     }));
 
-    const result = await onExecuteAction(card.action, card.resolvedPlace ?? null);
+    const result = await onExecuteAction(
+      card.action,
+      card.resolvedPlace ?? null,
+      card.resolvedPlaces
+    );
     if (result.error) {
       updateActionState(messageId, card.action.id, (prev) => ({
         ...prev,
@@ -334,24 +341,39 @@ export function TripAssistantModal({
       for (const card of actionCards) {
         if (card.action.tier === 'auto') {
           await runActionCard(assistantMsgId, card);
-        } else if (
-          (card.action.tool === 'add_plan' || card.action.tool === 'update_plan') &&
-          typeof card.action.args.location_name === 'string' &&
-          card.action.args.location_name.trim().length >= 2
-        ) {
-          const targetCityId =
-            typeof card.action.args.city_id === 'number' ? card.action.args.city_id : activeCity.id;
-          const targetCity = tripData.cities.find((c) => c.id === targetCityId) ?? activeCity;
-          void resolveLocationForAssistant(card.action.args.location_name, targetCity, tripData).then(
-            ({ matchedPlace }) => {
-              if (matchedPlace) {
-                updateActionState(assistantMsgId, card.action.id, (prev) => ({
-                  ...prev,
-                  resolvedPlace: matchedPlace
-                }));
-              }
-            }
+        } else if (card.action.tool === 'add_plan' || card.action.tool === 'update_plan') {
+          const locInputs = getActionLocationInputs(card.action).filter(
+            (loc) => loc.name.trim().length >= 2
           );
+          if (locInputs.length > 0) {
+            const existingItem =
+              card.action.tool === 'update_plan' && typeof card.action.args.item_id === 'number'
+                ? tripData.itineraryItems.find((it) => it.id === card.action.args.item_id)
+                : null;
+            const targetCityId =
+              typeof card.action.args.city_id === 'number'
+                ? card.action.args.city_id
+                : (existingItem?.city_id ?? activeCity.id);
+            const targetCity = tripData.cities.find((c) => c.id === targetCityId) ?? activeCity;
+
+            for (const locInput of locInputs) {
+              const key = locInput.name.trim().toLowerCase();
+              void resolveLocationForAssistant(locInput.name, targetCity, tripData).then(
+                ({ matchedPlace }) => {
+                  if (matchedPlace) {
+                    updateActionState(assistantMsgId, card.action.id, (prev) => ({
+                      ...prev,
+                      ...(locInputs.length === 1 ? { resolvedPlace: matchedPlace } : {}),
+                      resolvedPlaces: {
+                        ...(prev.resolvedPlaces ?? {}),
+                        [key]: matchedPlace
+                      }
+                    }));
+                  }
+                }
+              );
+            }
+          }
         }
       }
     } catch (err) {
@@ -449,7 +471,7 @@ export function TripAssistantModal({
   }
 
   function renderActionPreviewDetails(card: ActionCardState) {
-    const { action, resolvedPlace } = card;
+    const { action, resolvedPlace, resolvedPlaces } = card;
     const args = action.args;
 
     if (action.tool === 'add_plan' || action.tool === 'update_plan') {
@@ -466,8 +488,51 @@ export function TripAssistantModal({
       const timeStr = typeof args.time_label === 'string' ? args.time_label : null;
       const categoryStr = typeof args.category === 'string' ? args.category : null;
       const statusStr = typeof args.status === 'string' ? args.status : null;
-      const locationStr = typeof args.location_name === 'string' ? args.location_name : null;
       const notesStr = typeof args.notes === 'string' ? args.notes : null;
+
+      const addLocs =
+        action.tool === 'update_plan' ? extractLocationInputs(args.add_locations) : [];
+      const removeLocs =
+        action.tool === 'update_plan' && Array.isArray(args.remove_locations)
+          ? args.remove_locations.filter((r): r is string => typeof r === 'string' && r.trim().length > 0)
+          : [];
+      const planLocs = addLocs.length > 0 ? [] : getActionLocationInputs(action);
+
+      const renderLocList = (
+        locs: Array<{ name: string; note?: string }>,
+        heading?: string
+      ) => (
+        <div className="space-y-1 pt-0.5">
+          {heading && (
+            <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+              {heading}
+            </div>
+          )}
+          {locs.map((loc, idx) => {
+            const key = loc.name.trim().toLowerCase();
+            const matched =
+              resolvedPlaces?.[key] ?? (locs.length === 1 ? (resolvedPlace ?? null) : null);
+            return (
+              <div key={`${key}-${idx}`} className="flex items-start gap-1 text-slate-700">
+                <MapPin className="w-3.5 h-3.5 shrink-0 mt-0.5 text-teal-700" />
+                <span className="min-w-0">
+                  <span className="font-medium">{matched?.name || loc.name}</span>
+                  {loc.note && (
+                    <span className="ml-1 text-slate-500">({loc.note})</span>
+                  )}
+                  {matched && (
+                    <span className="block text-[10px] text-emerald-700">
+                      Matched on map
+                      {matched.rating ? ` · ★ ${matched.rating.toFixed(1)}` : ''}
+                      {matched.address ? ` · ${matched.address}` : ''}
+                    </span>
+                  )}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      );
 
       return (
         <div className="space-y-1 text-[11px] text-slate-600">
@@ -506,19 +571,31 @@ export function TripAssistantModal({
               </span>
             )}
           </div>
-          {locationStr && (
-            <div className="flex items-start gap-1 text-slate-700">
-              <MapPin className="w-3.5 h-3.5 shrink-0 mt-0.5 text-teal-700" />
-              <span className="min-w-0">
-                <span className="font-medium">{resolvedPlace?.name || locationStr}</span>
-                {resolvedPlace && (
-                  <span className="block text-[10px] text-emerald-700">
-                    Matched on map
-                    {resolvedPlace.rating ? ` · ★ ${resolvedPlace.rating.toFixed(1)}` : ''}
-                    {resolvedPlace.address ? ` · ${resolvedPlace.address}` : ''}
+          {addLocs.length > 0 &&
+            renderLocList(
+              addLocs,
+              addLocs.length === 1 ? 'Add location' : `Add ${addLocs.length} locations`
+            )}
+          {planLocs.length > 0 &&
+            renderLocList(
+              planLocs,
+              planLocs.length > 1 ? `${planLocs.length} locations` : undefined
+            )}
+          {removeLocs.length > 0 && (
+            <div className="space-y-0.5 pt-0.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-red-500">
+                {removeLocs.length === 1 ? 'Remove location' : `Remove ${removeLocs.length} locations`}
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {removeLocs.map((name, idx) => (
+                  <span
+                    key={`${name}-${idx}`}
+                    className="px-2 py-0.5 rounded-full bg-red-50 border border-red-200 text-red-700 font-medium"
+                  >
+                    {name}
                   </span>
-                )}
-              </span>
+                ))}
+              </div>
             </div>
           )}
           {notesStr && <p className="text-slate-600 italic line-clamp-2">“{notesStr}”</p>}

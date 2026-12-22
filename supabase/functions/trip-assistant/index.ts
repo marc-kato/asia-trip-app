@@ -184,6 +184,55 @@ function cleanIntArray(val: unknown): number[] | undefined {
   return ids;
 }
 
+interface AssistantLocationInput {
+  name: string;
+  note?: string;
+}
+
+function cleanLocationInputs(val: unknown, maxItems = 15): AssistantLocationInput[] | undefined {
+  if (!Array.isArray(val)) return undefined;
+  const result: AssistantLocationInput[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of val) {
+    if (result.length >= maxItems) break;
+    let name: string | undefined;
+    let note: string | undefined;
+
+    if (typeof entry === 'string') {
+      name = cleanOptionalString(entry, 160);
+    } else if (entry && typeof entry === 'object') {
+      const obj = entry as Record<string, unknown>;
+      name = cleanOptionalString(obj.name ?? obj.location_name ?? obj.place_name, 160);
+      note = cleanOptionalString(obj.note ?? obj.notes, 240);
+    }
+
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(note ? { name, note } : { name });
+  }
+
+  return result.length > 0 ? result : undefined;
+}
+
+function cleanStringArray(val: unknown, maxLen: number, maxItems = 15): string[] | undefined {
+  if (!Array.isArray(val)) return undefined;
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of val) {
+    if (result.length >= maxItems) break;
+    const cleaned = cleanOptionalString(entry, maxLen);
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(cleaned);
+  }
+  return result.length > 0 ? result : undefined;
+}
+
 function cleanSafeUrl(val: unknown): string | undefined {
   const s = cleanOptionalString(val, 500);
   if (!s) return undefined;
@@ -391,7 +440,26 @@ function buildFunctionDeclarations(canEditShared: boolean) {
             location_name: {
               type: 'string',
               description:
-                'Specific venue or place name to look up on Google Places / map (e.g. "Ichiran Shibuya").'
+                'Single venue or place name to look up on Google Places / map (e.g. "Ichiran Shibuya"). For multiple locations or per-location notes, use `locations` instead.'
+            },
+            locations: {
+              type: 'array',
+              description:
+                'One or more venues/places to attach to this new plan. Use whenever a plan has multiple stops or per-location notes.',
+              items: {
+                type: 'object',
+                properties: {
+                  name: {
+                    type: 'string',
+                    description: 'Clean searchable venue or landmark name (e.g. "Tian Tan Giant Buddha").'
+                  },
+                  note: {
+                    type: 'string',
+                    description: 'Optional short note for this specific location (e.g. "260 steps").'
+                  }
+                },
+                required: ['name']
+              }
             },
             notes: {
               type: 'string',
@@ -408,7 +476,7 @@ function buildFunctionDeclarations(canEditShared: boolean) {
       {
         name: 'update_plan',
         description:
-          'Propose updating fields on an existing itinerary item (time, date, title, status, city, category, location, or notes). Only include fields that should change.',
+          'Propose updating an existing itinerary item (time, date, title, status, city, category, notes, or adding/removing/replacing locations). Only include fields that should change.',
         parameters: {
           type: 'object',
           properties: {
@@ -446,9 +514,48 @@ function buildFunctionDeclarations(canEditShared: boolean) {
               type: 'array',
               items: { type: 'integer' }
             },
+            add_locations: {
+              type: 'array',
+              description:
+                'One or more venues/places to APPEND to this existing plan without removing its current locations. Use this whenever the user asks to add one or more places to an existing plan.',
+              items: {
+                type: 'object',
+                properties: {
+                  name: {
+                    type: 'string',
+                    description: 'Clean searchable venue or landmark name (e.g. "Wong Tai Sin Temple").'
+                  },
+                  note: {
+                    type: 'string',
+                    description: 'Optional short note for this location (e.g. "260 steps").'
+                  }
+                },
+                required: ['name']
+              }
+            },
+            remove_locations: {
+              type: 'array',
+              description:
+                'Location names to remove from this existing plan (matching names from the plan\'s current locations list).',
+              items: { type: 'string' }
+            },
+            locations: {
+              type: 'array',
+              description:
+                'Full replacement list of locations ONLY when replacing all locations on the plan. To add locations while keeping existing ones, use `add_locations` instead.',
+              items: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string' },
+                  note: { type: 'string' }
+                },
+                required: ['name']
+              }
+            },
             location_name: {
               type: 'string',
-              description: 'New venue or place name to look up on the map.'
+              description:
+                'Replace the plan\'s single primary venue name. Do NOT use this to add locations to an existing plan — use `add_locations` instead.'
             },
             notes: { type: 'string' },
             url: { type: 'string' }
@@ -532,7 +639,9 @@ function buildSystemInstruction(
     '- Answer concisely and clearly for a mobile phone screen. Use short bullet points when listing multiple plans, flights, or checklist items.',
     '- Ground all answers in the Trip Data JSON below. Never fabricate flights, confirmation details, or integer IDs.',
     '- When the user asks to perform an action (add/update/delete a plan, RSVP, mark a visa/ticket/shopping item done, add a packing item, check in, or open a tab/city), call the appropriate function tool(s) using exact IDs from the Trip Data JSON.',
-    '- When an itinerary plan mentions a restaurant, bar, hotel, or landmark, always populate `location_name` with the clean searchable venue name so the app can pin it on the map via Google Places.',
+    '- A single itinerary plan can hold MULTIPLE locations (each with its own map pin and optional short note). When a new plan mentions venues/landmarks, pass them in `locations` (or `location_name` for a single venue) using clean searchable place names so Google Places can pin each one.',
+    '- When the user asks to add one or more places/stops to an EXISTING plan (for example "add Uniqlo, Tian Tan Giant Buddha (260 steps), and Wong Tai Sin Temple to Other Things to Explore"), make ONE `update_plan` call with `add_locations` containing ALL requested places. Put parenthetical details like "260 steps" in each location\'s `note` field and keep `name` clean for map search. Do NOT use `location_name` to append locations, and do NOT split into separate calls.',
+    '- When the user asks to remove specific places from an existing plan, use `update_plan` with `remove_locations`.',
     '- Pay attention to city date ranges when resolving relative dates like "Tuesday", "our first day in Hong Kong", or "tomorrow" (relative to todayIso).',
     '- If a request is genuinely ambiguous (e.g., multiple itinerary items match what they want to change/delete), ask a brief clarifying question instead of guessing.',
     '- If the user sent an audio voice note, understand the speech directly (watch carefully for Asian city, hotel, and venue names like Macau, Hong Kong, Vientiane, Luang Prabang, Bangkok, etc.) and briefly confirm what you understood in your reply.',
@@ -542,6 +651,137 @@ function buildSystemInstruction(
     'Trip Data JSON:',
     contextJson
   ].join('\n');
+}
+
+function buildUpdatePlanSummary(patch: Record<string, unknown>): string {
+  const title = typeof patch.title === 'string' ? patch.title : null;
+  if (title) return `Update plan "${title}"`;
+
+  const addLocs = Array.isArray(patch.add_locations)
+    ? (patch.add_locations as AssistantLocationInput[])
+    : [];
+  const removeLocs = Array.isArray(patch.remove_locations)
+    ? (patch.remove_locations as string[])
+    : [];
+  const replaceLocs = Array.isArray(patch.locations)
+    ? (patch.locations as AssistantLocationInput[])
+    : [];
+
+  if (addLocs.length > 0 && removeLocs.length === 0) {
+    return addLocs.length === 1
+      ? `Add "${addLocs[0].name}" to plan`
+      : `Add ${addLocs.length} locations to plan`;
+  }
+  if (removeLocs.length > 0 && addLocs.length === 0) {
+    return removeLocs.length === 1
+      ? `Remove "${removeLocs[0]}" from plan`
+      : `Remove ${removeLocs.length} locations from plan`;
+  }
+  if (addLocs.length > 0 && removeLocs.length > 0) {
+    return 'Update plan locations';
+  }
+  if (replaceLocs.length > 1) {
+    return `Set ${replaceLocs.length} locations on plan`;
+  }
+  return 'Update itinerary plan';
+}
+
+/**
+ * If the model emits multiple `update_plan` calls targeting the same `item_id`
+ * in one response (e.g., one per location), merge them into a single action so
+ * all locations are appended together instead of overwriting each other.
+ */
+function mergeUpdatePlanActions(actions: AssistantAction[]): AssistantAction[] {
+  const merged: AssistantAction[] = [];
+  const updateIndexByItemId = new Map<number, number>();
+
+  for (const action of actions) {
+    if (action.tool !== 'update_plan' || typeof action.args.item_id !== 'number') {
+      merged.push(action);
+      continue;
+    }
+
+    const itemId = action.args.item_id;
+    const existingIdx = updateIndexByItemId.get(itemId);
+    if (existingIdx === undefined) {
+      updateIndexByItemId.set(itemId, merged.length);
+      merged.push(action);
+      continue;
+    }
+
+    const prev = merged[existingIdx];
+    const nextArgs: Record<string, unknown> = { ...prev.args };
+
+    // Collect location additions from both actions (converting repeated location_name into add_locations)
+    const combinedAdds: AssistantLocationInput[] = [];
+    const seenAdd = new Set<string>();
+    const pushAdd = (loc: AssistantLocationInput) => {
+      const key = loc.name.toLowerCase();
+      if (seenAdd.has(key)) return;
+      seenAdd.add(key);
+      combinedAdds.push(loc);
+    };
+
+    if (Array.isArray(nextArgs.add_locations)) {
+      for (const l of nextArgs.add_locations as AssistantLocationInput[]) pushAdd(l);
+    } else if (typeof nextArgs.location_name === 'string' && (action.args.add_locations || action.args.location_name)) {
+      pushAdd({ name: nextArgs.location_name });
+      delete nextArgs.location_name;
+    }
+
+    if (Array.isArray(action.args.add_locations)) {
+      for (const l of action.args.add_locations as AssistantLocationInput[]) pushAdd(l);
+    }
+    if (typeof action.args.location_name === 'string') {
+      pushAdd({ name: action.args.location_name });
+    }
+    if (combinedAdds.length > 0) {
+      nextArgs.add_locations = combinedAdds;
+      delete nextArgs.location_name;
+      delete nextArgs.locations;
+    }
+
+    // Merge remove_locations if present
+    const combinedRemoves: string[] = [];
+    const seenRemove = new Set<string>();
+    const pushRemove = (name: string) => {
+      const key = name.toLowerCase();
+      if (seenRemove.has(key)) return;
+      seenRemove.add(key);
+      combinedRemoves.push(name);
+    };
+    if (Array.isArray(nextArgs.remove_locations)) {
+      for (const r of nextArgs.remove_locations as string[]) pushRemove(r);
+    }
+    if (Array.isArray(action.args.remove_locations)) {
+      for (const r of action.args.remove_locations as string[]) pushRemove(r);
+    }
+    if (combinedRemoves.length > 0) {
+      nextArgs.remove_locations = combinedRemoves;
+    }
+
+    // Merge any other scalar fields from the later call
+    for (const [k, v] of Object.entries(action.args)) {
+      if (
+        k === 'item_id' ||
+        k === 'add_locations' ||
+        k === 'remove_locations' ||
+        k === 'location_name' ||
+        k === 'locations'
+      ) {
+        continue;
+      }
+      nextArgs[k] = v;
+    }
+
+    merged[existingIdx] = {
+      ...prev,
+      summary: buildUpdatePlanSummary(nextArgs),
+      args: nextArgs
+    };
+  }
+
+  return merged;
 }
 
 function validateAndSanitizeAction(
@@ -703,6 +943,14 @@ function validateAndSanitizeAction(
           : 'all';
       const travelerIds = cleanIntArray(rawArgs.traveler_ids);
       const locationName = cleanOptionalString(rawArgs.location_name, 160);
+      const locations = cleanLocationInputs(rawArgs.locations);
+      let combinedLocations = locations ? [...locations] : undefined;
+      if (locationName && combinedLocations) {
+        const lower = locationName.toLowerCase();
+        if (!combinedLocations.some((l) => l.name.toLowerCase() === lower)) {
+          combinedLocations = [{ name: locationName }, ...combinedLocations];
+        }
+      }
       const notes = cleanOptionalString(rawArgs.notes, 1000);
       const url = cleanSafeUrl(rawArgs.url);
 
@@ -710,7 +958,10 @@ function validateAndSanitizeAction(
         id,
         tool: 'add_plan',
         tier: 'confirm',
-        summary: `Add plan "${title}"`,
+        summary:
+          combinedLocations && combinedLocations.length > 1
+            ? `Add plan "${title}" (${combinedLocations.length} locations)`
+            : `Add plan "${title}"`,
         args: {
           title,
           category,
@@ -721,7 +972,11 @@ function validateAndSanitizeAction(
           ...(timeLabel ? { time_label: timeLabel } : {}),
           ...(transitMode ? { transit_mode: transitMode } : {}),
           ...(travelerIds && travelerIds.length > 0 ? { traveler_ids: travelerIds } : {}),
-          ...(locationName ? { location_name: locationName } : {}),
+          ...(combinedLocations
+            ? { locations: combinedLocations }
+            : locationName
+              ? { location_name: locationName }
+              : {}),
           ...(notes ? { notes } : {}),
           ...(url ? { url } : {})
         }
@@ -769,8 +1024,19 @@ function validateAndSanitizeAction(
       const travelerIds = cleanIntArray(rawArgs.traveler_ids);
       if (travelerIds) patch.traveler_ids = travelerIds;
 
+      const addLocations = cleanLocationInputs(rawArgs.add_locations);
+      if (addLocations) patch.add_locations = addLocations;
+
+      const removeLocations = cleanStringArray(rawArgs.remove_locations, 160);
+      if (removeLocations) patch.remove_locations = removeLocations;
+
+      const locations = cleanLocationInputs(rawArgs.locations);
+      if (locations && !addLocations) patch.locations = locations;
+
       const locationName = cleanOptionalString(rawArgs.location_name, 160);
-      if (locationName) patch.location_name = locationName;
+      if (locationName && !addLocations && !locations) {
+        patch.location_name = locationName;
+      }
 
       if (typeof rawArgs.notes === 'string') {
         patch.notes = rawArgs.notes.trim().slice(0, 1000) || null;
@@ -784,7 +1050,7 @@ function validateAndSanitizeAction(
         id,
         tool: 'update_plan',
         tier: 'confirm',
-        summary: title ? `Update plan "${title}"` : 'Update itinerary plan',
+        summary: buildUpdatePlanSummary(patch),
         args: patch
       };
     }
@@ -1163,7 +1429,7 @@ Deno.serve(async (req) => {
 
     const parts = geminiJson.candidates?.[0]?.content?.parts ?? [];
     const textChunks: string[] = [];
-    const actions: AssistantAction[] = [];
+    const rawActions: AssistantAction[] = [];
 
     for (const part of parts) {
       if (part.thought) continue;
@@ -1172,16 +1438,18 @@ Deno.serve(async (req) => {
       }
       if (part.functionCall && typeof part.functionCall.name === 'string') {
         const sanitized = validateAndSanitizeAction(
-          actions.length,
+          rawActions.length,
           part.functionCall.name,
           part.functionCall.args ?? {},
           traveler
         );
         if (sanitized) {
-          actions.push(sanitized);
+          rawActions.push(sanitized);
         }
       }
     }
+
+    const actions = mergeUpdatePlanActions(rawActions);
 
     let reply = textChunks.join('\n\n').trim();
     if (!reply) {

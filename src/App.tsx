@@ -777,7 +777,8 @@ export default function App() {
 
   async function handleExecuteAssistantAction(
     action: AssistantAction,
-    preResolvedPlace?: PlaceResult | null
+    preResolvedPlace?: PlaceResult | null,
+    preResolvedPlaces?: Record<string, PlaceResult>
   ) {
     if (!currentTraveler) {
       return { error: 'Traveler profile not loaded.' };
@@ -823,7 +824,8 @@ export default function App() {
         },
         onNotify: showSuccessNotice
       },
-      preResolvedPlace
+      preResolvedPlace,
+      preResolvedPlaces
     );
   }
 

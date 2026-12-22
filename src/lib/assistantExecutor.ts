@@ -10,7 +10,12 @@ import type {
   Traveler
 } from '../data/types';
 import type { AssistantActionExecutionResult } from '../components/TripAssistantModal';
-import { resolveLocationForAssistant, type AssistantAction } from './assistantService';
+import {
+  extractLocationInputs,
+  resolveLocationForAssistant,
+  type AssistantAction,
+  type AssistantLocationInput
+} from './assistantService';
 import { buildLocationFields, getItemLocations } from './itineraryLocations';
 import type { PlaceResult } from './placeSearch';
 import {
@@ -44,21 +49,49 @@ export interface AssistantExecutorDeps {
   onNotify?: (msg: string) => void;
 }
 
-function placeResultToLocation(place: PlaceResult): ItineraryLocation {
+function placeResultToLocation(place: PlaceResult, note?: string): ItineraryLocation {
   return {
     name: place.name,
     lat: place.lat,
     lng: place.lng,
+    ...(note ? { note } : {}),
     ...(place.googlePlaceId ? { google_place_id: place.googlePlaceId } : {}),
     ...(place.googleMapsUri ? { google_maps_uri: place.googleMapsUri } : {}),
     ...(place.websiteUri ? { url: place.websiteUri } : {})
   };
 }
 
+async function resolveLocationInput(
+  input: AssistantLocationInput,
+  targetCity: City | null,
+  latest: TripData,
+  preResolvedPlaces?: Record<string, PlaceResult>,
+  fallbackPreResolved?: PlaceResult | null
+): Promise<ItineraryLocation> {
+  const key = input.name.trim().toLowerCase();
+  const matched = preResolvedPlaces?.[key] ?? fallbackPreResolved ?? null;
+  if (matched) {
+    return placeResultToLocation(matched, input.note);
+  }
+  const { location } = await resolveLocationForAssistant(input.name, targetCity, latest);
+  return {
+    ...location,
+    ...(input.note ? { note: input.note } : {})
+  };
+}
+
+function isSameLocation(a: ItineraryLocation, b: ItineraryLocation): boolean {
+  if (a.google_place_id && b.google_place_id && a.google_place_id === b.google_place_id) {
+    return true;
+  }
+  return a.name.trim().toLowerCase() === b.name.trim().toLowerCase();
+}
+
 export async function executeAssistantAction(
   action: AssistantAction,
   deps: AssistantExecutorDeps,
-  preResolvedPlace?: PlaceResult | null
+  preResolvedPlace?: PlaceResult | null,
+  preResolvedPlaces?: Record<string, PlaceResult>
 ): Promise<AssistantActionExecutionResult> {
   const latest = deps.getLatestData();
   if (!latest) return { error: 'Trip data is not loaded yet.' };
@@ -383,14 +416,26 @@ export async function executeAssistantAction(
       const notes = typeof args.notes === 'string' ? args.notes.trim() || null : null;
       const url = typeof args.url === 'string' ? args.url.trim() || null : null;
 
+      const rawLocationInputs = extractLocationInputs(args.locations);
       const rawLocName = typeof args.location_name === 'string' ? args.location_name.trim() : '';
-      let locations: ItineraryLocation[] = [];
-      if (preResolvedPlace) {
-        locations = [placeResultToLocation(preResolvedPlace)];
-      } else if (rawLocName) {
-        const resolved = await resolveLocationForAssistant(rawLocName, targetCity, latest);
-        locations = [resolved.location];
-      }
+      const locationInputs: AssistantLocationInput[] =
+        rawLocationInputs.length > 0
+          ? rawLocationInputs
+          : rawLocName
+            ? [{ name: rawLocName }]
+            : [];
+
+      const locations: ItineraryLocation[] = await Promise.all(
+        locationInputs.map((locInput, idx) =>
+          resolveLocationInput(
+            locInput,
+            targetCity,
+            latest,
+            preResolvedPlaces,
+            idx === 0 && locationInputs.length === 1 ? preResolvedPlace : null
+          )
+        )
+      );
 
       const locFields = buildLocationFields(locations);
 
@@ -430,11 +475,19 @@ export async function executeAssistantAction(
       const created = nextData.itineraryItems.find((it) => !prevIds.has(it.id));
       deps.onNotify?.(`Added "${title}" to itinerary.`);
 
+      const pinnedCount = locFields.locations.filter((l) => l.lat !== null && l.lng !== null).length;
+      const addDetailText =
+        locFields.locations.length > 1
+          ? pinnedCount > 0
+            ? `Added "${title}" with ${locFields.locations.length} locations (${pinnedCount} pinned on map).`
+            : `Added "${title}" with ${locFields.locations.length} locations.`
+          : locFields.lat !== null
+            ? `Added "${title}" with map pin.`
+            : `Added "${title}" to itinerary.`;
+
       return {
         error: null,
-        detailText: locFields.lat !== null
-          ? `Added "${title}" with map pin.`
-          : `Added "${title}" to itinerary.`,
+        detailText: addDetailText,
         undoLabel: created ? 'Undo' : undefined,
         undoFn: created
           ? async () => {
@@ -479,26 +532,102 @@ export async function executeAssistantAction(
       if (args.notes === null || typeof args.notes === 'string') patch.notes = args.notes;
       if (typeof args.url === 'string') patch.url = args.url;
 
-      if (typeof args.location_name === 'string' && args.location_name.trim()) {
-        const targetCityId =
-          typeof patch.city_id === 'number' ? patch.city_id : existing.city_id;
-        const targetCity =
-          (targetCityId !== null ? latest.cities.find((c) => c.id === targetCityId) : null) ??
-          deps.activeCity;
+      const targetCityId =
+        typeof patch.city_id === 'number' ? patch.city_id : existing.city_id;
+      const targetCity =
+        (targetCityId !== null ? latest.cities.find((c) => c.id === targetCityId) : null) ??
+        deps.activeCity;
 
-        const newLoc = preResolvedPlace
-          ? placeResultToLocation(preResolvedPlace)
-          : (await resolveLocationForAssistant(args.location_name.trim(), targetCity, latest))
-              .location;
-        const currentLocs = getItemLocations(existing);
-        const updatedLocs = currentLocs.length > 1 ? [newLoc, ...currentLocs.slice(1)] : [newLoc];
-        const locFields = buildLocationFields(updatedLocs);
+      const currentLocs = getItemLocations(existing);
+      let nextLocs: ItineraryLocation[] = currentLocs.map((l) => ({ ...l }));
+      let locationsChanged = false;
+      let addedCount = 0;
+      let removedCount = 0;
+
+      // 1. Remove locations if requested
+      if (Array.isArray(args.remove_locations) && args.remove_locations.length > 0) {
+        const removeTerms = args.remove_locations
+          .filter((r): r is string => typeof r === 'string' && r.trim().length > 0)
+          .map((r) => r.trim().toLowerCase());
+
+        if (removeTerms.length > 0) {
+          const beforeLen = nextLocs.length;
+          nextLocs = nextLocs.filter((loc) => {
+            const locLower = loc.name.trim().toLowerCase();
+            return !removeTerms.some(
+              (term) => locLower === term || locLower.includes(term) || term.includes(locLower)
+            );
+          });
+          removedCount = beforeLen - nextLocs.length;
+          if (removedCount > 0) {
+            locationsChanged = true;
+          }
+        }
+      }
+
+      // 2. Append locations if add_locations is provided
+      const addLocationInputs = extractLocationInputs(args.add_locations);
+      const replaceLocationInputs = extractLocationInputs(args.locations);
+
+      if (addLocationInputs.length > 0) {
+        const resolvedNew = await Promise.all(
+          addLocationInputs.map((locInput, idx) =>
+            resolveLocationInput(
+              locInput,
+              targetCity,
+              latest,
+              preResolvedPlaces,
+              idx === 0 && addLocationInputs.length === 1 ? preResolvedPlace : null
+            )
+          )
+        );
+        for (const newLoc of resolvedNew) {
+          const existingIdx = nextLocs.findIndex((cur) => isSameLocation(cur, newLoc));
+          if (existingIdx >= 0) {
+            if (newLoc.note && newLoc.note !== nextLocs[existingIdx].note) {
+              nextLocs[existingIdx] = { ...nextLocs[existingIdx], note: newLoc.note };
+              locationsChanged = true;
+            }
+          } else {
+            nextLocs.push(newLoc);
+            addedCount += 1;
+            locationsChanged = true;
+          }
+        }
+      } else if (replaceLocationInputs.length > 0) {
+        nextLocs = await Promise.all(
+          replaceLocationInputs.map((locInput, idx) =>
+            resolveLocationInput(
+              locInput,
+              targetCity,
+              latest,
+              preResolvedPlaces,
+              idx === 0 && replaceLocationInputs.length === 1 ? preResolvedPlace : null
+            )
+          )
+        );
+        locationsChanged = true;
+      } else if (typeof args.location_name === 'string' && args.location_name.trim()) {
+        const newLoc = await resolveLocationInput(
+          { name: args.location_name.trim() },
+          targetCity,
+          latest,
+          preResolvedPlaces,
+          preResolvedPlace
+        );
+        nextLocs = nextLocs.length > 1 ? [newLoc, ...nextLocs.slice(1)] : [newLoc];
+        locationsChanged = true;
+      }
+
+      if (locationsChanged) {
+        const locFields = buildLocationFields(nextLocs);
         patch.locations = locFields.locations;
         patch.location_name = locFields.location_name;
         patch.lat = locFields.lat;
         patch.lng = locFields.lng;
       }
 
+      const prevLocationsSnapshot = currentLocs.map((l) => ({ ...l }));
       const prevSnapshot: ItineraryItem = { ...existing };
       const { nextData, error } = await updateItineraryItem(
         existing.id,
@@ -509,15 +638,25 @@ export async function executeAssistantAction(
       if (error) return { error };
       deps.commitTripData(nextData);
       void deps.syncPendingCount();
-      deps.onNotify?.(`Updated "${patch.title ?? existing.title}".`);
+
+      const planTitle = patch.title ?? existing.title;
+      const updateDetailText =
+        addedCount > 0 && removedCount === 0
+          ? `Added ${addedCount} ${addedCount === 1 ? 'location' : 'locations'} to "${planTitle}".`
+          : removedCount > 0 && addedCount === 0
+            ? `Removed ${removedCount} ${removedCount === 1 ? 'location' : 'locations'} from "${planTitle}".`
+            : `Updated "${planTitle}".`;
+
+      deps.onNotify?.(updateDetailText);
 
       return {
         error: null,
-        detailText: `Updated "${patch.title ?? existing.title}".`,
+        detailText: updateDetailText,
         undoLabel: 'Undo',
         undoFn: async () => {
           const cur = deps.getLatestData();
           if (!cur) return 'Trip data unavailable.';
+          const restoreLocFields = buildLocationFields(prevLocationsSnapshot);
           const restorePatch: Partial<NewItineraryInput> = {
             city_id: prevSnapshot.city_id,
             item_date: prevSnapshot.item_date,
@@ -528,10 +667,10 @@ export async function executeAssistantAction(
             status: prevSnapshot.status,
             scope: prevSnapshot.scope,
             traveler_ids: prevSnapshot.traveler_ids,
-            location_name: prevSnapshot.location_name,
-            lat: prevSnapshot.lat,
-            lng: prevSnapshot.lng,
-            locations: prevSnapshot.locations ?? [],
+            location_name: restoreLocFields.location_name,
+            lat: restoreLocFields.lat,
+            lng: restoreLocFields.lng,
+            locations: restoreLocFields.locations,
             notes: prevSnapshot.notes,
             url: prevSnapshot.url
           };

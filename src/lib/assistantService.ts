@@ -20,6 +20,11 @@ export type AssistantToolName =
   | 'delete_plan'
   | 'save_travel_day';
 
+export interface AssistantLocationInput {
+  name: string;
+  note?: string;
+}
+
 export interface AssistantAction {
   id: string;
   tool: AssistantToolName | string;
@@ -36,8 +41,59 @@ export interface ActionCardState {
   detailText?: string;
   errorMessage?: string;
   resolvedPlace?: PlaceResult | null;
+  resolvedPlaces?: Record<string, PlaceResult>;
   undoLabel?: string;
   undoFn?: () => Promise<string | null>;
+}
+
+export function extractLocationInputs(raw: unknown): AssistantLocationInput[] {
+  if (!Array.isArray(raw)) return [];
+  const result: AssistantLocationInput[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of raw) {
+    let name = '';
+    let note: string | undefined;
+    if (typeof entry === 'string') {
+      name = entry.trim();
+    } else if (entry && typeof entry === 'object') {
+      const obj = entry as Record<string, unknown>;
+      const rawName = obj.name ?? obj.location_name ?? obj.place_name;
+      const rawNote = obj.note ?? obj.notes;
+      if (typeof rawName === 'string') name = rawName.trim();
+      if (typeof rawNote === 'string' && rawNote.trim()) note = rawNote.trim();
+    }
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(note ? { name, note } : { name });
+  }
+
+  return result;
+}
+
+export function getActionLocationInputs(action: AssistantAction): AssistantLocationInput[] {
+  const args = action.args;
+  if (action.tool === 'add_plan') {
+    const fromArray = extractLocationInputs(args.locations);
+    if (fromArray.length > 0) return fromArray;
+    if (typeof args.location_name === 'string' && args.location_name.trim()) {
+      return [{ name: args.location_name.trim() }];
+    }
+    return [];
+  }
+  if (action.tool === 'update_plan') {
+    const fromAdd = extractLocationInputs(args.add_locations);
+    if (fromAdd.length > 0) return fromAdd;
+    const fromReplace = extractLocationInputs(args.locations);
+    if (fromReplace.length > 0) return fromReplace;
+    if (typeof args.location_name === 'string' && args.location_name.trim()) {
+      return [{ name: args.location_name.trim() }];
+    }
+    return [];
+  }
+  return [];
 }
 
 export interface AssistantHistoryTurn {
@@ -139,7 +195,9 @@ export function buildCompactTripContext(
         status: it.status,
         scope: it.scope,
         ...(it.scope === 'individual' ? { traveler_ids: it.traveler_ids } : {}),
-        ...(locs.length > 0 ? { locations: locs.map((l) => l.name) } : {}),
+        ...(locs.length > 0
+          ? { locations: locs.map((l) => (l.note ? `${l.name} (${l.note})` : l.name)) }
+          : {}),
         rsvp_ids: it.rsvp_ids ?? [],
         notes: truncateText(it.notes, 160)
       };
