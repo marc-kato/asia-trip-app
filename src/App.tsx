@@ -1101,7 +1101,10 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 w-full min-w-0 px-4 pt-3">
+      <main
+        className="flex-1 w-full min-w-0 px-4 pt-3"
+        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+      >
         {activeTab === 'itinerary' && currentTraveler && (
           showOverview ? (
             <TripOverviewView
@@ -1286,28 +1289,11 @@ export default function App() {
         )}
       </main>
 
-      {/* Floating AI Trip Assistant Button */}
-      {currentTraveler && !assistantOpen && (
-        <div
-          className="pointer-events-none fixed inset-x-0 mx-auto w-full max-w-lg px-4 flex justify-end z-30"
-          style={{ bottom: 'calc(4.75rem + env(safe-area-inset-bottom))' }}
-        >
-          <button
-            type="button"
-            onClick={() => setAssistantOpen(true)}
-            aria-label="Open AI Trip Assistant"
-            title="Talk to Trip Assistant (Gemini)"
-            className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full bg-teal-700 hover:bg-teal-800 active:scale-95 text-white text-xs font-semibold shadow-lg shadow-teal-900/20 border border-white/15 transition"
-          >
-            <Sparkles className="w-4 h-4" />
-            <span>Assistant</span>
-          </button>
-        </div>
-      )}
-
       {/* Bottom Tab Navigation */}
       <nav
-        className="fixed bottom-0 inset-x-0 mx-auto w-full max-w-lg bg-white/95 backdrop-blur border-t border-slate-200 px-2 pt-2 grid grid-cols-4 z-30"
+        className={`fixed bottom-0 inset-x-0 mx-auto w-full max-w-lg bg-white/95 backdrop-blur border-t border-slate-200 px-2 pt-2 grid gap-1 z-30 ${
+          currentTraveler ? 'grid-cols-5' : 'grid-cols-4'
+        }`}
         style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
       >
         {(
@@ -1346,6 +1332,18 @@ export default function App() {
             </button>
           );
         })}
+        {currentTraveler && (
+          <button
+            type="button"
+            onClick={() => setAssistantOpen(true)}
+            aria-label="Open AI Trip Assistant"
+            title="Talk to Trip Assistant (Gemini)"
+            className="flex flex-col items-center gap-0.5 py-1 rounded-xl text-[11px] font-semibold bg-teal-700 hover:bg-teal-800 active:scale-95 text-white shadow-xs transition"
+          >
+            <Sparkles className="w-5 h-5" />
+            <span>Assistant</span>
+          </button>
+        )}
       </nav>
 
       {/* Add / Edit Itinerary Plan Modal */}

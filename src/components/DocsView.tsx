@@ -176,7 +176,7 @@ export function DocsView({
   }
 
   return (
-    <div className="space-y-5 pb-20">
+    <div className="space-y-5 pb-24">
       {/* Person Switcher for Visas & What to Buy */}
       <div className="bg-white border border-slate-200 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-2xs">
         <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
