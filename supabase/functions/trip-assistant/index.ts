@@ -1239,6 +1239,7 @@ Deno.serve(async (req) => {
 
     // 5. Parse & validate request body
     let body: {
+      mode?: unknown;
       message?: unknown;
       audio?: { data?: unknown; mimeType?: unknown } | null;
       history?: unknown;
@@ -1250,6 +1251,7 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: 'Invalid JSON request body' }, 400, origin);
     }
 
+    const isTranscribeMode = body.mode === 'transcribe';
     const messageText = cleanOptionalString(body.message, MAX_MESSAGE_CHARS) ?? '';
     let audioPart: { inlineData: { mimeType: string; data: string } } | null = null;
 
@@ -1271,76 +1273,119 @@ Deno.serve(async (req) => {
       audioPart = { inlineData: { mimeType, data: rawData } };
     }
 
+    if (isTranscribeMode && !audioPart) {
+      return jsonResponse({ error: 'Please provide an audio clip to transcribe.' }, 400, origin);
+    }
+
     if (!messageText && !audioPart) {
       return jsonResponse({ error: 'Please provide a message or voice recording.' }, 400, origin);
     }
 
     let contextJson = '{}';
+    let cityNameHints: string[] = [];
     if (body.context && typeof body.context === 'object') {
-      const serialized = JSON.stringify(body.context);
-      contextJson =
-        serialized.length > MAX_CONTEXT_JSON_CHARS
-          ? `${serialized.slice(0, MAX_CONTEXT_JSON_CHARS)}...`
-          : serialized;
-    }
-
-    // 6. Build Gemini conversation turns (enforce alternating user/model turns)
-    const contents: Array<{ role: 'user' | 'model'; parts: GeminiPart[] }> = [];
-
-    if (Array.isArray(body.history)) {
-      const trimmedHistory = body.history.slice(-MAX_HISTORY_TURNS);
-      for (const turn of trimmedHistory) {
-        if (!turn || typeof turn !== 'object') continue;
-        const role = (turn as { role?: unknown }).role;
-        const text = cleanOptionalString((turn as { text?: unknown }).text, MAX_HISTORY_TEXT_CHARS);
-        if ((role === 'user' || role === 'model') && text) {
-          if (contents.length === 0 && role === 'model') continue;
-          const prev = contents[contents.length - 1];
-          if (prev && prev.role === role) {
-            prev.parts.push({ text });
-          } else {
-            contents.push({ role, parts: [{ text }] });
-          }
-        }
+      const ctxObj = body.context as Record<string, unknown>;
+      if (Array.isArray(ctxObj.cityNames)) {
+        cityNameHints = cleanStringArray(ctxObj.cityNames, 80, 20) ?? [];
       }
-      // Drop any trailing user turn from history before appending the new user turn
-      while (contents.length > 0 && contents[contents.length - 1].role === 'user') {
-        contents.pop();
+      if (!isTranscribeMode) {
+        const serialized = JSON.stringify(body.context);
+        contextJson =
+          serialized.length > MAX_CONTEXT_JSON_CHARS
+            ? `${serialized.slice(0, MAX_CONTEXT_JSON_CHARS)}...`
+            : serialized;
       }
     }
-
-    const userParts: GeminiPart[] = [];
-    if (audioPart) {
-      userParts.push(audioPart);
-      userParts.push({
-        text:
-          messageText ||
-          'Listen to this voice request from the traveler and answer or call the appropriate trip tool(s).'
-      });
-    } else {
-      userParts.push({ text: messageText });
-    }
-    contents.push({ role: 'user', parts: userParts });
-
-    const canEditShared = traveler.role === 'admin' || traveler.role === 'editor';
-    const functionDeclarations = buildFunctionDeclarations(canEditShared);
 
     const rawThinking = (Deno.env.get('GEMINI_THINKING_LEVEL') ?? 'LOW').trim().toUpperCase();
     const thinkingLevel = VALID_THINKING_LEVELS.has(rawThinking) ? rawThinking : 'LOW';
-
     const candidateModels = Array.from(new Set([geminiModel, ...FALLBACK_GEMINI_MODELS]));
-    const basePayload = {
-      systemInstruction: {
-        parts: [{ text: buildSystemInstruction(traveler, contextJson) }]
-      },
-      contents,
-      tools: [{ functionDeclarations }],
-      toolConfig: {
-        functionCallingConfig: {
-          mode: 'AUTO'
+
+    let basePayload: Record<string, unknown>;
+
+    if (isTranscribeMode && audioPart) {
+      const hintLine =
+        cityNameHints.length > 0
+          ? `Helpful trip place names for spelling accuracy (only if spoken): ${cityNameHints.join(', ')}.`
+          : '';
+      basePayload = {
+        systemInstruction: {
+          parts: [
+            {
+              text: [
+                'You are a speech-to-text transcriber for a travel planner app.',
+                'Transcribe the spoken audio verbatim into plain text with natural capitalization and punctuation.',
+                'Output ONLY the exact spoken words — never answer the request, never add commentary, labels, or surrounding quotes.',
+                'If the audio contains no intelligible speech, output exactly [EMPTY].',
+                hintLine
+              ]
+                .filter(Boolean)
+                .join('\n')
+            }
+          ]
+        },
+        contents: [
+          {
+            role: 'user',
+            parts: [audioPart, { text: 'Transcribe this audio verbatim.' }]
+          }
+        ]
+      };
+    } else {
+      // 6. Build Gemini conversation turns (enforce alternating user/model turns)
+      const contents: Array<{ role: 'user' | 'model'; parts: GeminiPart[] }> = [];
+
+      if (Array.isArray(body.history)) {
+        const trimmedHistory = body.history.slice(-MAX_HISTORY_TURNS);
+        for (const turn of trimmedHistory) {
+          if (!turn || typeof turn !== 'object') continue;
+          const role = (turn as { role?: unknown }).role;
+          const text = cleanOptionalString((turn as { text?: unknown }).text, MAX_HISTORY_TEXT_CHARS);
+          if ((role === 'user' || role === 'model') && text) {
+            if (contents.length === 0 && role === 'model') continue;
+            const prev = contents[contents.length - 1];
+            if (prev && prev.role === role) {
+              prev.parts.push({ text });
+            } else {
+              contents.push({ role, parts: [{ text }] });
+            }
+          }
+        }
+        // Drop any trailing user turn from history before appending the new user turn
+        while (contents.length > 0 && contents[contents.length - 1].role === 'user') {
+          contents.pop();
         }
       }
-    };
+
+      const userParts: GeminiPart[] = [];
+      if (audioPart) {
+        userParts.push(audioPart);
+        userParts.push({
+          text:
+            messageText ||
+            'Listen to this voice request from the traveler and answer or call the appropriate trip tool(s).'
+        });
+      } else {
+        userParts.push({ text: messageText });
+      }
+      contents.push({ role: 'user', parts: userParts });
+
+      const canEditShared = traveler.role === 'admin' || traveler.role === 'editor';
+      const functionDeclarations = buildFunctionDeclarations(canEditShared);
+
+      basePayload = {
+        systemInstruction: {
+          parts: [{ text: buildSystemInstruction(traveler, contextJson) }]
+        },
+        contents,
+        tools: [{ functionDeclarations }],
+        toolConfig: {
+          functionCallingConfig: {
+            mode: 'AUTO'
+          }
+        }
+      };
+    }
 
     const startedAt = Date.now();
     let resolvedModel = geminiModel;
@@ -1356,10 +1401,10 @@ Deno.serve(async (req) => {
 
       const attemptTimeout = Math.min(GEMINI_ATTEMPT_TIMEOUT_MS, remainingBudget);
       const generationConfig: Record<string, unknown> = {
-        maxOutputTokens: 2048
+        maxOutputTokens: isTranscribeMode ? 512 : 2048
       };
       if (/^gemini-[34]/i.test(modelName)) {
-        generationConfig.thinkingConfig = { thinkingLevel };
+        generationConfig.thinkingConfig = { thinkingLevel: isTranscribeMode ? 'LOW' : thinkingLevel };
       }
 
       const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -1477,6 +1522,22 @@ Deno.serve(async (req) => {
           rawActions.push(sanitized);
         }
       }
+    }
+
+    if (isTranscribeMode) {
+      const rawTranscript = textChunks.join(' ').replace(/\s+/g, ' ').trim();
+      const cleanedTranscript = /^\[?empty\]?$/i.test(rawTranscript) ? '' : rawTranscript;
+      return jsonResponse(
+        {
+          configured: true,
+          model: resolvedModel,
+          transcript: cleanedTranscript,
+          reply: cleanedTranscript,
+          actions: []
+        },
+        200,
+        origin
+      );
     }
 
     const actions = mergeUpdatePlanActions(rawActions);

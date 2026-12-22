@@ -40,6 +40,7 @@ import {
   getActionLocationInputs,
   resolveLocationForAssistant,
   sendAssistantMessage,
+  transcribeVoiceClip,
   type ActionCardState,
   type AssistantAction,
   type AssistantChatMessage,
@@ -48,12 +49,14 @@ import {
 import type { PlaceResult } from '../lib/placeSearch';
 import {
   isSpeechSynthesisSupported,
-  isVoiceToTextSupported,
+  isVoiceCaptureSupported,
   joinTranscriptParts,
+  MAX_VOICE_SECONDS,
   speakAssistantReply,
-  startVoiceToText,
+  startVoiceCapture,
   stopAssistantSpeech,
-  type ActiveVoiceToTextSession
+  type ActiveVoiceCapture,
+  type CapturedVoiceClip
 } from '../lib/voiceInput';
 import { ModalShell } from './ModalShell';
 
@@ -85,6 +88,12 @@ interface TripAssistantModalProps {
 
 function makeMsgId(): string {
   return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function formatSeconds(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
 }
 
 function formatIsoDateShort(iso: string): string {
@@ -138,25 +147,25 @@ export function TripAssistantModal({
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [isListening, setIsListening] = useState(false);
-  const [isVoiceStarting, setIsVoiceStarting] = useState(false);
-  const [interimTranscript, setInterimTranscript] = useState('');
+  const [listeningSec, setListeningSec] = useState(0);
+  const [isTranscribing, setIsTranscribing] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [readAloud, setReadAloud] = useState(false);
 
-  const voiceSessionRef = useRef<ActiveVoiceToTextSession | null>(null);
-  const voiceBaseInputRef = useRef('');
-  const voiceFinalRef = useRef('');
-  const voiceInterimRef = useRef('');
+  const voiceCaptureRef = useRef<ActiveVoiceCapture | null>(null);
+  const voiceStartingRef = useRef(false);
+  const voiceTimerRef = useRef<number | null>(null);
+  const transcribeAbortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const readAloudRef = useRef(readAloud);
   readAloudRef.current = readAloud;
 
-  const canUseVoiceToText = useMemo(() => isVoiceToTextSupported(), []);
+  const canUseVoiceToText = useMemo(() => isVoiceCaptureSupported(), []);
   const canSpeak = useMemo(() => isSpeechSynthesisSupported(), []);
   const canEditShared = currentTraveler.role === 'admin' || currentTraveler.role === 'editor';
-  const composerValue = isListening ? joinTranscriptParts(input, interimTranscript) : input;
 
   const starterPrompts = useMemo(() => {
     const prompts = [
@@ -179,7 +188,7 @@ export function TripAssistantModal({
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
-    if (!composerValue) {
+    if (!input) {
       el.style.height = '40px';
       el.style.overflowY = 'hidden';
       return;
@@ -188,15 +197,20 @@ export function TripAssistantModal({
     const nextHeight = Math.min(el.scrollHeight, 112);
     el.style.height = `${Math.max(40, nextHeight)}px`;
     el.style.overflowY = el.scrollHeight > 112 ? 'auto' : 'hidden';
-    if (isListening) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [composerValue, isListening]);
+  }, [input]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      voiceSessionRef.current?.abort();
-      voiceSessionRef.current = null;
+      mountedRef.current = false;
+      voiceCaptureRef.current?.cancel();
+      voiceCaptureRef.current = null;
+      if (voiceTimerRef.current !== null) {
+        window.clearInterval(voiceTimerRef.current);
+        voiceTimerRef.current = null;
+      }
+      transcribeAbortRef.current?.abort();
+      transcribeAbortRef.current = null;
       abortRef.current?.abort();
       stopAssistantSpeech();
     };
@@ -280,43 +294,64 @@ export function TripAssistantModal({
     }));
   }
 
-  function abortVoiceInput(opts?: { revert?: boolean }) {
-    if (voiceSessionRef.current) {
-      voiceSessionRef.current.abort();
-      voiceSessionRef.current = null;
+  function clearVoiceTimer() {
+    if (voiceTimerRef.current !== null) {
+      window.clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = null;
     }
-    if (opts?.revert) {
-      setInput(voiceBaseInputRef.current);
-    }
-    setIsListening(false);
-    setIsVoiceStarting(false);
-    setInterimTranscript('');
-    voiceFinalRef.current = '';
-    voiceInterimRef.current = '';
   }
 
-  function stopVoiceInputAndCommit(): string {
-    const spoken = joinTranscriptParts(voiceFinalRef.current, voiceInterimRef.current);
-    const committed = joinTranscriptParts(voiceBaseInputRef.current, spoken);
-    const active = voiceSessionRef.current;
-    voiceSessionRef.current = null;
-    active?.stop();
+  function cancelActiveVoice() {
+    voiceCaptureRef.current?.cancel();
+    voiceCaptureRef.current = null;
+    clearVoiceTimer();
+    transcribeAbortRef.current?.abort();
+    transcribeAbortRef.current = null;
     setIsListening(false);
-    setIsVoiceStarting(false);
-    setInterimTranscript('');
-    setInput(committed);
-    voiceFinalRef.current = '';
-    voiceInterimRef.current = '';
-    return committed;
+    setListeningSec(0);
+    setIsTranscribing(false);
+  }
+
+  async function transcribeClipIntoInput(clip: CapturedVoiceClip) {
+    if (!mountedRef.current) return;
+    const controller = new AbortController();
+    transcribeAbortRef.current = controller;
+    setIsTranscribing(true);
+    setVoiceError(null);
+
+    try {
+      const res = await transcribeVoiceClip({
+        clip,
+        cityNames: tripData.cities.map((c) => c.name),
+        accessToken,
+        signal: controller.signal
+      });
+      if (!mountedRef.current) return;
+      if (res.error) {
+        setVoiceError(res.error);
+        return;
+      }
+      if (res.transcript) {
+        setInput((prev) => joinTranscriptParts(prev, res.transcript));
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (mountedRef.current) {
+        setVoiceError('Could not convert speech to text. Please try again.');
+      }
+    } finally {
+      if (transcribeAbortRef.current === controller) {
+        transcribeAbortRef.current = null;
+      }
+      if (mountedRef.current) {
+        setIsTranscribing(false);
+      }
+    }
   }
 
   async function submitTurn(text: string) {
     const cleanText = text.trim();
-    if (!cleanText || sending) return;
-
-    if (isListening) {
-      abortVoiceInput();
-    }
+    if (!cleanText || sending || isListening || isTranscribing) return;
 
     setVoiceError(null);
     stopAssistantSpeech();
@@ -440,76 +475,91 @@ export function TripAssistantModal({
 
   function handleFormSubmit(e: FormEvent) {
     e.preventDefault();
-    const textToSend = isListening ? stopVoiceInputAndCommit() : input;
-    void submitTurn(textToSend);
+    void submitTurn(input);
   }
 
   function handleTextareaKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      const textToSend = isListening ? stopVoiceInputAndCommit() : input;
-      void submitTurn(textToSend);
+      void submitTurn(input);
     }
   }
 
-  function handleToggleVoiceInput() {
-    if (sending) return;
+  async function handleFinishVoiceInput() {
+    const active = voiceCaptureRef.current;
+    if (!active) return;
+    voiceCaptureRef.current = null;
+    clearVoiceTimer();
+    setIsListening(false);
+    setListeningSec(0);
+
+    try {
+      const clip = await active.stop();
+      await transcribeClipIntoInput(clip);
+    } catch (err) {
+      if (mountedRef.current) {
+        setVoiceError(err instanceof Error ? err.message : 'Could not capture microphone audio.');
+      }
+    }
+  }
+
+  async function handleToggleVoiceInput() {
+    if (sending || isTranscribing || voiceStartingRef.current) return;
 
     if (isListening) {
-      stopVoiceInputAndCommit();
+      await handleFinishVoiceInput();
       return;
     }
 
     setVoiceError(null);
     stopAssistantSpeech();
-
-    voiceBaseInputRef.current = input;
-    voiceFinalRef.current = '';
-    voiceInterimRef.current = '';
+    voiceStartingRef.current = true;
 
     try {
-      const session = startVoiceToText({
-        onStart: () => {
-          if (voiceSessionRef.current !== session) return;
-          setIsVoiceStarting(false);
-        },
-        onResult: ({ finalText, interimText }) => {
-          if (voiceSessionRef.current !== session) return;
-          setIsVoiceStarting(false);
-          voiceFinalRef.current = finalText;
-          voiceInterimRef.current = interimText;
-          setInput(joinTranscriptParts(voiceBaseInputRef.current, finalText));
-          setInterimTranscript(interimText);
+      const active = await startVoiceCapture({
+        maxSeconds: MAX_VOICE_SECONDS,
+        onAutoStop: (clip) => {
+          voiceCaptureRef.current = null;
+          clearVoiceTimer();
+          if (!mountedRef.current) return;
+          setIsListening(false);
+          setListeningSec(0);
+          void transcribeClipIntoInput(clip);
         },
         onError: (msg) => {
-          if (voiceSessionRef.current !== session) return;
-          setVoiceError(msg);
-        },
-        onEnd: () => {
-          if (voiceSessionRef.current !== session) return;
-          voiceSessionRef.current = null;
-          const spoken = joinTranscriptParts(voiceFinalRef.current, voiceInterimRef.current);
-          setInput(joinTranscriptParts(voiceBaseInputRef.current, spoken));
-          setInterimTranscript('');
+          voiceCaptureRef.current = null;
+          clearVoiceTimer();
+          if (!mountedRef.current) return;
           setIsListening(false);
-          setIsVoiceStarting(false);
-          voiceFinalRef.current = '';
-          voiceInterimRef.current = '';
+          setListeningSec(0);
+          setVoiceError(msg);
         }
       });
 
-      voiceSessionRef.current = session;
-      setIsVoiceStarting(true);
+      if (!mountedRef.current) {
+        active.cancel();
+        return;
+      }
+
+      voiceCaptureRef.current = active;
       setIsListening(true);
+      setListeningSec(0);
+      voiceTimerRef.current = window.setInterval(() => {
+        setListeningSec((s) => Math.min(MAX_VOICE_SECONDS, s + 1));
+      }, 1000);
     } catch (err) {
-      setIsListening(false);
-      setIsVoiceStarting(false);
-      setVoiceError(err instanceof Error ? err.message : 'Could not start voice-to-text.');
+      if (mountedRef.current) {
+        setIsListening(false);
+        setListeningSec(0);
+        setVoiceError(err instanceof Error ? err.message : 'Could not start microphone.');
+      }
+    } finally {
+      voiceStartingRef.current = false;
     }
   }
 
   function handleCancelVoiceInput() {
-    abortVoiceInput({ revert: true });
+    cancelActiveVoice();
     setVoiceError(null);
   }
 
@@ -773,7 +823,7 @@ export function TripAssistantModal({
             <button
               type="button"
               onClick={() => {
-                abortVoiceInput();
+                cancelActiveVoice();
                 stopAssistantSpeech();
                 setMessages([]);
                 setVoiceError(null);
@@ -1090,13 +1140,40 @@ export function TripAssistantModal({
             <div className="flex items-center gap-2 min-w-0">
               <span className="w-2 h-2 rounded-full bg-teal-600 animate-pulse shrink-0" />
               <span className="text-[11px] font-semibold text-teal-900 truncate">
-                {isVoiceStarting ? 'Starting mic…' : 'Listening… speak now'}
+                Listening… {formatSeconds(listeningSec)}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleCancelVoiceInput}
+                className="text-[11px] font-semibold text-teal-700 hover:text-teal-900 px-2 py-1 rounded-lg hover:bg-teal-100 transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleFinishVoiceInput()}
+                className="text-[11px] font-semibold text-white bg-teal-700 hover:bg-teal-800 px-2.5 py-1 rounded-lg transition inline-flex items-center gap-1"
+              >
+                <Check className="w-3 h-3" />
+                Done
+              </button>
+            </div>
+          </div>
+        )}
+        {isTranscribing && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-teal-50 border border-teal-200 px-3 py-1.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700 shrink-0" />
+              <span className="text-[11px] font-semibold text-teal-900 truncate">
+                Converting speech to text…
               </span>
             </div>
             <button
               type="button"
               onClick={handleCancelVoiceInput}
-              className="text-[11px] font-semibold text-teal-700 hover:text-teal-900 px-1.5 py-0.5 rounded-lg hover:bg-teal-100 transition shrink-0"
+              className="text-[11px] font-semibold text-teal-700 hover:text-teal-900 px-2 py-1 rounded-lg hover:bg-teal-100 transition shrink-0"
             >
               Cancel
             </button>
@@ -1106,29 +1183,40 @@ export function TripAssistantModal({
           {canUseVoiceToText && (
             <button
               type="button"
-              onClick={handleToggleVoiceInput}
-              disabled={!isOnline || sending}
-              aria-label={isListening ? 'Stop voice-to-text' : 'Start voice-to-text'}
+              onClick={() => void handleToggleVoiceInput()}
+              disabled={!isOnline || sending || isTranscribing}
+              aria-label={
+                isTranscribing
+                  ? 'Converting speech to text'
+                  : isListening
+                    ? 'Done speaking'
+                    : 'Start voice-to-text'
+              }
               aria-pressed={isListening}
-              title={isListening ? 'Stop listening' : 'Voice to text'}
+              title={isListening ? 'Tap when done speaking' : 'Voice to text'}
               className={`w-10 h-10 rounded-2xl border flex items-center justify-center shrink-0 transition disabled:opacity-45 ${
                 isListening
                   ? 'border-teal-700 bg-teal-700 text-white hover:bg-teal-800 ring-2 ring-teal-200 shadow-xs'
-                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-teal-600 hover:text-teal-700 hover:bg-teal-50'
+                  : isTranscribing
+                    ? 'border-teal-300 bg-teal-50 text-teal-700'
+                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-teal-600 hover:text-teal-700 hover:bg-teal-50'
               }`}
             >
-              {isListening ? <Square className="w-3.5 h-3.5 fill-current" /> : <Mic className="w-4 h-4" />}
+              {isTranscribing ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : isListening ? (
+                <Square className="w-3.5 h-3.5 fill-current" />
+              ) : (
+                <Mic className="w-4 h-4" />
+              )}
             </button>
           )}
           <textarea
             ref={textareaRef}
             rows={1}
             enterKeyHint="send"
-            value={composerValue}
+            value={input}
             onChange={(e) => {
-              if (isListening) {
-                abortVoiceInput();
-              }
               if (voiceError) {
                 setVoiceError(null);
               }
@@ -1140,27 +1228,27 @@ export function TripAssistantModal({
                 scrollEndRef.current?.scrollIntoView({ block: 'end' });
               });
             }}
-            disabled={!isOnline || sending}
+            disabled={!isOnline || sending || isListening || isTranscribing}
             placeholder={
               !isOnline
                 ? 'Offline — connect to chat'
                 : isListening
-                  ? isVoiceStarting
-                    ? 'Starting mic…'
-                    : 'Listening…'
-                  : canUseVoiceToText
-                    ? 'Ask or tap mic to dictate…'
-                    : 'Ask about the trip…'
+                  ? 'Speak now, then tap Done…'
+                  : isTranscribing
+                    ? 'Converting speech to text…'
+                    : canUseVoiceToText
+                      ? 'Ask or tap mic to dictate…'
+                      : 'Ask about the trip…'
             }
-            className={`flex-1 w-full min-w-0 min-h-10 max-h-28 resize-none overflow-hidden px-3.5 py-[9px] rounded-2xl border text-base leading-5 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white transition disabled:opacity-50 ${
-              isListening
+            className={`flex-1 w-full min-w-0 min-h-10 max-h-28 resize-none overflow-hidden px-3.5 py-[9px] rounded-2xl border text-base leading-5 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white transition disabled:opacity-70 ${
+              isListening || isTranscribing
                 ? 'border-teal-400 bg-teal-50/30 focus:border-teal-600'
                 : 'border-slate-200 bg-slate-50 focus:border-teal-600'
             }`}
           />
           <button
             type="submit"
-            disabled={!isOnline || sending || !composerValue.trim()}
+            disabled={!isOnline || sending || isListening || isTranscribing || !input.trim()}
             aria-label="Send message"
             className="w-10 h-10 rounded-2xl bg-teal-700 text-white hover:bg-teal-800 flex items-center justify-center shrink-0 transition disabled:opacity-40"
           >

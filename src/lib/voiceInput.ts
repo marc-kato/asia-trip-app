@@ -1,84 +1,26 @@
-interface BrowserSpeechRecognitionAlternative {
-  readonly transcript: string;
-  readonly confidence: number;
+export interface CapturedVoiceClip {
+  data: string; // raw base64 (without data: prefix)
+  mimeType: string;
+  durationSec: number;
 }
 
-interface BrowserSpeechRecognitionResult {
-  readonly isFinal: boolean;
-  readonly length: number;
-  readonly [index: number]: BrowserSpeechRecognitionAlternative;
-}
+const PREFERRED_MIME_TYPES = [
+  'audio/webm;codecs=opus',
+  'audio/webm',
+  'audio/mp4',
+  'audio/ogg;codecs=opus',
+  'audio/ogg'
+];
 
-interface BrowserSpeechRecognitionResultList {
-  readonly length: number;
-  readonly [index: number]: BrowserSpeechRecognitionResult;
-}
+export const MAX_VOICE_SECONDS = 45;
 
-interface BrowserSpeechRecognitionEvent {
-  readonly resultIndex: number;
-  readonly results: BrowserSpeechRecognitionResultList;
-}
-
-interface BrowserSpeechRecognitionErrorEvent {
-  readonly error: string;
-  readonly message?: string;
-}
-
-interface BrowserSpeechRecognition {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  maxAlternatives: number;
-  onstart: (() => void) | null;
-  onresult: ((event: BrowserSpeechRecognitionEvent) => void) | null;
-  onerror: ((event: BrowserSpeechRecognitionErrorEvent) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-}
-
-type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
-
-let activeRecognition: BrowserSpeechRecognition | null = null;
-
-function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
-  if (typeof window === 'undefined') return null;
-  const win = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionCtor;
-    webkitSpeechRecognition?: SpeechRecognitionCtor;
-  };
-  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
-}
-
-function shouldUseContinuousMode(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  const ua = navigator.userAgent;
-  const isMobile = /\b(Android|iPhone|iPad|iPod|Mobile)\b/i.test(ua);
-  const isSafari = /Safari/i.test(ua) && !/(Chrome|Chromium|CriOS|Edg|OPR)/i.test(ua);
-  // Safari (iOS/iPadOS/macOS) and Android Chrome have known issues with continuous=true
-  // (locked mic across repeat sessions on Safari, duplicate final segments on Android).
-  return !isMobile && !isSafari;
-}
-
-function teardownRecognition(recognition: BrowserSpeechRecognition | null) {
-  if (!recognition) return;
-  recognition.onstart = null;
-  recognition.onresult = null;
-  recognition.onerror = null;
-  recognition.onend = null;
-  try {
-    recognition.abort();
-  } catch {
-    // Ignore abort errors on already-stopped recognizers
-  }
-  if (activeRecognition === recognition) {
-    activeRecognition = null;
-  }
-}
-
-export function isVoiceToTextSupported(): boolean {
-  return getSpeechRecognitionCtor() !== null;
+export function isVoiceCaptureSupported(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof navigator !== 'undefined' &&
+    Boolean(navigator.mediaDevices?.getUserMedia) &&
+    typeof MediaRecorder !== 'undefined'
+  );
 }
 
 export function joinTranscriptParts(base: string, addition: string): string {
@@ -91,167 +33,232 @@ export function joinTranscriptParts(base: string, addition: string): string {
   return `${base} ${cleaned}`;
 }
 
-function appendTranscriptChunk(acc: string, chunk: string): string {
-  const cleaned = chunk.trim();
-  if (!cleaned) return acc;
-  if (!acc) return cleaned;
-  if (/^[,.;:!?)\]]/.test(cleaned)) {
-    return `${acc}${cleaned}`;
+function pickSupportedAudioMimeType(): string {
+  if (typeof MediaRecorder === 'undefined') return '';
+  if (typeof MediaRecorder.isTypeSupported !== 'function') return '';
+  for (const mime of PREFERRED_MIME_TYPES) {
+    try {
+      if (MediaRecorder.isTypeSupported(mime)) {
+        return mime;
+      }
+    } catch {
+      // Ignore probe error
+    }
   }
-  return `${acc} ${cleaned}`;
+  return '';
 }
 
-export interface VoiceToTextTranscript {
-  finalText: string;
-  interimText: string;
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      if (commaIdx === -1) {
+        reject(new Error('Could not encode voice audio.'));
+        return;
+      }
+      resolve(result.slice(commaIdx + 1));
+    };
+    reader.onerror = () => reject(new Error('Could not read voice audio.'));
+    reader.readAsDataURL(blob);
+  });
 }
 
-export interface ActiveVoiceToTextSession {
-  stop: () => void;
-  abort: () => void;
-}
-
-function mapRecognitionError(code: string): string | null {
-  switch (code) {
-    case 'aborted':
-      return null;
-    case 'not-allowed':
-      return 'Microphone permission was denied. Allow mic access for this site in your browser settings.';
-    case 'service-not-allowed':
-      return 'Speech recognition is unavailable in this browser or disabled in device settings (check Siri & Dictation on iOS).';
-    case 'audio-capture':
-      return 'No microphone was found on this device.';
-    case 'network':
-      return 'Voice-to-text needs an internet connection in this browser. Check your connection or type instead.';
-    case 'no-speech':
-      return 'No speech detected. Tap the mic and try speaking again.';
-    case 'language-not-supported':
-      return 'Voice-to-text is not supported for your current browser language.';
-    default:
-      return 'Voice-to-text stopped unexpectedly. Please try again.';
-  }
+export interface ActiveVoiceCapture {
+  stop: () => Promise<CapturedVoiceClip>;
+  cancel: () => void;
 }
 
 /**
- * Starts browser speech recognition (voice-to-text) synchronously within a user gesture.
- * Streams live interim + final transcripts via `onResult` and always tears down cleanly
- * (including on error) so repeat sessions work reliably across Chrome and Safari.
+ * Captures microphone audio via MediaRecorder for speech-to-text transcription.
+ * Works reliably across repeated taps on iPhone Home Screen PWAs, iOS Safari, Android, and desktop.
+ * Always stops all MediaStream tracks immediately on stop, cancel, or error.
  */
-export function startVoiceToText(options: {
-  lang?: string;
-  onStart?: () => void;
-  onResult: (transcript: VoiceToTextTranscript) => void;
-  onError?: (message: string, code: string) => void;
-  onEnd?: () => void;
-}): ActiveVoiceToTextSession {
-  const Ctor = getSpeechRecognitionCtor();
-  if (!Ctor) {
-    throw new Error('Voice-to-text is not supported in this browser. Try typing instead.');
+export async function startVoiceCapture(options?: {
+  maxSeconds?: number;
+  onAutoStop?: (clip: CapturedVoiceClip) => void;
+  onError?: (message: string) => void;
+}): Promise<ActiveVoiceCapture> {
+  if (!isVoiceCaptureSupported()) {
+    throw new Error('Voice input is not supported in this browser. Try typing instead.');
   }
 
-  // Ensure any lingering previous recognizer is completely released before starting a new one.
-  if (activeRecognition) {
-    teardownRecognition(activeRecognition);
-  }
-
-  const recognition = new Ctor();
-  recognition.lang =
-    options.lang || (typeof navigator !== 'undefined' && navigator.language) || 'en-US';
-  recognition.continuous = shouldUseContinuousMode();
-  recognition.interimResults = true;
-  recognition.maxAlternatives = 1;
-
-  let cancelled = false;
-  let ended = false;
-  let hasReceivedSpeech = false;
-
-  const finish = () => {
-    if (ended) return;
-    ended = true;
-    teardownRecognition(recognition);
-    if (!cancelled) {
-      options.onEnd?.();
-    }
-  };
-
-  recognition.onstart = () => {
-    if (cancelled || ended) return;
-    options.onStart?.();
-  };
-
-  recognition.onresult = (event) => {
-    if (cancelled || ended) return;
-
-    let finalText = '';
-    let interimText = '';
-
-    for (let i = 0; i < event.results.length; i += 1) {
-      const result = event.results[i];
-      const alt = result?.[0];
-      const segment = alt?.transcript ?? '';
-      if (!segment.trim()) continue;
-      if (result.isFinal) {
-        finalText = appendTranscriptChunk(finalText, segment);
-      } else {
-        interimText = appendTranscriptChunk(interimText, segment);
-      }
-    }
-
-    if (finalText || interimText) {
-      hasReceivedSpeech = true;
-    }
-
-    options.onResult({ finalText, interimText });
-  };
-
-  recognition.onerror = (event) => {
-    if (cancelled || ended) return;
-    const code = event.error || 'unknown';
-    // Always tear down and exit listening state so the UI never gets stuck on error
-    // (some browsers fire onerror without firing a subsequent onend).
-    ended = true;
-    teardownRecognition(recognition);
-    // Ignore trailing no-speech timeouts if we already captured spoken words in this session.
-    if (!(code === 'no-speech' && hasReceivedSpeech)) {
-      const message = mapRecognitionError(code);
-      if (message) {
-        options.onError?.(message, code);
-      }
-    }
-    if (!cancelled) {
-      options.onEnd?.();
-    }
-  };
-
-  recognition.onend = () => {
-    finish();
-  };
-
-  activeRecognition = recognition;
-
+  let stream: MediaStream;
   try {
-    recognition.start();
-  } catch {
-    ended = true;
-    teardownRecognition(recognition);
-    throw new Error('Could not start voice-to-text. Check microphone permissions and try again.');
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true
+      }
+    });
+  } catch (err) {
+    const name = err instanceof DOMException ? err.name : '';
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      throw new Error(
+        'Microphone permission was denied. Allow mic access for this site in your browser settings.'
+      );
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      throw new Error('No microphone was found on this device.');
+    }
+    throw new Error('Could not access the microphone. Check permissions and try again.');
   }
+
+  const preferredMime = pickSupportedAudioMimeType();
+  let recorder: MediaRecorder;
+  try {
+    recorder = preferredMime
+      ? new MediaRecorder(stream, { mimeType: preferredMime, audioBitsPerSecond: 32000 })
+      : new MediaRecorder(stream);
+  } catch {
+    try {
+      recorder = new MediaRecorder(stream);
+    } catch {
+      stream.getTracks().forEach((t) => t.stop());
+      throw new Error('Could not start microphone capture on this device.');
+    }
+  }
+
+  const chunks: BlobPart[] = [];
+  const startedAt = Date.now();
+  let cancelled = false;
+  let settled = false;
+  let autoStopTimer: number | null = null;
+  let resolveStop: ((clip: CapturedVoiceClip) => void) | null = null;
+  let rejectStop: ((err: Error) => void) | null = null;
+
+  const cleanup = () => {
+    if (autoStopTimer !== null) {
+      window.clearTimeout(autoStopTimer);
+      autoStopTimer = null;
+    }
+    stream.getTracks().forEach((track) => {
+      try {
+        track.stop();
+      } catch {
+        // Ignore track cleanup errors
+      }
+    });
+  };
+
+  recorder.ondataavailable = (ev) => {
+    if (ev.data && ev.data.size > 0) {
+      chunks.push(ev.data);
+    }
+  };
+
+  recorder.onerror = () => {
+    cleanup();
+    const err = new Error('Microphone capture was interrupted. Please try again.');
+    if (!settled) {
+      settled = true;
+      rejectStop?.(err);
+      options?.onError?.(err.message);
+    }
+  };
+
+  recorder.onstop = async () => {
+    cleanup();
+    if (cancelled) {
+      settled = true;
+      return;
+    }
+    const durationSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+    const finalMime =
+      (recorder.mimeType || preferredMime || 'audio/mp4').split(';')[0] || 'audio/mp4';
+    const blob = new Blob(chunks, { type: finalMime });
+
+    if (blob.size < 200) {
+      const err = new Error('Didn’t catch any speech. Tap the mic, speak clearly, then tap Done.');
+      if (!settled) {
+        settled = true;
+        if (rejectStop) {
+          rejectStop(err);
+        } else {
+          options?.onError?.(err.message);
+        }
+      }
+      return;
+    }
+
+    try {
+      const data = await blobToBase64(blob);
+      const clip: CapturedVoiceClip = {
+        data,
+        mimeType: finalMime,
+        durationSec
+      };
+      if (!settled) {
+        settled = true;
+        if (resolveStop) {
+          resolveStop(clip);
+        } else {
+          options?.onAutoStop?.(clip);
+        }
+      }
+    } catch (err) {
+      const error = err instanceof Error ? err : new Error('Could not process microphone audio.');
+      if (!settled) {
+        settled = true;
+        if (rejectStop) {
+          rejectStop(error);
+        } else {
+          options?.onError?.(error.message);
+        }
+      }
+    }
+  };
+
+  // Starting without a timeslice produces a single clean container (especially for audio/mp4 on iOS).
+  recorder.start();
+
+  const maxSec = options?.maxSeconds ?? MAX_VOICE_SECONDS;
+  autoStopTimer = window.setTimeout(() => {
+    if (recorder.state === 'recording') {
+      try {
+        recorder.stop();
+      } catch {
+        cleanup();
+      }
+    }
+  }, maxSec * 1000);
 
   return {
-    stop: () => {
-      if (ended || cancelled) return;
-      // Abort immediately releases the OS mic/audio session (Safari's .stop() can leave
-      // the recognizer lingering in the background and break subsequent taps).
-      // Any captured interim + final transcript has already been synced to the caller.
+    stop: () =>
+      new Promise<CapturedVoiceClip>((resolve, reject) => {
+        if (settled) {
+          reject(new Error('Voice capture already ended.'));
+          return;
+        }
+        resolveStop = resolve;
+        rejectStop = reject;
+        if (recorder.state === 'recording' || recorder.state === 'paused') {
+          try {
+            recorder.stop();
+          } catch {
+            cleanup();
+            settled = true;
+            reject(new Error('Could not finish voice capture.'));
+          }
+        } else {
+          cleanup();
+          settled = true;
+          reject(new Error('Voice capture was not active.'));
+        }
+      }),
+    cancel: () => {
       cancelled = true;
-      ended = true;
-      teardownRecognition(recognition);
-    },
-    abort: () => {
-      if (cancelled && ended) return;
-      cancelled = true;
-      ended = true;
-      teardownRecognition(recognition);
+      settled = true;
+      if (recorder.state === 'recording' || recorder.state === 'paused') {
+        try {
+          recorder.stop();
+        } catch {
+          // Ignore stop errors on cancel
+        }
+      }
+      cleanup();
     }
   };
 }
@@ -281,8 +288,6 @@ export function speakAssistantReply(text: string): void {
 export function stopAssistantSpeech(): void {
   if (!isSpeechSynthesisSupported()) return;
   try {
-    // Avoid touching speechSynthesis when idle so iOS Safari's audio session isn't disrupted
-    // right before starting speech recognition.
     if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
       window.speechSynthesis.cancel();
     }

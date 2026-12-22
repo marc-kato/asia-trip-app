@@ -3,6 +3,7 @@ import type { City, ItineraryLocation } from '../data/types';
 import { getItemLocations } from './itineraryLocations';
 import { searchPlaces, type PlaceResult } from './placeSearch';
 import { isSupabaseConfigured, supabase, supabaseKey, supabaseUrl } from './supabase';
+import type { CapturedVoiceClip } from './voiceInput';
 
 export type AssistantActionTier = 'auto' | 'confirm';
 
@@ -376,6 +377,152 @@ export async function sendAssistantMessage(params: {
       reply: 'Could not reach Trip Assistant right now. Check your connection and try again.',
       actions: [],
       error: 'network_error'
+    };
+  } finally {
+    window.clearTimeout(timeoutId);
+    params.signal?.removeEventListener('abort', onParentAbort);
+  }
+}
+
+export interface VoiceTranscriptionResult {
+  transcript: string;
+  error?: string;
+}
+
+const TRANSCRIBE_TIMEOUT_MS = 22_000;
+const TRANSCRIBE_FALLBACK_PROMPT =
+  'TRANSCRIPTION MODE ONLY: Transcribe the attached spoken audio verbatim into plain text with normal punctuation. Output ONLY the exact spoken words — do NOT answer the request, do NOT call any tools, and do NOT add commentary or quotes. If there is no intelligible speech, output exactly [EMPTY].';
+
+function sanitizeTranscriptText(raw: string): string {
+  const normalized = raw.replace(/\s+/g, ' ').trim();
+  if (!normalized || /^\[?empty\]?$/i.test(normalized)) {
+    return '';
+  }
+  // Strip wrapping quotes if the model added them
+  if (
+    (normalized.startsWith('"') && normalized.endsWith('"')) ||
+    (normalized.startsWith('“') && normalized.endsWith('”'))
+  ) {
+    const inner = normalized.slice(1, -1).trim();
+    if (!inner || /^\[?empty\]?$/i.test(inner)) return '';
+    return inner;
+  }
+  return normalized;
+}
+
+export async function transcribeVoiceClip(params: {
+  clip: CapturedVoiceClip;
+  cityNames?: string[];
+  accessToken?: string | null;
+  signal?: AbortSignal;
+}): Promise<VoiceTranscriptionResult> {
+  if (!navigator.onLine) {
+    return {
+      transcript: '',
+      error: 'You appear to be offline. Voice-to-text needs an internet connection.'
+    };
+  }
+
+  const token = await getAccessToken(params.accessToken);
+  if (!token || !supabaseUrl || !supabaseKey) {
+    return {
+      transcript: '',
+      error: 'Sign in with your Supabase traveler account to use voice-to-text.'
+    };
+  }
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeoutId = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, TRANSCRIBE_TIMEOUT_MS);
+
+  const onParentAbort = () => controller.abort();
+  if (params.signal) {
+    if (params.signal.aborted) {
+      window.clearTimeout(timeoutId);
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    params.signal.addEventListener('abort', onParentAbort, { once: true });
+  }
+
+  try {
+    const res = await fetch(`${supabaseUrl}/functions/v1/trip-assistant`, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        apikey: supabaseKey
+      },
+      body: JSON.stringify({
+        mode: 'transcribe',
+        audio: { data: params.clip.data, mimeType: params.clip.mimeType },
+        message: TRANSCRIBE_FALLBACK_PROMPT,
+        history: [],
+        context: {
+          cityNames: (params.cityNames ?? []).slice(0, 20)
+        }
+      })
+    });
+
+    if (res.status === 404) {
+      return {
+        transcript: '',
+        error: 'The trip-assistant Edge Function is not deployed yet.'
+      };
+    }
+
+    const json = (await res.json().catch(() => ({}))) as {
+      configured?: boolean;
+      transcript?: string;
+      reply?: string;
+      error?: string;
+    };
+
+    if (json.configured === false) {
+      return {
+        transcript: '',
+        error: json.error || 'GEMINI_API_KEY is not configured in Supabase Edge Functions.'
+      };
+    }
+
+    if (!res.ok) {
+      return {
+        transcript: '',
+        error: json.error || `Could not transcribe voice (${res.status}). Please try again.`
+      };
+    }
+
+    const raw =
+      typeof json.transcript === 'string'
+        ? json.transcript
+        : typeof json.reply === 'string'
+          ? json.reply
+          : '';
+    const transcript = sanitizeTranscriptText(raw);
+    if (!transcript) {
+      return {
+        transcript: '',
+        error: 'Didn’t catch any speech. Tap the mic and try speaking again.'
+      };
+    }
+
+    return { transcript };
+  } catch (err) {
+    if (timedOut) {
+      return {
+        transcript: '',
+        error: 'Voice-to-text timed out. Please try again.'
+      };
+    }
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    return {
+      transcript: '',
+      error: 'Could not reach voice-to-text right now. Check your connection and try again.'
     };
   } finally {
     window.clearTimeout(timeoutId);
