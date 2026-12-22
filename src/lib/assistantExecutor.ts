@@ -513,7 +513,7 @@ export async function executeAssistantAction(
 
       const patch: Partial<NewItineraryInput> = {};
       if (typeof args.title === 'string' && args.title.trim()) patch.title = args.title.trim();
-      if (typeof args.city_id === 'number') patch.city_id = args.city_id;
+      if (args.city_id === null || typeof args.city_id === 'number') patch.city_id = args.city_id;
       if (args.item_date === null || typeof args.item_date === 'string') {
         patch.item_date = args.item_date;
       }

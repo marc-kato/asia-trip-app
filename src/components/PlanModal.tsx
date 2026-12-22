@@ -1,8 +1,9 @@
-import { useRef, useState, type FormEvent } from 'react';
-import { ArrowDown, ArrowUp, Car, Clock, MapPin, Plane, Plus, Ship, Sparkles, TrainFront, Trash2, User, Users, X } from 'lucide-react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { AlertTriangle, ArrowDown, ArrowUp, Car, Clock, MapPin, Plane, Plus, Ship, Sparkles, TrainFront, Trash2, User, Users, X } from 'lucide-react';
 import type { City, ItemCategory, ItemScope, ItemStatus, ItineraryItem, ItineraryLocation, TransitMode, Traveler } from '../data/types';
 import type { NewItineraryInput } from '../lib/tripService';
 import type { PlaceResult } from '../lib/placeSearch';
+import { getPlanCityWarnings, type PlanModalInitialDraft } from '../lib/assistantCardUtils';
 import { buildLocationFields, getItemLocations } from '../lib/itineraryLocations';
 import { inferTransitMode } from '../lib/transitMode';
 import { ModalShell } from './ModalShell';
@@ -29,6 +30,7 @@ interface PlanModalProps {
   travelers: Traveler[];
   currentTravelerId: number;
   editingItem: ItineraryItem | null;
+  initialDraft?: PlanModalInitialDraft | null;
   onClose: () => void;
   onSave: (input: NewItineraryInput, editingId: number | null) => Promise<string | null>;
   onDelete?: (item: ItineraryItem) => Promise<boolean>;
@@ -41,41 +43,82 @@ export function PlanModal({
   travelers,
   currentTravelerId,
   editingItem,
+  initialDraft = null,
   onClose,
   onSave,
   onDelete
 }: PlanModalProps) {
-  const initialCityId: number | null = editingItem ? editingItem.city_id : defaultCityId;
+  const initialCityId: number | null =
+    initialDraft && initialDraft.city_id !== undefined
+      ? initialDraft.city_id
+      : editingItem
+        ? editingItem.city_id
+        : defaultCityId;
   const initialCity = initialCityId !== null ? (cities.find((c) => c.id === initialCityId) ?? null) : null;
 
+  const initialDateValue =
+    initialDraft && initialDraft.item_date !== undefined
+      ? initialDraft.item_date
+      : editingItem
+        ? editingItem.item_date
+        : defaultDate;
+
   const [cityId, setCityId] = useState<number | null>(initialCity ? initialCity.id : null);
-  const [title, setTitle] = useState(editingItem?.title ?? '');
+  const [title, setTitle] = useState(initialDraft?.title ?? editingItem?.title ?? '');
   const [isUnscheduled, setIsUnscheduled] = useState<boolean>(
-    editingItem ? editingItem.item_date === null : false
+    initialDraft && initialDraft.item_date !== undefined
+      ? initialDraft.item_date === null
+      : editingItem
+        ? editingItem.item_date === null
+        : false
   );
   const [itemDate, setItemDate] = useState(
-    editingItem?.item_date ?? defaultDate ?? initialCity?.start_date ?? cities[0]?.start_date ?? '2027-01-04'
+    initialDateValue ?? initialCity?.start_date ?? cities[0]?.start_date ?? '2027-01-04'
   );
-  const [timeLabel, setTimeLabel] = useState(editingItem?.time_label ?? '');
+  const [timeLabel, setTimeLabel] = useState(
+    initialDraft && initialDraft.time_label !== undefined
+      ? (initialDraft.time_label ?? '')
+      : (editingItem?.time_label ?? '')
+  );
   const [category, setCategory] = useState<ItemCategory>(
-    editingItem?.category ?? (initialCityId === null ? 'transit' : 'activity')
+    initialDraft?.category ?? editingItem?.category ?? (initialCityId === null ? 'transit' : 'activity')
   );
-  const [categoryTouched, setCategoryTouched] = useState(Boolean(editingItem));
+  const [categoryTouched, setCategoryTouched] = useState(
+    Boolean(editingItem || initialDraft?.category)
+  );
   const [transitMode, setTransitMode] = useState<TransitMode>(
-    editingItem?.transit_mode ?? inferTransitMode(editingItem?.title ?? '', editingItem?.notes)
+    initialDraft?.transit_mode ??
+      editingItem?.transit_mode ??
+      inferTransitMode(
+        initialDraft?.title ?? editingItem?.title ?? '',
+        initialDraft?.notes ?? editingItem?.notes
+      )
   );
-  const [transitModeTouched, setTransitModeTouched] = useState(Boolean(editingItem?.transit_mode));
-  const [status, setStatus] = useState<ItemStatus>(editingItem?.status ?? 'tentative');
-  const [statusTouched, setStatusTouched] = useState(Boolean(editingItem));
-  const [scope, setScope] = useState<ItemScope>(editingItem?.scope ?? 'all');
-  const [selectedTravelers, setSelectedTravelers] = useState<number[]>(
-    editingItem?.scope === 'individual' && editingItem.traveler_ids.length > 0
-      ? editingItem.traveler_ids
-      : [currentTravelerId]
+  const [transitModeTouched, setTransitModeTouched] = useState(
+    Boolean(editingItem?.transit_mode || initialDraft?.transit_mode)
   );
+  const [status, setStatus] = useState<ItemStatus>(
+    initialDraft?.status ?? editingItem?.status ?? 'tentative'
+  );
+  const [statusTouched, setStatusTouched] = useState(Boolean(editingItem || initialDraft?.status));
+  const [scope, setScope] = useState<ItemScope>(initialDraft?.scope ?? editingItem?.scope ?? 'all');
+  const [selectedTravelers, setSelectedTravelers] = useState<number[]>(() => {
+    if (initialDraft?.scope === 'individual' && initialDraft.traveler_ids && initialDraft.traveler_ids.length > 0) {
+      return initialDraft.traveler_ids;
+    }
+    if (editingItem?.scope === 'individual' && editingItem.traveler_ids.length > 0) {
+      return editingItem.traveler_ids;
+    }
+    return [currentTravelerId];
+  });
   const nextLocKeyRef = useRef(1);
   const [locationDrafts, setLocationDrafts] = useState<LocationDraft[]>(() => {
-    const existing = editingItem ? getItemLocations(editingItem) : [];
+    const existing =
+      initialDraft?.locations !== undefined
+        ? initialDraft.locations
+        : editingItem
+          ? getItemLocations(editingItem)
+          : [];
     if (existing.length > 0) {
       return existing.map((loc) => ({
         key: `loc-${nextLocKeyRef.current++}`,
@@ -105,12 +148,49 @@ export function PlanModal({
       }
     ];
   });
-  const [notes, setNotes] = useState(editingItem?.notes ?? '');
-  const [url, setUrl] = useState(editingItem?.url ?? '');
+  const [notes, setNotes] = useState(
+    initialDraft && initialDraft.notes !== undefined
+      ? (initialDraft.notes ?? '')
+      : (editingItem?.notes ?? '')
+  );
+  const [url, setUrl] = useState(
+    initialDraft && initialDraft.url !== undefined
+      ? (initialDraft.url ?? '')
+      : (editingItem?.url ?? '')
+  );
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const selectedCity = cityId !== null ? (cities.find((c) => c.id === cityId) ?? null) : null;
+
+  const cityWarnings = useMemo(() => {
+    const resolvedPlaces: Record<string, PlaceResult> = {};
+    const locInputs = locationDrafts
+      .filter((d) => d.name.trim().length > 0)
+      .map((d) => {
+        const cleanName = d.name.trim();
+        if (d.lat !== null && d.lng !== null) {
+          resolvedPlaces[cleanName.toLowerCase()] = {
+            id: d.key,
+            googlePlaceId: d.googlePlaceId,
+            name: cleanName,
+            address: '',
+            fullLabel: cleanName,
+            lat: d.lat,
+            lng: d.lng,
+            suggestedCategory: null
+          };
+        }
+        return { name: cleanName, ...(d.note.trim() ? { note: d.note.trim() } : {}) };
+      });
+    return getPlanCityWarnings({
+      cityId,
+      itemDate: isUnscheduled ? null : itemDate || null,
+      locations: locInputs,
+      resolvedPlaces,
+      cities
+    });
+  }, [cityId, isUnscheduled, itemDate, locationDrafts, cities]);
 
   function toggleTraveler(id: number) {
     setSelectedTravelers((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -119,7 +199,7 @@ export function PlanModal({
   function handleCityChange(nextValue: string) {
     const nextCityId = nextValue === '' ? null : Number(nextValue);
     setCityId(nextCityId);
-    if (nextCityId !== null && !editingItem && !defaultDate) {
+    if (nextCityId !== null && !editingItem && !defaultDate && !initialDraft) {
       const found = cities.find((c) => c.id === nextCityId);
       if (found) {
         setItemDate(found.start_date);
@@ -357,6 +437,43 @@ export function PlanModal({
               />
             </div>
           </div>
+
+          {cityWarnings.length > 0 && (
+            <div className="space-y-1.5">
+              {cityWarnings.map((warning) => (
+                <div
+                  key={warning.id}
+                  className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900 space-y-1.5"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                    <span className="leading-snug">{warning.message}</span>
+                  </div>
+                  {warning.suggestions.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pl-6">
+                      {warning.suggestions.map((suggestion) => (
+                        <button
+                          key={suggestion.label}
+                          type="button"
+                          onClick={() => {
+                            if (suggestion.type === 'switch_city' && suggestion.cityId !== undefined) {
+                              setCityId(suggestion.cityId);
+                            } else if (suggestion.type === 'set_date' && suggestion.date) {
+                              setIsUnscheduled(false);
+                              setItemDate(suggestion.date);
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 transition"
+                        >
+                          {suggestion.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Place & Address Search (Supports 1 or multiple pinned locations on one card) */}
           <div className="space-y-2.5">

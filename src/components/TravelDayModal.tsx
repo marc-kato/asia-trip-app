@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { CalendarDays, Car, Plane, Plus, Ship, TrainFront, Trash2, User, Users, X } from 'lucide-react';
 import { ModalShell } from './ModalShell';
 import type { City, ItemScope, ItineraryItem, TransitMode, TravelDay, Traveler } from '../data/types';
+import type { TravelDayModalInitialDraft } from '../lib/assistantCardUtils';
 import { compareItineraryItems } from '../lib/itinerarySort';
 import type { NewTravelDayInput } from '../lib/tripService';
 
@@ -14,6 +15,7 @@ interface TravelDayModalProps {
   initialDate?: string | null;
   suggestedTitle?: string;
   suggestedIcon?: TransitMode | null;
+  initialDraft?: TravelDayModalInitialDraft | null;
   items: ItineraryItem[];
   onClose: () => void;
   onSave: (input: NewTravelDayInput, editingId: number | null) => Promise<string | null>;
@@ -31,6 +33,7 @@ export function TravelDayModal({
   initialDate = null,
   suggestedTitle = '',
   suggestedIcon = null,
+  initialDraft = null,
   items,
   onClose,
   onSave,
@@ -41,20 +44,44 @@ export function TravelDayModal({
   const isEditingExisting = Boolean(editingTravelDay);
 
   const [dayDate, setDayDate] = useState(
-    editingTravelDay?.day_date ?? initialDate ?? '2027-01-03'
+    initialDraft?.day_date ?? editingTravelDay?.day_date ?? initialDate ?? '2027-01-03'
   );
-  const [timeLabel, setTimeLabel] = useState(editingTravelDay?.time_label ?? '');
-  const [title, setTitle] = useState(editingTravelDay?.title ?? suggestedTitle);
-  const [notes, setNotes] = useState(editingTravelDay?.notes ?? '');
+  const [timeLabel, setTimeLabel] = useState(
+    initialDraft && initialDraft.time_label !== undefined
+      ? (initialDraft.time_label ?? '')
+      : (editingTravelDay?.time_label ?? '')
+  );
+  const [title, setTitle] = useState(
+    initialDraft?.title ?? editingTravelDay?.title ?? suggestedTitle
+  );
+  const [notes, setNotes] = useState(
+    initialDraft && initialDraft.notes !== undefined
+      ? (initialDraft.notes ?? '')
+      : (editingTravelDay?.notes ?? '')
+  );
   const [icon, setIcon] = useState<TransitMode | null>(
-    editingTravelDay ? editingTravelDay.icon : suggestedIcon
+    initialDraft && initialDraft.icon !== undefined
+      ? initialDraft.icon
+      : editingTravelDay
+        ? editingTravelDay.icon
+        : suggestedIcon
   );
-  const [scope, setScope] = useState<ItemScope>(editingTravelDay?.scope ?? 'all');
-  const [selectedTravelers, setSelectedTravelers] = useState<number[]>(
-    editingTravelDay?.scope === 'individual' && editingTravelDay.traveler_ids.length > 0
-      ? editingTravelDay.traveler_ids
-      : [currentTravelerId]
+  const [scope, setScope] = useState<ItemScope>(
+    initialDraft?.scope ?? editingTravelDay?.scope ?? 'all'
   );
+  const [selectedTravelers, setSelectedTravelers] = useState<number[]>(() => {
+    if (
+      initialDraft?.scope === 'individual' &&
+      initialDraft.traveler_ids &&
+      initialDraft.traveler_ids.length > 0
+    ) {
+      return initialDraft.traveler_ids;
+    }
+    if (editingTravelDay?.scope === 'individual' && editingTravelDay.traveler_ids.length > 0) {
+      return editingTravelDay.traveler_ids;
+    }
+    return [currentTravelerId];
+  });
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);

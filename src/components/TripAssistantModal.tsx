@@ -10,6 +10,7 @@ import {
 } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   Calendar,
   Check,
   CheckCircle2,
@@ -35,6 +36,13 @@ import {
 import type { TripData } from '../data/fallbackSeed';
 import type { City, Traveler } from '../data/types';
 import {
+  formatIsoDateShort,
+  getActionCardCityWarnings,
+  isEditableAssistantAction,
+  rebuildActionSummary,
+  type ActionCityWarningSuggestion
+} from '../lib/assistantCardUtils';
+import {
   buildCompactTripContext,
   extractLocationInputs,
   getActionLocationInputs,
@@ -58,6 +66,7 @@ import {
   type ActiveVoiceCapture,
   type CapturedVoiceClip
 } from '../lib/voiceInput';
+import { AssistantActionEditor } from './AssistantActionEditor';
 import { ModalShell } from './ModalShell';
 
 export interface AssistantActionExecutionResult {
@@ -83,6 +92,7 @@ interface TripAssistantModalProps {
     preResolvedPlace?: PlaceResult | null,
     preResolvedPlaces?: Record<string, PlaceResult>
   ) => Promise<AssistantActionExecutionResult>;
+  onOpenFullEditor?: (messageId: string, card: ActionCardState) => void;
   onClose: () => void;
 }
 
@@ -94,13 +104,6 @@ function formatSeconds(sec: number): string {
   const m = Math.floor(sec / 60);
   const s = sec % 60;
   return `${m}:${String(s).padStart(2, '0')}`;
-}
-
-function formatIsoDateShort(iso: string): string {
-  const match = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!match) return iso;
-  const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
 function getActionIcon(tool: string) {
@@ -142,6 +145,7 @@ export function TripAssistantModal({
   messages,
   setMessages,
   onExecuteAction,
+  onOpenFullEditor,
   onClose
 }: TripAssistantModalProps) {
   const [input, setInput] = useState('');
@@ -151,11 +155,13 @@ export function TripAssistantModal({
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [readAloud, setReadAloud] = useState(false);
+  const [editingCardKeys, setEditingCardKeys] = useState<Record<string, boolean>>({});
 
   const voiceCaptureRef = useRef<ActiveVoiceCapture | null>(null);
   const voiceStartingRef = useRef(false);
   const voiceTimerRef = useRef<number | null>(null);
   const transcribeAbortRef = useRef<AbortController | null>(null);
+  const resolveSeqRef = useRef<Record<string, number>>({});
   const mountedRef = useRef(true);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
@@ -216,6 +222,24 @@ export function TripAssistantModal({
     };
   }, []);
 
+  function cardEditKey(messageId: string, actionId: string): string {
+    return `${messageId}::${actionId}`;
+  }
+
+  function setCardEditing(messageId: string, actionId: string, editing: boolean) {
+    const key = cardEditKey(messageId, actionId);
+    setEditingCardKeys((prev) => {
+      if (editing) {
+        if (prev[key]) return prev;
+        return { ...prev, [key]: true };
+      }
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }
+
   function updateActionState(
     messageId: string,
     actionId: string,
@@ -232,7 +256,54 @@ export function TripAssistantModal({
     );
   }
 
+  function resolveCardLocations(messageId: string, action: AssistantAction) {
+    if (action.tool !== 'add_plan' && action.tool !== 'update_plan') return;
+    const locInputs = getActionLocationInputs(action).filter(
+      (loc) => loc.name.trim().length >= 2
+    );
+    const seqKey = cardEditKey(messageId, action.id);
+    const seq = (resolveSeqRef.current[seqKey] ?? 0) + 1;
+    resolveSeqRef.current[seqKey] = seq;
+
+    if (locInputs.length === 0) return;
+
+    const existingItem =
+      action.tool === 'update_plan' && typeof action.args.item_id === 'number'
+        ? tripData.itineraryItems.find((it) => it.id === action.args.item_id)
+        : null;
+    const targetCityId =
+      action.args.city_id === null
+        ? null
+        : typeof action.args.city_id === 'number'
+          ? action.args.city_id
+          : (existingItem ? existingItem.city_id : activeCity.id);
+    const targetCity =
+      targetCityId !== null
+        ? (tripData.cities.find((c) => c.id === targetCityId) ?? activeCity)
+        : null;
+
+    for (const locInput of locInputs) {
+      const key = locInput.name.trim().toLowerCase();
+      void resolveLocationForAssistant(locInput.name, targetCity, tripData).then(
+        ({ matchedPlace }) => {
+          if (!mountedRef.current || resolveSeqRef.current[seqKey] !== seq) return;
+          if (matchedPlace) {
+            updateActionState(messageId, action.id, (prev) => ({
+              ...prev,
+              ...(locInputs.length === 1 ? { resolvedPlace: matchedPlace } : {}),
+              resolvedPlaces: {
+                ...(prev.resolvedPlaces ?? {}),
+                [key]: matchedPlace
+              }
+            }));
+          }
+        }
+      );
+    }
+  }
+
   async function runActionCard(messageId: string, card: ActionCardState) {
+    setCardEditing(messageId, card.action.id, false);
     updateActionState(messageId, card.action.id, (prev) => ({
       ...prev,
       status: 'applying',
@@ -262,6 +333,62 @@ export function TripAssistantModal({
     }));
   }
 
+  function handleApplyCardEdit(
+    messageId: string,
+    card: ActionCardState,
+    nextAction: AssistantAction,
+    resetResolved: boolean,
+    confirmImmediately: boolean
+  ) {
+    const nextCard: ActionCardState = {
+      ...card,
+      action: nextAction,
+      status: 'pending',
+      errorMessage: undefined,
+      ...(resetResolved ? { resolvedPlace: null, resolvedPlaces: undefined } : {})
+    };
+
+    setCardEditing(messageId, card.action.id, false);
+    updateActionState(messageId, card.action.id, () => nextCard);
+
+    if (confirmImmediately) {
+      void runActionCard(messageId, nextCard);
+    } else if (resetResolved) {
+      resolveCardLocations(messageId, nextAction);
+    }
+  }
+
+  function handlePreviewWarningSuggestion(
+    messageId: string,
+    card: ActionCardState,
+    suggestion: ActionCityWarningSuggestion
+  ) {
+    const nextArgs: Record<string, unknown> = { ...card.action.args };
+    let resetResolved = false;
+
+    if (suggestion.type === 'switch_city' && suggestion.cityId !== undefined) {
+      nextArgs.city_id = suggestion.cityId;
+      resetResolved = true;
+    } else if (suggestion.type === 'set_date' && suggestion.date) {
+      nextArgs.item_date = suggestion.date;
+    } else {
+      return;
+    }
+
+    const nextAction: AssistantAction = { ...card.action, args: nextArgs };
+    nextAction.summary = rebuildActionSummary(nextAction, tripData);
+
+    updateActionState(messageId, card.action.id, (prev) => ({
+      ...prev,
+      action: nextAction,
+      ...(resetResolved ? { resolvedPlace: null, resolvedPlaces: undefined } : {})
+    }));
+
+    if (resetResolved) {
+      resolveCardLocations(messageId, nextAction);
+    }
+  }
+
   async function handleUndoAction(messageId: string, card: ActionCardState) {
     if (!card.undoFn) return;
     updateActionState(messageId, card.action.id, (prev) => ({
@@ -288,6 +415,7 @@ export function TripAssistantModal({
   }
 
   function handleCancelAction(messageId: string, actionId: string) {
+    setCardEditing(messageId, actionId, false);
     updateActionState(messageId, actionId, (prev) => ({
       ...prev,
       status: 'cancelled'
@@ -421,38 +549,7 @@ export function TripAssistantModal({
         if (card.action.tier === 'auto') {
           await runActionCard(assistantMsgId, card);
         } else if (card.action.tool === 'add_plan' || card.action.tool === 'update_plan') {
-          const locInputs = getActionLocationInputs(card.action).filter(
-            (loc) => loc.name.trim().length >= 2
-          );
-          if (locInputs.length > 0) {
-            const existingItem =
-              card.action.tool === 'update_plan' && typeof card.action.args.item_id === 'number'
-                ? tripData.itineraryItems.find((it) => it.id === card.action.args.item_id)
-                : null;
-            const targetCityId =
-              typeof card.action.args.city_id === 'number'
-                ? card.action.args.city_id
-                : (existingItem?.city_id ?? activeCity.id);
-            const targetCity = tripData.cities.find((c) => c.id === targetCityId) ?? activeCity;
-
-            for (const locInput of locInputs) {
-              const key = locInput.name.trim().toLowerCase();
-              void resolveLocationForAssistant(locInput.name, targetCity, tripData).then(
-                ({ matchedPlace }) => {
-                  if (matchedPlace) {
-                    updateActionState(assistantMsgId, card.action.id, (prev) => ({
-                      ...prev,
-                      ...(locInputs.length === 1 ? { resolvedPlace: matchedPlace } : {}),
-                      resolvedPlaces: {
-                        ...(prev.resolvedPlaces ?? {}),
-                        [key]: matchedPlace
-                      }
-                    }));
-                  }
-                }
-              );
-            }
-          }
+          resolveCardLocations(assistantMsgId, card.action);
         }
       }
     } catch (err) {
@@ -573,11 +670,23 @@ export function TripAssistantModal({
           ? tripData.itineraryItems.find((it) => it.id === args.item_id)
           : null;
       const cityId =
-        typeof args.city_id === 'number'
-          ? args.city_id
-          : existingItem?.city_id ?? null;
-      const cityName = cityId !== null ? tripData.cities.find((c) => c.id === cityId)?.name : null;
-      const dateStr = typeof args.item_date === 'string' ? formatIsoDateShort(args.item_date) : null;
+        args.city_id === null
+          ? null
+          : typeof args.city_id === 'number'
+            ? args.city_id
+            : existingItem?.city_id ?? null;
+      const cityName =
+        cityId !== null
+          ? (tripData.cities.find((c) => c.id === cityId)?.name ?? null)
+          : args.city_id === null
+            ? 'Trip-wide'
+            : null;
+      const dateStr =
+        args.item_date === null
+          ? 'Anytime'
+          : typeof args.item_date === 'string'
+            ? formatIsoDateShort(args.item_date)
+            : null;
       const timeStr = typeof args.time_label === 'string' ? args.time_label : null;
       const categoryStr = typeof args.category === 'string' ? args.category : null;
       const statusStr = typeof args.status === 'string' ? args.status : null;
@@ -826,6 +935,7 @@ export function TripAssistantModal({
                 cancelActiveVoice();
                 stopAssistantSpeech();
                 setMessages([]);
+                setEditingCardKeys({});
                 setVoiceError(null);
               }}
               aria-label="Clear conversation"
@@ -872,7 +982,7 @@ export function TripAssistantModal({
                 {canUseVoiceToText
                   ? 'Tap the mic for voice-to-text or type below. '
                   : 'Type your question or request below. '}
-                Personal toggles (RSVPs, checklists, shopping, check-ins) apply right away with Undo; shared plan edits always ask you to confirm first.
+                Personal toggles (RSVPs, checklists, shopping, check-ins) apply right away with Undo; shared plan edits always ask you to confirm first, and you can edit any detail before saving.
               </p>
             </div>
 
@@ -924,6 +1034,16 @@ export function TripAssistantModal({
                       card.action.tool === 'delete_shopping_item';
                     const isPendingConfirm =
                       card.action.tier === 'confirm' && card.status === 'pending';
+                    const isEditableCard =
+                      card.action.tier === 'confirm' &&
+                      (card.status === 'pending' || card.status === 'error') &&
+                      isEditableAssistantAction(card.action);
+                    const isEditing =
+                      isEditableCard && Boolean(editingCardKeys[cardEditKey(msg.id, card.action.id)]);
+                    const previewWarnings =
+                      isPendingConfirm && !isEditing
+                        ? getActionCardCityWarnings(card, tripData)
+                        : [];
 
                     return (
                       <div
@@ -931,11 +1051,13 @@ export function TripAssistantModal({
                         className={`rounded-2xl border p-3 space-y-2.5 bg-white shadow-2xs ${
                           isDelete && card.status === 'pending'
                             ? 'border-red-200 bg-red-50/40'
-                            : card.status === 'applied'
-                              ? 'border-emerald-200'
-                              : card.status === 'error'
-                                ? 'border-red-200'
-                                : 'border-slate-200'
+                            : isEditing
+                              ? 'border-teal-300 ring-1 ring-teal-100'
+                              : card.status === 'applied'
+                                ? 'border-emerald-200'
+                                : card.status === 'error'
+                                  ? 'border-red-200'
+                                  : 'border-slate-200'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -964,6 +1086,11 @@ export function TripAssistantModal({
                           </div>
 
                           {/* Status pill */}
+                          {isEditing && (
+                            <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 text-[10px] font-semibold shrink-0">
+                              Editing
+                            </span>
+                          )}
                           {card.status === 'applying' && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-semibold shrink-0">
                               <Loader2 className="w-3 h-3 animate-spin" />
@@ -988,66 +1115,148 @@ export function TripAssistantModal({
                           )}
                         </div>
 
-                        {renderActionPreviewDetails(card)}
+                        {isEditing ? (
+                          <AssistantActionEditor
+                            card={card}
+                            tripData={tripData}
+                            activeCity={activeCity}
+                            onSaveOnly={(nextAction, resetResolved) =>
+                              handleApplyCardEdit(msg.id, card, nextAction, resetResolved, false)
+                            }
+                            onSaveAndConfirm={(nextAction, resetResolved) =>
+                              handleApplyCardEdit(msg.id, card, nextAction, resetResolved, true)
+                            }
+                            onCancelEdit={() => setCardEditing(msg.id, card.action.id, false)}
+                            onOpenFullEditor={
+                              onOpenFullEditor
+                                ? (draftCard) => {
+                                    setCardEditing(msg.id, card.action.id, false);
+                                    updateActionState(msg.id, card.action.id, () => draftCard);
+                                    onOpenFullEditor(msg.id, draftCard);
+                                  }
+                                : undefined
+                            }
+                          />
+                        ) : (
+                          <>
+                            {renderActionPreviewDetails(card)}
 
-                        {card.errorMessage && (
-                          <div className="rounded-xl bg-red-50 border border-red-200 px-2.5 py-1.5 text-[11px] text-red-700 flex items-start gap-1.5">
-                            <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                            <span>{card.errorMessage}</span>
-                          </div>
-                        )}
+                            {previewWarnings.length > 0 && (
+                              <div className="space-y-1.5">
+                                {previewWarnings.map((warning) => (
+                                  <div
+                                    key={warning.id}
+                                    className="rounded-xl bg-amber-50 border border-amber-200 px-2.5 py-2 text-[11px] text-amber-900 space-y-1.5"
+                                  >
+                                    <div className="flex items-start gap-1.5">
+                                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
+                                      <span className="leading-snug">{warning.message}</span>
+                                    </div>
+                                    {warning.suggestions.length > 0 && (
+                                      <div className="flex flex-wrap gap-1.5 pl-5">
+                                        {warning.suggestions.map((suggestion) => (
+                                          <button
+                                            key={suggestion.label}
+                                            type="button"
+                                            onClick={() =>
+                                              handlePreviewWarningSuggestion(
+                                                msg.id,
+                                                card,
+                                                suggestion
+                                              )
+                                            }
+                                            className="px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-[10px] font-semibold text-amber-900 hover:bg-amber-100 transition"
+                                          >
+                                            {suggestion.label}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
 
-                        {isPendingConfirm && (
-                          <div className="flex items-center gap-2 pt-0.5">
-                            <button
-                              type="button"
-                              onClick={() => void runActionCard(msg.id, card)}
-                              className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold text-white transition inline-flex items-center justify-center gap-1.5 ${
-                                isDelete
-                                  ? 'bg-red-600 hover:bg-red-700'
-                                  : 'bg-teal-700 hover:bg-teal-800'
-                              }`}
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                              {isDelete ? 'Confirm Delete' : 'Confirm'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleCancelAction(msg.id, card.action.id)}
-                              className="py-2 px-3 rounded-xl text-xs font-semibold border border-slate-200 text-slate-600 hover:bg-slate-50 transition"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        )}
+                            {card.errorMessage && (
+                              <div className="rounded-xl bg-red-50 border border-red-200 px-2.5 py-1.5 text-[11px] text-red-700 flex items-start gap-1.5">
+                                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                                <span>{card.errorMessage}</span>
+                              </div>
+                            )}
 
-                        {card.status === 'applying' && (
-                          <div
-                            role="status"
-                            className="flex items-center gap-1.5 rounded-xl bg-slate-50 border border-slate-200 px-2.5 py-2 text-[11px] text-slate-600 font-medium"
-                          >
-                            <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700 shrink-0" />
-                            <span>Applying update…</span>
-                          </div>
-                        )}
+                            {isPendingConfirm && (
+                              <div className="flex items-center gap-2 pt-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void runActionCard(msg.id, card)}
+                                  className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold text-white transition inline-flex items-center justify-center gap-1.5 ${
+                                    isDelete
+                                      ? 'bg-red-600 hover:bg-red-700'
+                                      : 'bg-teal-700 hover:bg-teal-800'
+                                  }`}
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                  {isDelete ? 'Confirm Delete' : 'Confirm'}
+                                </button>
+                                {isEditableCard && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setCardEditing(msg.id, card.action.id, true)}
+                                    className="py-2 px-3 rounded-xl text-xs font-semibold border border-slate-200 text-slate-700 hover:border-teal-500 hover:text-teal-700 hover:bg-teal-50/50 transition inline-flex items-center gap-1"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                    Edit
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleCancelAction(msg.id, card.action.id)}
+                                  className="py-2 px-3 rounded-xl text-xs font-semibold border border-slate-200 text-slate-600 hover:bg-slate-50 transition"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            )}
 
-                        {card.status === 'error' && card.action.tier === 'confirm' && (
-                          <div className="flex items-center gap-2 pt-0.5">
-                            <button
-                              type="button"
-                              onClick={() => void runActionCard(msg.id, card)}
-                              className="py-1.5 px-3 rounded-xl text-xs font-semibold bg-teal-700 text-white hover:bg-teal-800 transition"
-                            >
-                              Retry
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleCancelAction(msg.id, card.action.id)}
-                              className="py-1.5 px-3 rounded-xl text-xs font-semibold border border-slate-200 text-slate-600 hover:bg-slate-50 transition"
-                            >
-                              Dismiss
-                            </button>
-                          </div>
+                            {card.status === 'applying' && (
+                              <div
+                                role="status"
+                                className="flex items-center gap-1.5 rounded-xl bg-slate-50 border border-slate-200 px-2.5 py-2 text-[11px] text-slate-600 font-medium"
+                              >
+                                <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700 shrink-0" />
+                                <span>Applying update…</span>
+                              </div>
+                            )}
+
+                            {card.status === 'error' && card.action.tier === 'confirm' && (
+                              <div className="flex items-center gap-2 pt-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void runActionCard(msg.id, card)}
+                                  className="py-1.5 px-3 rounded-xl text-xs font-semibold bg-teal-700 text-white hover:bg-teal-800 transition"
+                                >
+                                  Retry
+                                </button>
+                                {isEditableCard && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setCardEditing(msg.id, card.action.id, true)}
+                                    className="py-1.5 px-3 rounded-xl text-xs font-semibold border border-slate-200 text-slate-700 hover:border-teal-500 hover:text-teal-700 transition inline-flex items-center gap-1"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                    Edit
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleCancelAction(msg.id, card.action.id)}
+                                  className="py-1.5 px-3 rounded-xl text-xs font-semibold border border-slate-200 text-slate-600 hover:bg-slate-50 transition"
+                                >
+                                  Dismiss
+                                </button>
+                              </div>
+                            )}
+                          </>
                         )}
 
                         {card.status === 'applied' && (
