@@ -80,11 +80,20 @@ interface GeminiPart {
   functionCall?: { name?: string; args?: Record<string, unknown> };
 }
 
+interface GeminiUsageMetadata {
+  promptTokenCount?: number;
+  cachedContentTokenCount?: number;
+  candidatesTokenCount?: number;
+  thoughtsTokenCount?: number;
+  totalTokenCount?: number;
+}
+
 interface GeminiResponse {
   candidates?: Array<{
     content?: { parts?: GeminiPart[] };
     finishReason?: string;
   }>;
+  usageMetadata?: GeminiUsageMetadata;
   error?: { message?: string; status?: string; code?: number };
 }
 
@@ -1390,8 +1399,13 @@ Deno.serve(async (req) => {
           error: rawErrMsg.slice(0, 160)
         });
 
-        // Immediately fail on auth or bad-request errors (fallback models won't fix these)
-        if (res.status === 400 || res.status === 401 || res.status === 403) {
+        // Immediately fail on auth, billing, or bad-request errors (fallback models won't fix these)
+        if (
+          res.status === 400 ||
+          res.status === 401 ||
+          res.status === 402 ||
+          res.status === 403
+        ) {
           break;
         }
         // Retry next fallback model on 503 (overloaded), 504, 429 (quota/RPM), or 404 (model unavailable)
@@ -1413,18 +1427,34 @@ Deno.serve(async (req) => {
     if (!geminiJson) {
       const shortReason = lastErrMsg ? ` (${lastErrMsg.slice(0, 140)})` : '';
       const userMessage =
-        lastStatus === 429
-          ? 'Gemini rate limit reached across available models right now. Please wait a few seconds and try again.'
-          : lastStatus === 401 || lastStatus === 403
-            ? `Gemini API key was rejected${shortReason}. Check GEMINI_API_KEY in Supabase secrets.`
-            : lastStatus === 404
-              ? `Gemini model "${geminiModel}" was not found${shortReason}. Check GEMINI_MODEL in Supabase secrets.`
-              : lastStatus === 503
-                ? 'All Gemini models are temporarily overloaded right now (free-tier capacity spike). Please try again in a few seconds.'
-                : lastTimedOut
-                  ? 'Gemini took too long to respond across fallback models. Please try again in a moment.'
-                  : `Gemini returned an error (HTTP ${lastStatus})${shortReason}.`;
+        lastStatus === 402
+          ? 'Gemini API billing balance or monthly spend cap was reached. Check your Google AI Studio Billing & Spend settings.'
+          : lastStatus === 429
+            ? 'Gemini rate limit reached across available models right now. Please wait a few seconds and try again.'
+            : lastStatus === 401 || lastStatus === 403
+              ? `Gemini API key was rejected${shortReason}. Check GEMINI_API_KEY in Supabase secrets.`
+              : lastStatus === 404
+                ? `Gemini model "${geminiModel}" was not found${shortReason}. Check GEMINI_MODEL in Supabase secrets.`
+                : lastStatus === 503
+                  ? 'Gemini is temporarily overloaded right now. Please try again in a few seconds.'
+                  : lastTimedOut
+                    ? 'Gemini took too long to respond across fallback models. Please try again in a moment.'
+                    : `Gemini returned an error (HTTP ${lastStatus})${shortReason}.`;
       return jsonResponse({ error: userMessage }, lastTimedOut ? 504 : 502, origin);
+    }
+
+    if (geminiJson.usageMetadata) {
+      const u = geminiJson.usageMetadata;
+      console.info('trip-assistant: Gemini usage', {
+        model: resolvedModel,
+        travelerId: traveler.id,
+        promptTokens: u.promptTokenCount ?? 0,
+        cachedTokens: u.cachedContentTokenCount ?? 0,
+        outputTokens: u.candidatesTokenCount ?? 0,
+        thoughtTokens: u.thoughtsTokenCount ?? 0,
+        totalTokens: u.totalTokenCount ?? 0,
+        elapsedMs: Date.now() - startedAt
+      });
     }
 
     const parts = geminiJson.candidates?.[0]?.content?.parts ?? [];
