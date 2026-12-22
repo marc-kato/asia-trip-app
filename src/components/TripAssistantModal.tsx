@@ -138,6 +138,7 @@ export function TripAssistantModal({
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [isVoiceStarting, setIsVoiceStarting] = useState(false);
   const [interimTranscript, setInterimTranscript] = useState('');
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [readAloud, setReadAloud] = useState(false);
@@ -288,6 +289,7 @@ export function TripAssistantModal({
       setInput(voiceBaseInputRef.current);
     }
     setIsListening(false);
+    setIsVoiceStarting(false);
     setInterimTranscript('');
     voiceFinalRef.current = '';
     voiceInterimRef.current = '';
@@ -300,6 +302,7 @@ export function TripAssistantModal({
     voiceSessionRef.current = null;
     active?.stop();
     setIsListening(false);
+    setIsVoiceStarting(false);
     setInterimTranscript('');
     setInput(committed);
     voiceFinalRef.current = '';
@@ -466,8 +469,13 @@ export function TripAssistantModal({
 
     try {
       const session = startVoiceToText({
+        onStart: () => {
+          if (voiceSessionRef.current !== session) return;
+          setIsVoiceStarting(false);
+        },
         onResult: ({ finalText, interimText }) => {
           if (voiceSessionRef.current !== session) return;
+          setIsVoiceStarting(false);
           voiceFinalRef.current = finalText;
           voiceInterimRef.current = interimText;
           setInput(joinTranscriptParts(voiceBaseInputRef.current, finalText));
@@ -484,14 +492,18 @@ export function TripAssistantModal({
           setInput(joinTranscriptParts(voiceBaseInputRef.current, spoken));
           setInterimTranscript('');
           setIsListening(false);
+          setIsVoiceStarting(false);
           voiceFinalRef.current = '';
           voiceInterimRef.current = '';
         }
       });
 
       voiceSessionRef.current = session;
+      setIsVoiceStarting(true);
       setIsListening(true);
     } catch (err) {
+      setIsListening(false);
+      setIsVoiceStarting(false);
       setVoiceError(err instanceof Error ? err.message : 'Could not start voice-to-text.');
     }
   }
@@ -1074,17 +1086,17 @@ export function TripAssistantModal({
       {/* Input & Voice-to-Text Composer */}
       <div className="px-3 py-2.5 border-t border-slate-200 bg-white shrink-0">
         {isListening && (
-          <div className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-red-50 border border-red-200 px-3 py-1.5">
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-teal-50 border border-teal-200 px-3 py-1.5">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="w-2 h-2 rounded-full bg-red-600 animate-pulse shrink-0" />
-              <span className="text-[11px] font-semibold text-red-800 truncate">
-                Listening… speak now
+              <span className="w-2 h-2 rounded-full bg-teal-600 animate-pulse shrink-0" />
+              <span className="text-[11px] font-semibold text-teal-900 truncate">
+                {isVoiceStarting ? 'Starting mic…' : 'Listening… speak now'}
               </span>
             </div>
             <button
               type="button"
               onClick={handleCancelVoiceInput}
-              className="text-[11px] font-semibold text-red-700 hover:text-red-900 px-1.5 py-0.5 rounded-lg hover:bg-red-100 transition shrink-0"
+              className="text-[11px] font-semibold text-teal-700 hover:text-teal-900 px-1.5 py-0.5 rounded-lg hover:bg-teal-100 transition shrink-0"
             >
               Cancel
             </button>
@@ -1101,7 +1113,7 @@ export function TripAssistantModal({
               title={isListening ? 'Stop listening' : 'Voice to text'}
               className={`w-10 h-10 rounded-2xl border flex items-center justify-center shrink-0 transition disabled:opacity-45 ${
                 isListening
-                  ? 'border-red-600 bg-red-600 text-white hover:bg-red-700 shadow-xs'
+                  ? 'border-teal-700 bg-teal-700 text-white hover:bg-teal-800 ring-2 ring-teal-200 shadow-xs'
                   : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-teal-600 hover:text-teal-700 hover:bg-teal-50'
               }`}
             >
@@ -1117,6 +1129,9 @@ export function TripAssistantModal({
               if (isListening) {
                 abortVoiceInput();
               }
+              if (voiceError) {
+                setVoiceError(null);
+              }
               setInput(e.target.value);
             }}
             onKeyDown={handleTextareaKeyDown}
@@ -1130,14 +1145,16 @@ export function TripAssistantModal({
               !isOnline
                 ? 'Offline — connect to chat'
                 : isListening
-                  ? 'Listening…'
+                  ? isVoiceStarting
+                    ? 'Starting mic…'
+                    : 'Listening…'
                   : canUseVoiceToText
                     ? 'Ask or tap mic to dictate…'
                     : 'Ask about the trip…'
             }
             className={`flex-1 w-full min-w-0 min-h-10 max-h-28 resize-none overflow-hidden px-3.5 py-[9px] rounded-2xl border text-base leading-5 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white transition disabled:opacity-50 ${
               isListening
-                ? 'border-red-300 bg-red-50/40 focus:border-red-500'
+                ? 'border-teal-400 bg-teal-50/30 focus:border-teal-600'
                 : 'border-slate-200 bg-slate-50 focus:border-teal-600'
             }`}
           />
