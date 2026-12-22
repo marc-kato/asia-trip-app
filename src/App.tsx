@@ -22,17 +22,7 @@ import { clearOfflineData, loadPendingMutations } from './lib/offlineStore';
 import { applyTheme, getSavedTheme, type ThemeId } from './lib/theme';
 import { formatReminderTime, getActionableDocReminders } from './lib/docReminders';
 import { executeAssistantAction } from './lib/assistantExecutor';
-import {
-  buildPlanModalDraftFromCard,
-  buildTravelDayModalDraftFromCard,
-  type PlanModalInitialDraft,
-  type TravelDayModalInitialDraft
-} from './lib/assistantCardUtils';
-import type {
-  ActionCardState,
-  AssistantAction,
-  AssistantChatMessage
-} from './lib/assistantService';
+import type { AssistantAction, AssistantChatMessage } from './lib/assistantService';
 import type { PlaceResult } from './lib/placeSearch';
 import {
   addCity,
@@ -71,7 +61,7 @@ import {
   type UpsertCheckInInput
 } from './lib/tripService';
 import type { DayEntrySortUpdate } from './lib/itinerarySort';
-import { buildLocationFields, getItemLocations, getLocationPinKey } from './lib/itineraryLocations';
+import { getItemLocations, getLocationPinKey } from './lib/itineraryLocations';
 import type { TripData } from './data/fallbackSeed';
 import type { City, DocItem, Flight, ItineraryItem, Stay, TransitMode, TravelDay, TravelerRole } from './data/types';
 import { AuthGate } from './components/AuthGate';
@@ -166,7 +156,6 @@ export default function App() {
   const [editingItem, setEditingItem] = useState<ItineraryItem | null>(null);
   const [planDefaultCityId, setPlanDefaultCityId] = useState<number | null>(null);
   const [planDefaultDate, setPlanDefaultDate] = useState<string | null>(null);
-  const [planInitialDraft, setPlanInitialDraft] = useState<PlanModalInitialDraft | null>(null);
   const [movingLocationTarget, setMovingLocationTarget] = useState<{
     itemId: number;
     locationIndex: number;
@@ -178,18 +167,14 @@ export default function App() {
   const [travelDayInitialDate, setTravelDayInitialDate] = useState<string | null>(null);
   const [travelDaySuggestedTitle, setTravelDaySuggestedTitle] = useState('');
   const [travelDaySuggestedIcon, setTravelDaySuggestedIcon] = useState<TransitMode | null>(null);
-  const [travelDayInitialDraft, setTravelDayInitialDraft] =
-    useState<TravelDayModalInitialDraft | null>(null);
   const [showAllSideCities, setShowAllSideCities] = useState(false);
   const [dismissedReminderKey, setDismissedReminderKey] = useState<string | null>(null);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantMessages, setAssistantMessages] = useState<AssistantChatMessage[]>([]);
-  const [pendingAssistantModalTarget, setPendingAssistantModalTarget] = useState<{
-    messageId: string;
-    actionId: string;
-    kind: 'plan' | 'travel_day';
-  } | null>(null);
+  const [returnToAssistantAfterModal, setReturnToAssistantAfterModal] = useState<
+    'plan' | 'travel_day' | null
+  >(null);
   const [themeId, setThemeId] = useState<ThemeId>(() => getSavedTheme());
   const lastAutoSyncRef = useRef<number>(0);
   const appUpdate = useAppUpdate();
@@ -487,158 +472,17 @@ export default function App() {
   async function handleSavePlan(input: NewItineraryInput, editId: number | null): Promise<string | null> {
     const latest = tripDataRef.current;
     if (!latest) return 'Trip data not loaded.';
-
-    const assistantTarget =
-      pendingAssistantModalTarget?.kind === 'plan' ? pendingAssistantModalTarget : null;
-
     if (editId !== null) {
-      const prevExisting = latest.itineraryItems.find((it) => it.id === editId) ?? null;
-      const prevLocations = prevExisting ? getItemLocations(prevExisting).map((l) => ({ ...l })) : [];
       const { nextData, error } = await updateItineraryItem(editId, input, latest, useRemote);
       if (error) return error;
       commitTripData(nextData);
       void syncPendingCount();
-
-      if (assistantTarget) {
-        const detailText = `Updated "${input.title}".`;
-        showSuccessNotice(detailText);
-        setAssistantMessages((prev) =>
-          prev.map((m) => {
-            if (m.id !== assistantTarget.messageId || !m.actions) return m;
-            return {
-              ...m,
-              actions: m.actions.map((card) => {
-                if (card.action.id !== assistantTarget.actionId) return card;
-                return {
-                  ...card,
-                  status: 'applied',
-                  errorMessage: undefined,
-                  detailText,
-                  action: {
-                    ...card.action,
-                    summary: `Update "${input.title}"`,
-                    args: {
-                      ...card.action.args,
-                      title: input.title,
-                      city_id: input.city_id,
-                      item_date: input.item_date,
-                      time_label: input.time_label,
-                      category: input.category,
-                      status: input.status,
-                      notes: input.notes
-                    }
-                  },
-                  undoLabel: prevExisting ? 'Undo' : undefined,
-                  undoFn: prevExisting
-                    ? async () => {
-                        const cur = tripDataRef.current;
-                        if (!cur) return 'Trip data unavailable.';
-                        const restoreLocs = buildLocationFields(prevLocations);
-                        const res = await updateItineraryItem(
-                          prevExisting.id,
-                          {
-                            city_id: prevExisting.city_id,
-                            item_date: prevExisting.item_date,
-                            time_label: prevExisting.time_label,
-                            title: prevExisting.title,
-                            category: prevExisting.category,
-                            transit_mode: prevExisting.transit_mode ?? null,
-                            status: prevExisting.status,
-                            scope: prevExisting.scope,
-                            traveler_ids: prevExisting.traveler_ids,
-                            location_name: restoreLocs.location_name,
-                            lat: restoreLocs.lat,
-                            lng: restoreLocs.lng,
-                            locations: restoreLocs.locations,
-                            notes: prevExisting.notes,
-                            url: prevExisting.url
-                          },
-                          cur,
-                          useRemote
-                        );
-                        if (res.error) return res.error;
-                        commitTripData(res.nextData);
-                        void syncPendingCount();
-                        return null;
-                      }
-                    : undefined
-                };
-              })
-            };
-          })
-        );
-      }
       return null;
     }
-
-    const prevIds = new Set(latest.itineraryItems.map((it) => it.id));
     const { nextData, error } = await addItineraryItem(input, latest, useRemote);
     if (error) return error;
     commitTripData(nextData);
     void syncPendingCount();
-
-    if (assistantTarget) {
-      const created = nextData.itineraryItems.find((it) => !prevIds.has(it.id)) ?? null;
-      const savedLocs = input.locations ?? [];
-      const detailText =
-        savedLocs.length > 1
-          ? `Added "${input.title}" with ${savedLocs.length} locations.`
-          : `Added "${input.title}" to itinerary.`;
-      showSuccessNotice(detailText);
-      setAssistantMessages((prev) =>
-        prev.map((m) => {
-          if (m.id !== assistantTarget.messageId || !m.actions) return m;
-          return {
-            ...m,
-            actions: m.actions.map((card) => {
-              if (card.action.id !== assistantTarget.actionId) return card;
-              return {
-                ...card,
-                status: 'applied',
-                errorMessage: undefined,
-                detailText,
-                action: {
-                  ...card.action,
-                  summary:
-                    savedLocs.length > 1
-                      ? `Add "${input.title}" (${savedLocs.length} locations)`
-                      : `Add "${input.title}"`,
-                  args: {
-                    ...card.action.args,
-                    title: input.title,
-                    city_id: input.city_id,
-                    item_date: input.item_date,
-                    time_label: input.time_label,
-                    category: input.category,
-                    status: input.status,
-                    notes: input.notes,
-                    ...(savedLocs.length > 0
-                      ? {
-                          locations: savedLocs.map((l) =>
-                            l.note ? { name: l.name, note: l.note } : { name: l.name }
-                          )
-                        }
-                      : {})
-                  }
-                },
-                undoLabel: created ? 'Undo' : undefined,
-                undoFn: created
-                  ? async () => {
-                      const cur = tripDataRef.current;
-                      if (!cur) return 'Trip data unavailable.';
-                      const res = await deleteItineraryItem(created.id, cur, useRemote);
-                      if (res.error) return res.error;
-                      commitTripData(res.nextData);
-                      void syncPendingCount();
-                      return null;
-                    }
-                  : undefined
-              };
-            })
-          };
-        })
-      );
-    }
     return null;
   }
 
@@ -878,51 +722,9 @@ export default function App() {
   ): Promise<string | null> {
     const latest = tripDataRef.current;
     if (!latest) return 'Trip data not loaded.';
-    const assistantTarget =
-      pendingAssistantModalTarget?.kind === 'travel_day' ? pendingAssistantModalTarget : null;
     const { nextData, error } = await saveTravelDay(input, editingId, latest, useRemote);
     if (error) return error;
     commitTripData(nextData);
-
-    if (assistantTarget) {
-      const detailText = editingId
-        ? `Updated travel day "${input.title}".`
-        : `Added travel day "${input.title}".`;
-      showSuccessNotice(detailText);
-      setAssistantMessages((prev) =>
-        prev.map((m) => {
-          if (m.id !== assistantTarget.messageId || !m.actions) return m;
-          return {
-            ...m,
-            actions: m.actions.map((card) => {
-              if (card.action.id !== assistantTarget.actionId) return card;
-              return {
-                ...card,
-                status: 'applied',
-                errorMessage: undefined,
-                detailText,
-                action: {
-                  ...card.action,
-                  summary: editingId
-                    ? `Update travel day "${input.title}"`
-                    : `Add travel day "${input.title}"`,
-                  args: {
-                    ...card.action.args,
-                    day_date: input.day_date,
-                    time_label: input.time_label,
-                    title: input.title,
-                    notes: input.notes,
-                    icon: input.icon,
-                    scope: input.scope,
-                    traveler_ids: input.traveler_ids
-                  }
-                }
-              };
-            })
-          };
-        })
-      );
-    }
     return null;
   }
 
@@ -940,7 +742,6 @@ export default function App() {
     setTravelDayInitialDate(req.dateIso);
     setTravelDaySuggestedTitle(req.suggestedTitle);
     setTravelDaySuggestedIcon(req.suggestedIcon);
-    setTravelDayInitialDraft(null);
     setTravelDayModalOpen(true);
   }
 
@@ -1031,41 +832,35 @@ export default function App() {
     );
   }
 
-  function handleOpenAssistantFullEditor(messageId: string, card: ActionCardState) {
+  function handleEditSavedAssistantItem(itemId: number) {
     const latest = tripDataRef.current;
-    if (!latest || !currentTraveler) return;
-
-    if (card.action.tool === 'add_plan' || card.action.tool === 'update_plan') {
-      const draft = buildPlanModalDraftFromCard(card, latest, activeCity, currentTraveler.id);
-      if (!draft) {
-        showErrorNotice('Could not open that plan in the editor.');
-        return;
-      }
-      setPendingAssistantModalTarget({ messageId, actionId: card.action.id, kind: 'plan' });
-      setAssistantOpen(false);
-      setEditingItem(draft.editingItem);
-      setPlanDefaultCityId(draft.initialDraft.city_id ?? null);
-      setPlanDefaultDate(draft.initialDraft.item_date ?? null);
-      setPlanInitialDraft(draft.initialDraft);
-      setPlanModalOpen(true);
+    const item = latest?.itineraryItems.find((it) => it.id === itemId) ?? null;
+    if (!item) {
+      showErrorNotice('That plan no longer exists.');
       return;
     }
+    setReturnToAssistantAfterModal('plan');
+    setAssistantOpen(false);
+    setEditingItem(item);
+    setPlanDefaultCityId(item.city_id);
+    setPlanDefaultDate(item.item_date);
+    setPlanModalOpen(true);
+  }
 
-    if (card.action.tool === 'save_travel_day') {
-      const draft = buildTravelDayModalDraftFromCard(card, latest);
-      if (!draft) {
-        showErrorNotice('Could not open that travel day in the editor.');
-        return;
-      }
-      setPendingAssistantModalTarget({ messageId, actionId: card.action.id, kind: 'travel_day' });
-      setAssistantOpen(false);
-      setEditingTravelDay(draft.editingTravelDay);
-      setTravelDayInitialDate(draft.initialDraft.day_date ?? null);
-      setTravelDaySuggestedTitle(draft.initialDraft.title ?? '');
-      setTravelDaySuggestedIcon(draft.initialDraft.icon ?? null);
-      setTravelDayInitialDraft(draft.initialDraft);
-      setTravelDayModalOpen(true);
+  function handleEditSavedAssistantTravelDay(travelDayId: number) {
+    const latest = tripDataRef.current;
+    const day = (latest?.travelDays ?? []).find((td) => td.id === travelDayId) ?? null;
+    if (!day) {
+      showErrorNotice('That travel day card no longer exists.');
+      return;
     }
+    setReturnToAssistantAfterModal('travel_day');
+    setAssistantOpen(false);
+    setEditingTravelDay(day);
+    setTravelDayInitialDate(day.day_date);
+    setTravelDaySuggestedTitle(day.title);
+    setTravelDaySuggestedIcon(day.icon);
+    setTravelDayModalOpen(true);
   }
 
   const todayIso = getLocalTodayIso();
@@ -1596,15 +1391,13 @@ export default function App() {
           travelers={tripData.travelers}
           currentTravelerId={currentTraveler.id}
           editingItem={editingItem}
-          initialDraft={planInitialDraft}
           onClose={() => {
-            const shouldReturnToAssistant = pendingAssistantModalTarget?.kind === 'plan';
+            const shouldReturnToAssistant = returnToAssistantAfterModal === 'plan';
             setPlanModalOpen(false);
             setEditingItem(null);
             setPlanDefaultDate(null);
-            setPlanInitialDraft(null);
             if (shouldReturnToAssistant) {
-              setPendingAssistantModalTarget(null);
+              setReturnToAssistantAfterModal(null);
               setAssistantOpen(true);
             }
           }}
@@ -1666,18 +1459,16 @@ export default function App() {
           initialDate={travelDayInitialDate}
           suggestedTitle={travelDaySuggestedTitle}
           suggestedIcon={travelDaySuggestedIcon}
-          initialDraft={travelDayInitialDraft}
           items={tripData.itineraryItems}
           onClose={() => {
-            const shouldReturnToAssistant = pendingAssistantModalTarget?.kind === 'travel_day';
+            const shouldReturnToAssistant = returnToAssistantAfterModal === 'travel_day';
             setTravelDayModalOpen(false);
             setEditingTravelDay(null);
             setTravelDayInitialDate(null);
             setTravelDaySuggestedTitle('');
             setTravelDaySuggestedIcon(null);
-            setTravelDayInitialDraft(null);
             if (shouldReturnToAssistant) {
-              setPendingAssistantModalTarget(null);
+              setReturnToAssistantAfterModal(null);
               setAssistantOpen(true);
             }
           }}
@@ -1685,20 +1476,16 @@ export default function App() {
           onDelete={handleDeleteTravelDay}
           onAddPlanForDate={(dateIso) => {
             setTravelDayModalOpen(false);
-            setTravelDayInitialDraft(null);
-            setPendingAssistantModalTarget(null);
+            setReturnToAssistantAfterModal(null);
             setEditingItem(null);
-            setPlanInitialDraft(null);
             setPlanDefaultCityId(null);
             setPlanDefaultDate(dateIso);
             setPlanModalOpen(true);
           }}
           onEditPlan={(item) => {
             setTravelDayModalOpen(false);
-            setTravelDayInitialDraft(null);
-            setPendingAssistantModalTarget(null);
+            setReturnToAssistantAfterModal(null);
             setEditingItem(item);
-            setPlanInitialDraft(null);
             setPlanDefaultCityId(item.city_id);
             setPlanDefaultDate(item.item_date);
             setPlanModalOpen(true);
@@ -1720,7 +1507,8 @@ export default function App() {
           messages={assistantMessages}
           setMessages={setAssistantMessages}
           onExecuteAction={handleExecuteAssistantAction}
-          onOpenFullEditor={handleOpenAssistantFullEditor}
+          onEditSavedItem={handleEditSavedAssistantItem}
+          onEditSavedTravelDay={handleEditSavedAssistantTravelDay}
           onClose={() => setAssistantOpen(false)}
         />
       )}

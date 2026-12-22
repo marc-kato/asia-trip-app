@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Check, ExternalLink, MapPin, Plus, X } from 'lucide-react';
+import { AlertTriangle, Check, MapPin, Plus, X } from 'lucide-react';
 import type { TripData } from '../data/fallbackSeed';
-import type { City, ItemCategory, ItemStatus } from '../data/types';
+import type { City } from '../data/types';
 import {
   getPlanCityWarnings,
   rebuildActionSummary,
@@ -19,6 +19,7 @@ interface EditableLocationRow {
   key: string;
   name: string;
   note: string;
+  showNote: boolean;
 }
 
 interface AssistantActionEditorProps {
@@ -28,23 +29,7 @@ interface AssistantActionEditorProps {
   onSaveOnly: (nextAction: AssistantAction, resetResolved: boolean) => void;
   onSaveAndConfirm: (nextAction: AssistantAction, resetResolved: boolean) => void;
   onCancelEdit: () => void;
-  onOpenFullEditor?: (draftCard: ActionCardState) => void;
 }
-
-const CATEGORY_OPTIONS: Array<{ value: ItemCategory; label: string }> = [
-  { value: 'activity', label: 'Activity' },
-  { value: 'food', label: 'Food' },
-  { value: 'bars', label: 'Bars / Nightlife' },
-  { value: 'sight', label: 'Sightseeing' },
-  { value: 'transit', label: 'Transit' },
-  { value: 'special', label: 'Special' }
-];
-
-const STATUS_OPTIONS: Array<{ value: ItemStatus; label: string }> = [
-  { value: 'confirmed', label: 'Confirmed' },
-  { value: 'tentative', label: 'Tentative' },
-  { value: 'idea', label: 'Idea' }
-];
 
 export function AssistantActionEditor({
   card,
@@ -52,8 +37,7 @@ export function AssistantActionEditor({
   activeCity,
   onSaveOnly,
   onSaveAndConfirm,
-  onCancelEdit,
-  onOpenFullEditor
+  onCancelEdit
 }: AssistantActionEditorProps) {
   const { action } = card;
   const args = action.args;
@@ -66,6 +50,14 @@ export function AssistantActionEditor({
         ? (tripData.itineraryItems.find((it) => it.id === args.item_id) ?? null)
         : null,
     [isUpdatePlan, args.item_id, tripData.itineraryItems]
+  );
+
+  const existingTravelDay = useMemo(
+    () =>
+      isTravelDay && typeof args.travel_day_id === 'number'
+        ? ((tripData.travelDays ?? []).find((td) => td.id === args.travel_day_id) ?? null)
+        : null,
+    [isTravelDay, args.travel_day_id, tripData.travelDays]
   );
 
   const originalCityId: number | null =
@@ -83,7 +75,7 @@ export function AssistantActionEditor({
   const initialDateVal = isTravelDay
     ? typeof args.day_date === 'string'
       ? args.day_date
-      : (tripData.cities[0]?.start_date ?? '2027-01-04')
+      : (existingTravelDay?.day_date ?? tripData.cities[0]?.start_date ?? '2027-01-04')
     : args.item_date === null
       ? ''
       : typeof args.item_date === 'string'
@@ -95,6 +87,20 @@ export function AssistantActionEditor({
     (args.item_date === null ||
       (args.item_date === undefined && existingItem ? existingItem.item_date === null : false) ||
       (args.item_date === undefined && !existingItem && !initialDateVal));
+
+  const initialNotesVal = isTravelDay
+    ? args.notes === null
+      ? ''
+      : typeof args.notes === 'string'
+        ? args.notes
+        : (existingTravelDay?.notes ?? '')
+    : args.notes === null
+      ? ''
+      : typeof args.notes === 'string'
+        ? args.notes
+        : (existingItem?.notes ?? '');
+
+  const showNotesField = initialNotesVal.trim().length > 0;
 
   const locMode: 'locations' | 'add_locations' | 'replace_locations' = useMemo(() => {
     if (!isUpdatePlan) return 'locations';
@@ -112,7 +118,11 @@ export function AssistantActionEditor({
 
   const rowKeyRef = useRef(1);
   const [title, setTitle] = useState(
-    typeof args.title === 'string' ? args.title : (existingItem?.title ?? '')
+    typeof args.title === 'string'
+      ? args.title
+      : isTravelDay
+        ? (existingTravelDay?.title ?? '')
+        : (existingItem?.title ?? '')
   );
   const [cityId, setCityId] = useState<number | null>(originalCityId);
   const [isUnscheduled, setIsUnscheduled] = useState<boolean>(initialUnscheduled);
@@ -122,30 +132,17 @@ export function AssistantActionEditor({
       ? ''
       : typeof args.time_label === 'string'
         ? args.time_label
-        : (existingItem?.time_label ?? '')
+        : isTravelDay
+          ? (existingTravelDay?.time_label ?? '')
+          : (existingItem?.time_label ?? '')
   );
-  const [category, setCategory] = useState<ItemCategory>(
-    (typeof args.category === 'string'
-      ? args.category
-      : (existingItem?.category ?? (originalCityId === null ? 'transit' : 'activity'))) as ItemCategory
-  );
-  const [status, setStatus] = useState<ItemStatus>(
-    (typeof args.status === 'string'
-      ? args.status
-      : (existingItem?.status ?? 'tentative')) as ItemStatus
-  );
-  const [notes, setNotes] = useState<string>(
-    args.notes === null
-      ? ''
-      : typeof args.notes === 'string'
-        ? args.notes
-        : (existingItem?.notes ?? '')
-  );
+  const [notes, setNotes] = useState<string>(initialNotesVal);
   const [locRows, setLocRows] = useState<EditableLocationRow[]>(() =>
     originalLocInputs.map((loc) => ({
       key: `loc-${rowKeyRef.current++}`,
       name: loc.name,
-      note: loc.note ?? ''
+      note: loc.note ?? '',
+      showNote: Boolean(loc.note && loc.note.trim())
     }))
   );
   const [removeLocations, setRemoveLocations] = useState<string[]>(() =>
@@ -214,34 +211,36 @@ export function AssistantActionEditor({
     return false;
   }
 
-  function buildUpdatedAction(allowIncomplete = false): {
+  function buildUpdatedAction(): {
     nextAction: AssistantAction;
     resetResolved: boolean;
   } | null {
     const cleanTitle = title.trim();
-    if (!allowIncomplete && !cleanTitle) {
+    if (!cleanTitle) {
       setFormError('Please enter a title.');
       return null;
     }
 
     if (isTravelDay) {
-      if (!allowIncomplete && !dateValue) {
+      if (!dateValue) {
         setFormError('Please select a date.');
         return null;
       }
       const nextArgs: Record<string, unknown> = {
         ...args,
-        title: cleanTitle || (typeof args.title === 'string' ? args.title : ''),
+        title: cleanTitle,
         day_date: dateValue,
-        time_label: timeLabel.trim() || null,
-        notes: notes.trim() || null
+        time_label: timeLabel.trim() || null
       };
+      if (showNotesField) {
+        nextArgs.notes = notes.trim() || null;
+      }
       const draftAction: AssistantAction = { ...action, args: nextArgs };
       draftAction.summary = rebuildActionSummary(draftAction, tripData);
       return { nextAction: draftAction, resetResolved: false };
     }
 
-    if (!allowIncomplete && !isUnscheduled && !dateValue) {
+    if (!isUnscheduled && !dateValue) {
       setFormError('Pick a date or check Anytime.');
       return null;
     }
@@ -252,10 +251,8 @@ export function AssistantActionEditor({
     const nextArgs: Record<string, unknown> = { ...args };
 
     if (isUpdatePlan && existingItem) {
-      if (cleanTitle && (cleanTitle !== existingItem.title || 'title' in args)) {
+      if (cleanTitle !== existingItem.title || 'title' in args) {
         nextArgs.title = cleanTitle;
-      } else if (!cleanTitle) {
-        delete nextArgs.title;
       }
 
       if (cityId !== existingItem.city_id || 'city_id' in args) {
@@ -270,15 +267,7 @@ export function AssistantActionEditor({
         nextArgs.time_label = nextTime;
       }
 
-      if (category !== existingItem.category || 'category' in args) {
-        nextArgs.category = category;
-      }
-
-      if (status !== existingItem.status || 'status' in args) {
-        nextArgs.status = status;
-      }
-
-      if (nextNotes !== (existingItem.notes ?? null) || 'notes' in args) {
+      if (showNotesField && (nextNotes !== (existingItem.notes ?? null) || 'notes' in args)) {
         nextArgs.notes = nextNotes;
       }
 
@@ -303,13 +292,13 @@ export function AssistantActionEditor({
         delete nextArgs.remove_locations;
       }
     } else {
-      nextArgs.title = cleanTitle || (typeof args.title === 'string' ? args.title : '');
+      nextArgs.title = cleanTitle;
       nextArgs.city_id = cityId;
       nextArgs.item_date = nextDate;
       nextArgs.time_label = nextTime;
-      nextArgs.category = category;
-      nextArgs.status = status;
-      nextArgs.notes = nextNotes;
+      if (showNotesField) {
+        nextArgs.notes = nextNotes;
+      }
       delete nextArgs.location_name;
       if (cleanedLocInputs.length > 0) {
         nextArgs.locations = cleanedLocInputs;
@@ -339,30 +328,19 @@ export function AssistantActionEditor({
   function handleAddLocationRow() {
     setLocRows((prev) => [
       ...prev,
-      { key: `loc-${rowKeyRef.current++}`, name: '', note: '' }
+      { key: `loc-${rowKeyRef.current++}`, name: '', note: '', showNote: false }
     ]);
   }
 
   function handleSave(confirmNow: boolean) {
     setFormError(null);
-    const built = buildUpdatedAction(false);
+    const built = buildUpdatedAction();
     if (!built) return;
     if (confirmNow) {
       onSaveAndConfirm(built.nextAction, built.resetResolved);
     } else {
       onSaveOnly(built.nextAction, built.resetResolved);
     }
-  }
-
-  function handleOpenFull() {
-    if (!onOpenFullEditor) return;
-    const built = buildUpdatedAction(true);
-    if (!built) return;
-    onOpenFullEditor({
-      ...card,
-      action: built.nextAction,
-      ...(built.resetResolved ? { resolvedPlace: null, resolvedPlaces: undefined } : {})
-    });
   }
 
   return (
@@ -384,171 +362,112 @@ export function AssistantActionEditor({
         />
       </div>
 
-      {/* City + Date (for plans) OR Date + Time (for travel days) */}
-      {isTravelDay ? (
-        <div className="grid grid-cols-2 gap-2">
-          <div className="space-y-1">
-            <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+      {/* City (plans only) */}
+      {!isTravelDay && (
+        <div className="space-y-1">
+          <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+            City
+          </label>
+          <select
+            value={cityId === null ? '' : String(cityId)}
+            onChange={(e) => {
+              setFormError(null);
+              setCityId(e.target.value === '' ? null : Number(e.target.value));
+            }}
+            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-teal-600"
+          >
+            <option value="">Travel / Transit (No City)</option>
+            {tripData.cities.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {/* Date + Time side by side */}
+      <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-1">
+            <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
               Date
             </label>
-            <input
-              type="date"
-              value={dateValue}
-              onChange={(e) => {
-                setFormError(null);
-                setDateValue(e.target.value);
-              }}
-              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-teal-600"
-            />
+            {!isTravelDay && (
+              <label className="inline-flex items-center gap-1 text-[10px] font-semibold text-teal-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isUnscheduled}
+                  onChange={(e) => {
+                    setFormError(null);
+                    setIsUnscheduled(e.target.checked);
+                  }}
+                  className="accent-teal-700 rounded"
+                />
+                Anytime
+              </label>
+            )}
           </div>
-          <div className="space-y-1">
-            <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-              Time
-            </label>
-            <input
-              type="text"
-              value={timeLabel}
-              onChange={(e) => setTimeLabel(e.target.value)}
-              placeholder="e.g. 9:30 AM"
-              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-teal-600"
-            />
-          </div>
+          <input
+            type="date"
+            disabled={!isTravelDay && isUnscheduled}
+            value={!isTravelDay && isUnscheduled ? '' : dateValue}
+            onChange={(e) => {
+              setFormError(null);
+              setDateValue(e.target.value);
+            }}
+            className="w-full px-2 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:border-teal-600"
+          />
         </div>
-      ) : (
-        <>
-          <div className="grid grid-cols-2 gap-2">
-            <div className="space-y-1">
-              <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                City
-              </label>
-              <select
-                value={cityId === null ? '' : String(cityId)}
-                onChange={(e) => {
-                  setFormError(null);
-                  setCityId(e.target.value === '' ? null : Number(e.target.value));
-                }}
-                className="w-full px-2 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-teal-600"
-              >
-                <option value="">Travel / Transit (No City)</option>
-                {tripData.cities.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
 
-            <div className="space-y-1">
-              <div className="flex items-center justify-between gap-1">
-                <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                  Date
-                </label>
-                <label className="inline-flex items-center gap-1 text-[10px] font-semibold text-teal-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={isUnscheduled}
-                    onChange={(e) => {
-                      setFormError(null);
-                      setIsUnscheduled(e.target.checked);
-                    }}
-                    className="accent-teal-700 rounded"
-                  />
-                  Anytime
-                </label>
+        <div className="space-y-1">
+          <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+            Time
+          </label>
+          <input
+            type="text"
+            value={timeLabel}
+            onChange={(e) => setTimeLabel(e.target.value)}
+            placeholder={isTravelDay ? 'e.g. 9:30 AM' : 'e.g. 7:00 PM'}
+            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-teal-600"
+          />
+        </div>
+      </div>
+
+      {/* Live city/date/pin mismatch warnings */}
+      {!isTravelDay && liveCityWarnings.length > 0 && (
+        <div className="space-y-1.5">
+          {liveCityWarnings.map((warning) => (
+            <div
+              key={warning.id}
+              className="rounded-xl bg-amber-50 border border-amber-200 px-2.5 py-2 text-[11px] text-amber-900 space-y-1.5"
+            >
+              <div className="flex items-start gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
+                <span className="leading-snug">{warning.message}</span>
               </div>
-              <input
-                type="date"
-                disabled={isUnscheduled}
-                value={isUnscheduled ? '' : dateValue}
-                onChange={(e) => {
-                  setFormError(null);
-                  setDateValue(e.target.value);
-                }}
-                className="w-full px-2 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:border-teal-600"
-              />
-            </div>
-          </div>
-
-          {/* Live city/date/pin mismatch warnings */}
-          {liveCityWarnings.length > 0 && (
-            <div className="space-y-1.5">
-              {liveCityWarnings.map((warning) => (
-                <div
-                  key={warning.id}
-                  className="rounded-xl bg-amber-50 border border-amber-200 px-2.5 py-2 text-[11px] text-amber-900 space-y-1.5"
-                >
-                  <div className="flex items-start gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
-                    <span className="leading-snug">{warning.message}</span>
-                  </div>
-                  {warning.suggestions.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 pl-5">
-                      {warning.suggestions.map((suggestion) => (
-                        <button
-                          key={suggestion.label}
-                          type="button"
-                          onClick={() => handleWarningSuggestion(suggestion)}
-                          className="px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-[10px] font-semibold text-amber-900 hover:bg-amber-100 transition"
-                        >
-                          {suggestion.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+              {warning.suggestions.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pl-5">
+                  {warning.suggestions.map((suggestion) => (
+                    <button
+                      key={suggestion.label}
+                      type="button"
+                      onClick={() => handleWarningSuggestion(suggestion)}
+                      className="px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-[10px] font-semibold text-amber-900 hover:bg-amber-100 transition"
+                    >
+                      {suggestion.label}
+                    </button>
+                  ))}
                 </div>
-              ))}
+              )}
             </div>
-          )}
+          ))}
+        </div>
+      )}
 
-          {/* Time + Category + Status */}
-          <div className="grid grid-cols-3 gap-2">
-            <div className="space-y-1">
-              <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                Time
-              </label>
-              <input
-                type="text"
-                value={timeLabel}
-                onChange={(e) => setTimeLabel(e.target.value)}
-                placeholder="e.g. 7:00 PM"
-                className="w-full px-2 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-teal-600"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                Category
-              </label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value as ItemCategory)}
-                className="w-full px-1.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-teal-600"
-              >
-                {CATEGORY_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-1">
-              <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                Status
-              </label>
-              <select
-                value={status}
-                onChange={(e) => setStatus(e.target.value as ItemStatus)}
-                className="w-full px-1.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-teal-600"
-              >
-                {STATUS_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* Locations (supports 0, 1, or many) */}
+      {/* Locations (plans only; supports 0, 1, or many) */}
+      {!isTravelDay && (
+        <>
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 inline-flex items-center gap-1">
@@ -589,18 +508,20 @@ export function AssistantActionEditor({
                         placeholder={`Place #${idx + 1} name…`}
                         className="w-full px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs text-slate-900 focus:outline-none focus:border-teal-600"
                       />
-                      <input
-                        type="text"
-                        value={row.note}
-                        onChange={(e) => {
-                          const next = e.target.value;
-                          setLocRows((prev) =>
-                            prev.map((r) => (r.key === row.key ? { ...r, note: next } : r))
-                          );
-                        }}
-                        placeholder="Optional note (e.g. backup spot, dish to try)"
-                        className="w-full px-2 py-1 rounded-lg border border-slate-200 bg-white text-[11px] text-slate-700 placeholder:text-slate-400 focus:outline-none focus:border-teal-600"
-                      />
+                      {row.showNote && (
+                        <input
+                          type="text"
+                          value={row.note}
+                          onChange={(e) => {
+                            const next = e.target.value;
+                            setLocRows((prev) =>
+                              prev.map((r) => (r.key === row.key ? { ...r, note: next } : r))
+                            );
+                          }}
+                          placeholder="Location note…"
+                          className="w-full px-2 py-1 rounded-lg border border-slate-200 bg-white text-[11px] text-slate-700 placeholder:text-slate-400 focus:outline-none focus:border-teal-600"
+                        />
+                      )}
                     </div>
                     <button
                       type="button"
@@ -655,19 +576,21 @@ export function AssistantActionEditor({
         </p>
       )}
 
-      {/* Notes */}
-      <div className="space-y-1">
-        <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-          Notes
-        </label>
-        <textarea
-          rows={2}
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          placeholder="Optional notes…"
-          className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 resize-none focus:outline-none focus:border-teal-600"
-        />
-      </div>
+      {/* Notes (shown only when the draft or existing plan already has notes) */}
+      {showNotesField && (
+        <div className="space-y-1">
+          <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+            Notes
+          </label>
+          <textarea
+            rows={2}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Optional notes…"
+            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 resize-none focus:outline-none focus:border-teal-600"
+          />
+        </div>
+      )}
 
       {formError && (
         <div className="rounded-xl bg-red-50 border border-red-200 px-2.5 py-1.5 text-[11px] text-red-700">
@@ -700,19 +623,6 @@ export function AssistantActionEditor({
           Cancel
         </button>
       </div>
-
-      {onOpenFullEditor && (
-        <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={handleOpenFull}
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:text-teal-800 hover:underline transition"
-          >
-            <ExternalLink className="w-3 h-3" />
-            More fields (map search, travelers, links)
-          </button>
-        </div>
-      )}
     </div>
   );
 }

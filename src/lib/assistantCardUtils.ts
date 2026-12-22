@@ -1,14 +1,5 @@
 import type { TripData } from '../data/fallbackSeed';
-import type {
-  City,
-  ItemCategory,
-  ItemScope,
-  ItemStatus,
-  ItineraryItem,
-  ItineraryLocation,
-  TransitMode,
-  TravelDay
-} from '../data/types';
+import type { City } from '../data/types';
 import {
   extractLocationInputs,
   getActionLocationInputs,
@@ -16,33 +7,7 @@ import {
   type AssistantAction,
   type AssistantLocationInput
 } from './assistantService';
-import { getItemLocations } from './itineraryLocations';
 import type { PlaceResult } from './placeSearch';
-
-export interface PlanModalInitialDraft {
-  city_id?: number | null;
-  title?: string;
-  item_date?: string | null;
-  time_label?: string | null;
-  category?: ItemCategory;
-  transit_mode?: TransitMode | null;
-  status?: ItemStatus;
-  scope?: ItemScope;
-  traveler_ids?: number[];
-  locations?: ItineraryLocation[];
-  notes?: string | null;
-  url?: string | null;
-}
-
-export interface TravelDayModalInitialDraft {
-  day_date?: string;
-  time_label?: string | null;
-  title?: string;
-  notes?: string | null;
-  icon?: TransitMode | null;
-  scope?: ItemScope;
-  traveler_ids?: number[];
-}
 
 export interface ActionCityWarningSuggestion {
   type: 'switch_city' | 'set_date';
@@ -194,7 +159,9 @@ export function getPlanCityWarnings(params: {
     const place =
       resolvedPlaces?.[key] ?? (locations.length === 1 ? (resolvedPlace ?? null) : null);
     if (!place || !Number.isFinite(place.lat) || !Number.isFinite(place.lng)) continue;
-    const dedupeKey = place.googlePlaceId || `${place.name.toLowerCase()}::${place.lat.toFixed(3)},${place.lng.toFixed(3)}`;
+    const dedupeKey =
+      place.googlePlaceId ||
+      `${place.name.toLowerCase()}::${place.lat.toFixed(3)},${place.lng.toFixed(3)}`;
     if (seenPlaceIds.has(dedupeKey)) continue;
     seenPlaceIds.add(dedupeKey);
     matchedEntries.push({ label: place.name || loc.name, place });
@@ -219,7 +186,11 @@ export function getPlanCityWarnings(params: {
       }
     }
 
-    if (nearestOther && nearestOther.km <= CITY_PIN_MISMATCH_KM && nearestOther.km < distToSelected * 0.65) {
+    if (
+      nearestOther &&
+      nearestOther.km <= CITY_PIN_MISMATCH_KM &&
+      nearestOther.km < distToSelected * 0.65
+    ) {
       const target = nearestOther.city;
       warnings.push({
         id: `pin-mismatch-${selectedCity.id}-${target.id}-${label}`,
@@ -259,7 +230,7 @@ export function getActionCardCityWarnings(
   const args = action.args;
   const existingItem =
     action.tool === 'update_plan' && typeof args.item_id === 'number'
-      ? tripData.itineraryItems.find((it) => it.id === args.item_id) ?? null
+      ? (tripData.itineraryItems.find((it) => it.id === args.item_id) ?? null)
       : null;
 
   const cityId: number | null =
@@ -292,7 +263,8 @@ export function rebuildActionSummary(action: AssistantAction, tripData: TripData
   const args = action.args;
 
   if (action.tool === 'add_plan') {
-    const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : 'New plan';
+    const title =
+      typeof args.title === 'string' && args.title.trim() ? args.title.trim() : 'New plan';
     const locs = getActionLocationInputs(action);
     return locs.length > 1 ? `Add "${title}" (${locs.length} locations)` : `Add "${title}"`;
   }
@@ -300,7 +272,7 @@ export function rebuildActionSummary(action: AssistantAction, tripData: TripData
   if (action.tool === 'update_plan') {
     const existingItem =
       typeof args.item_id === 'number'
-        ? tripData.itineraryItems.find((it) => it.id === args.item_id) ?? null
+        ? (tripData.itineraryItems.find((it) => it.id === args.item_id) ?? null)
         : null;
     const title =
       typeof args.title === 'string' && args.title.trim()
@@ -328,227 +300,4 @@ export function rebuildActionSummary(action: AssistantAction, tripData: TripData
   }
 
   return action.summary;
-}
-
-function toItineraryLocation(
-  input: AssistantLocationInput,
-  matched?: PlaceResult | null
-): ItineraryLocation {
-  if (matched) {
-    return {
-      name: matched.name || input.name,
-      lat: matched.lat,
-      lng: matched.lng,
-      ...(input.note ? { note: input.note } : {}),
-      ...(matched.googlePlaceId ? { google_place_id: matched.googlePlaceId } : {}),
-      ...(matched.googleMapsUri ? { google_maps_uri: matched.googleMapsUri } : {}),
-      ...(matched.websiteUri ? { url: matched.websiteUri } : {})
-    };
-  }
-  return {
-    name: input.name,
-    lat: null,
-    lng: null,
-    ...(input.note ? { note: input.note } : {})
-  };
-}
-
-function isSameLoc(a: ItineraryLocation, b: ItineraryLocation): boolean {
-  if (a.google_place_id && b.google_place_id && a.google_place_id === b.google_place_id) {
-    return true;
-  }
-  return a.name.trim().toLowerCase() === b.name.trim().toLowerCase();
-}
-
-export function buildPlanModalDraftFromCard(
-  card: ActionCardState,
-  tripData: TripData,
-  activeCity: City,
-  currentTravelerId: number
-): { editingItem: ItineraryItem | null; initialDraft: PlanModalInitialDraft } | null {
-  const { action, resolvedPlace, resolvedPlaces } = card;
-  const args = action.args;
-
-  const lookupResolved = (loc: AssistantLocationInput, total: number): PlaceResult | null => {
-    const key = loc.name.trim().toLowerCase();
-    return resolvedPlaces?.[key] ?? (total === 1 ? (resolvedPlace ?? null) : null);
-  };
-
-  if (action.tool === 'add_plan') {
-    const cityId =
-      args.city_id === null
-        ? null
-        : typeof args.city_id === 'number'
-          ? args.city_id
-          : activeCity.id;
-    const itemDate =
-      args.item_date === null
-        ? null
-        : typeof args.item_date === 'string'
-          ? args.item_date
-          : null;
-    const locInputs = getActionLocationInputs(action);
-    const locations = locInputs.map((loc) =>
-      toItineraryLocation(loc, lookupResolved(loc, locInputs.length))
-    );
-    const scope = (typeof args.scope === 'string' ? args.scope : 'all') as ItemScope;
-    const travelerIds =
-      scope === 'individual' && Array.isArray(args.traveler_ids) && args.traveler_ids.length > 0
-        ? args.traveler_ids.filter((id): id is number => typeof id === 'number')
-        : scope === 'individual'
-          ? [currentTravelerId]
-          : [];
-
-    return {
-      editingItem: null,
-      initialDraft: {
-        city_id: cityId,
-        title: typeof args.title === 'string' ? args.title : '',
-        item_date: itemDate,
-        time_label: typeof args.time_label === 'string' ? args.time_label : null,
-        category: (typeof args.category === 'string' ? args.category : 'activity') as ItemCategory,
-        transit_mode:
-          typeof args.transit_mode === 'string' ? (args.transit_mode as TransitMode) : null,
-        status: (typeof args.status === 'string' ? args.status : 'tentative') as ItemStatus,
-        scope,
-        traveler_ids: travelerIds,
-        locations,
-        notes: typeof args.notes === 'string' ? args.notes : null,
-        url: typeof args.url === 'string' ? args.url : null
-      }
-    };
-  }
-
-  if (action.tool === 'update_plan') {
-    const itemId = typeof args.item_id === 'number' ? args.item_id : null;
-    const existing =
-      itemId !== null ? tripData.itineraryItems.find((it) => it.id === itemId) ?? null : null;
-    if (!existing) return null;
-
-    let nextLocs: ItineraryLocation[] = getItemLocations(existing).map((l) => ({ ...l }));
-
-    if (Array.isArray(args.remove_locations) && args.remove_locations.length > 0) {
-      const removeTerms = args.remove_locations
-        .filter((r): r is string => typeof r === 'string' && r.trim().length > 0)
-        .map((r) => r.trim().toLowerCase());
-      if (removeTerms.length > 0) {
-        nextLocs = nextLocs.filter((loc) => {
-          const lower = loc.name.trim().toLowerCase();
-          return !removeTerms.some(
-            (term) => lower === term || lower.includes(term) || term.includes(lower)
-          );
-        });
-      }
-    }
-
-    const addInputs = extractLocationInputs(args.add_locations);
-    const replaceInputs = extractLocationInputs(args.locations);
-
-    if (addInputs.length > 0) {
-      for (const loc of addInputs) {
-        const converted = toItineraryLocation(loc, lookupResolved(loc, addInputs.length));
-        const idx = nextLocs.findIndex((cur) => isSameLoc(cur, converted));
-        if (idx >= 0) {
-          if (converted.note) nextLocs[idx] = { ...nextLocs[idx], note: converted.note };
-        } else {
-          nextLocs.push(converted);
-        }
-      }
-    } else if (replaceInputs.length > 0) {
-      nextLocs = replaceInputs.map((loc) =>
-        toItineraryLocation(loc, lookupResolved(loc, replaceInputs.length))
-      );
-    } else if (typeof args.location_name === 'string' && args.location_name.trim()) {
-      const converted = toItineraryLocation(
-        { name: args.location_name.trim() },
-        lookupResolved({ name: args.location_name.trim() }, 1)
-      );
-      nextLocs = nextLocs.length > 1 ? [converted, ...nextLocs.slice(1)] : [converted];
-    }
-
-    const scope = (typeof args.scope === 'string' ? args.scope : existing.scope) as ItemScope;
-    const travelerIds = Array.isArray(args.traveler_ids)
-      ? args.traveler_ids.filter((id): id is number => typeof id === 'number')
-      : existing.traveler_ids;
-
-    return {
-      editingItem: existing,
-      initialDraft: {
-        city_id:
-          args.city_id === null
-            ? null
-            : typeof args.city_id === 'number'
-              ? args.city_id
-              : existing.city_id,
-        title: typeof args.title === 'string' ? args.title : existing.title,
-        item_date:
-          args.item_date === null
-            ? null
-            : typeof args.item_date === 'string'
-              ? args.item_date
-              : existing.item_date,
-        time_label:
-          args.time_label === null
-            ? null
-            : typeof args.time_label === 'string'
-              ? args.time_label
-              : existing.time_label,
-        category: (typeof args.category === 'string' ? args.category : existing.category) as ItemCategory,
-        transit_mode:
-          typeof args.transit_mode === 'string'
-            ? (args.transit_mode as TransitMode)
-            : (existing.transit_mode ?? null),
-        status: (typeof args.status === 'string' ? args.status : existing.status) as ItemStatus,
-        scope,
-        traveler_ids: travelerIds,
-        locations: nextLocs,
-        notes:
-          args.notes === null
-            ? null
-            : typeof args.notes === 'string'
-              ? args.notes
-              : existing.notes,
-        url: typeof args.url === 'string' ? args.url : existing.url
-      }
-    };
-  }
-
-  return null;
-}
-
-export function buildTravelDayModalDraftFromCard(
-  card: ActionCardState,
-  tripData: TripData
-): { editingTravelDay: TravelDay | null; initialDraft: TravelDayModalInitialDraft } | null {
-  if (card.action.tool !== 'save_travel_day') return null;
-  const args = card.action.args;
-  const editingId = typeof args.travel_day_id === 'number' ? args.travel_day_id : null;
-  const existing =
-    editingId !== null ? (tripData.travelDays ?? []).find((td) => td.id === editingId) ?? null : null;
-
-  return {
-    editingTravelDay: existing,
-    initialDraft: {
-      day_date: typeof args.day_date === 'string' ? args.day_date : existing?.day_date,
-      time_label:
-        args.time_label === null
-          ? null
-          : typeof args.time_label === 'string'
-            ? args.time_label
-            : (existing?.time_label ?? null),
-      title: typeof args.title === 'string' ? args.title : (existing?.title ?? ''),
-      notes:
-        args.notes === null
-          ? null
-          : typeof args.notes === 'string'
-            ? args.notes
-            : (existing?.notes ?? null),
-      icon:
-        typeof args.icon === 'string' ? (args.icon as TransitMode) : (existing?.icon ?? null),
-      scope: (typeof args.scope === 'string' ? args.scope : (existing?.scope ?? 'all')) as ItemScope,
-      traveler_ids: Array.isArray(args.traveler_ids)
-        ? args.traveler_ids.filter((id): id is number => typeof id === 'number')
-        : (existing?.traveler_ids ?? [])
-    }
-  };
 }

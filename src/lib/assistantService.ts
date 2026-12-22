@@ -44,6 +44,8 @@ export interface ActionCardState {
   resolvedPlaces?: Record<string, PlaceResult>;
   undoLabel?: string;
   undoFn?: () => Promise<string | null>;
+  savedItemId?: number;
+  savedTravelDayId?: number;
 }
 
 export function extractLocationInputs(raw: unknown): AssistantLocationInput[] {

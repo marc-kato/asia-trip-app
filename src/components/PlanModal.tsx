@@ -3,7 +3,7 @@ import { AlertTriangle, ArrowDown, ArrowUp, Car, Clock, MapPin, Plane, Plus, Shi
 import type { City, ItemCategory, ItemScope, ItemStatus, ItineraryItem, ItineraryLocation, TransitMode, Traveler } from '../data/types';
 import type { NewItineraryInput } from '../lib/tripService';
 import type { PlaceResult } from '../lib/placeSearch';
-import { getPlanCityWarnings, type PlanModalInitialDraft } from '../lib/assistantCardUtils';
+import { getPlanCityWarnings } from '../lib/assistantCardUtils';
 import { buildLocationFields, getItemLocations } from '../lib/itineraryLocations';
 import { inferTransitMode } from '../lib/transitMode';
 import { ModalShell } from './ModalShell';
@@ -30,7 +30,6 @@ interface PlanModalProps {
   travelers: Traveler[];
   currentTravelerId: number;
   editingItem: ItineraryItem | null;
-  initialDraft?: PlanModalInitialDraft | null;
   onClose: () => void;
   onSave: (input: NewItineraryInput, editingId: number | null) => Promise<string | null>;
   onDelete?: (item: ItineraryItem) => Promise<boolean>;
@@ -43,82 +42,41 @@ export function PlanModal({
   travelers,
   currentTravelerId,
   editingItem,
-  initialDraft = null,
   onClose,
   onSave,
   onDelete
 }: PlanModalProps) {
-  const initialCityId: number | null =
-    initialDraft && initialDraft.city_id !== undefined
-      ? initialDraft.city_id
-      : editingItem
-        ? editingItem.city_id
-        : defaultCityId;
+  const initialCityId: number | null = editingItem ? editingItem.city_id : defaultCityId;
   const initialCity = initialCityId !== null ? (cities.find((c) => c.id === initialCityId) ?? null) : null;
 
-  const initialDateValue =
-    initialDraft && initialDraft.item_date !== undefined
-      ? initialDraft.item_date
-      : editingItem
-        ? editingItem.item_date
-        : defaultDate;
-
   const [cityId, setCityId] = useState<number | null>(initialCity ? initialCity.id : null);
-  const [title, setTitle] = useState(initialDraft?.title ?? editingItem?.title ?? '');
+  const [title, setTitle] = useState(editingItem?.title ?? '');
   const [isUnscheduled, setIsUnscheduled] = useState<boolean>(
-    initialDraft && initialDraft.item_date !== undefined
-      ? initialDraft.item_date === null
-      : editingItem
-        ? editingItem.item_date === null
-        : false
+    editingItem ? editingItem.item_date === null : false
   );
   const [itemDate, setItemDate] = useState(
-    initialDateValue ?? initialCity?.start_date ?? cities[0]?.start_date ?? '2027-01-04'
+    editingItem?.item_date ?? defaultDate ?? initialCity?.start_date ?? cities[0]?.start_date ?? '2027-01-04'
   );
-  const [timeLabel, setTimeLabel] = useState(
-    initialDraft && initialDraft.time_label !== undefined
-      ? (initialDraft.time_label ?? '')
-      : (editingItem?.time_label ?? '')
-  );
+  const [timeLabel, setTimeLabel] = useState(editingItem?.time_label ?? '');
   const [category, setCategory] = useState<ItemCategory>(
-    initialDraft?.category ?? editingItem?.category ?? (initialCityId === null ? 'transit' : 'activity')
+    editingItem?.category ?? (initialCityId === null ? 'transit' : 'activity')
   );
-  const [categoryTouched, setCategoryTouched] = useState(
-    Boolean(editingItem || initialDraft?.category)
-  );
+  const [categoryTouched, setCategoryTouched] = useState(Boolean(editingItem));
   const [transitMode, setTransitMode] = useState<TransitMode>(
-    initialDraft?.transit_mode ??
-      editingItem?.transit_mode ??
-      inferTransitMode(
-        initialDraft?.title ?? editingItem?.title ?? '',
-        initialDraft?.notes ?? editingItem?.notes
-      )
+    editingItem?.transit_mode ?? inferTransitMode(editingItem?.title ?? '', editingItem?.notes)
   );
-  const [transitModeTouched, setTransitModeTouched] = useState(
-    Boolean(editingItem?.transit_mode || initialDraft?.transit_mode)
+  const [transitModeTouched, setTransitModeTouched] = useState(Boolean(editingItem?.transit_mode));
+  const [status, setStatus] = useState<ItemStatus>(editingItem?.status ?? 'tentative');
+  const [statusTouched, setStatusTouched] = useState(Boolean(editingItem));
+  const [scope, setScope] = useState<ItemScope>(editingItem?.scope ?? 'all');
+  const [selectedTravelers, setSelectedTravelers] = useState<number[]>(
+    editingItem?.scope === 'individual' && editingItem.traveler_ids.length > 0
+      ? editingItem.traveler_ids
+      : [currentTravelerId]
   );
-  const [status, setStatus] = useState<ItemStatus>(
-    initialDraft?.status ?? editingItem?.status ?? 'tentative'
-  );
-  const [statusTouched, setStatusTouched] = useState(Boolean(editingItem || initialDraft?.status));
-  const [scope, setScope] = useState<ItemScope>(initialDraft?.scope ?? editingItem?.scope ?? 'all');
-  const [selectedTravelers, setSelectedTravelers] = useState<number[]>(() => {
-    if (initialDraft?.scope === 'individual' && initialDraft.traveler_ids && initialDraft.traveler_ids.length > 0) {
-      return initialDraft.traveler_ids;
-    }
-    if (editingItem?.scope === 'individual' && editingItem.traveler_ids.length > 0) {
-      return editingItem.traveler_ids;
-    }
-    return [currentTravelerId];
-  });
   const nextLocKeyRef = useRef(1);
   const [locationDrafts, setLocationDrafts] = useState<LocationDraft[]>(() => {
-    const existing =
-      initialDraft?.locations !== undefined
-        ? initialDraft.locations
-        : editingItem
-          ? getItemLocations(editingItem)
-          : [];
+    const existing = editingItem ? getItemLocations(editingItem) : [];
     if (existing.length > 0) {
       return existing.map((loc) => ({
         key: `loc-${nextLocKeyRef.current++}`,
@@ -148,16 +106,8 @@ export function PlanModal({
       }
     ];
   });
-  const [notes, setNotes] = useState(
-    initialDraft && initialDraft.notes !== undefined
-      ? (initialDraft.notes ?? '')
-      : (editingItem?.notes ?? '')
-  );
-  const [url, setUrl] = useState(
-    initialDraft && initialDraft.url !== undefined
-      ? (initialDraft.url ?? '')
-      : (editingItem?.url ?? '')
-  );
+  const [notes, setNotes] = useState(editingItem?.notes ?? '');
+  const [url, setUrl] = useState(editingItem?.url ?? '');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -199,7 +149,7 @@ export function PlanModal({
   function handleCityChange(nextValue: string) {
     const nextCityId = nextValue === '' ? null : Number(nextValue);
     setCityId(nextCityId);
-    if (nextCityId !== null && !editingItem && !defaultDate && !initialDraft) {
+    if (nextCityId !== null && !editingItem && !defaultDate) {
       const found = cities.find((c) => c.id === nextCityId);
       if (found) {
         setItemDate(found.start_date);

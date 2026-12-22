@@ -488,6 +488,7 @@ export async function executeAssistantAction(
       return {
         error: null,
         detailText: addDetailText,
+        savedItemId: created?.id,
         undoLabel: created ? 'Undo' : undefined,
         undoFn: created
           ? async () => {
@@ -652,6 +653,7 @@ export async function executeAssistantAction(
       return {
         error: null,
         detailText: updateDetailText,
+        savedItemId: existing.id,
         undoLabel: 'Undo',
         undoFn: async () => {
           const cur = deps.getLatestData();
@@ -731,14 +733,22 @@ export async function executeAssistantAction(
         created_by: deps.currentTraveler.id
       };
 
+      const prevTravelDayIds = new Set((latest.travelDays ?? []).map((td) => td.id));
       const { nextData, error } = await saveTravelDay(input, editingId, latest, deps.useRemote);
       if (error) return { error };
       deps.commitTripData(nextData);
       deps.onNotify?.(`Saved travel day "${title}".`);
 
+      const savedDay =
+        editingId !== null
+          ? (nextData.travelDays ?? []).find((td) => td.id === editingId)
+          : (nextData.travelDays ?? []).find((td) => !prevTravelDayIds.has(td.id)) ??
+            (nextData.travelDays ?? []).find((td) => td.day_date === dayDate);
+
       return {
         error: null,
-        detailText: editingId ? `Updated travel day "${title}".` : `Added travel day "${title}".`
+        detailText: editingId ? `Updated travel day "${title}".` : `Added travel day "${title}".`,
+        savedTravelDayId: savedDay?.id
       };
     }
 
