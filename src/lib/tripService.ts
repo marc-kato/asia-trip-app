@@ -65,8 +65,12 @@ function isMissingRpcError(error: { code?: string; message?: string } | null | u
 function isPermanentDbError(error: { code?: string; message?: string } | null | undefined): boolean {
   if (!error) return false;
   const code = error.code ?? '';
-  if (/^(22|23|42|P0|PGRST)/.test(code)) return true;
   const msg = (error.message ?? '').toLowerCase();
+  // PostgREST JWT/auth errors (e.g. PGRST301/302/303) are transient until the session refreshes
+  if (/^PGRST30\d$/.test(code) || msg.includes('jwt expired') || msg.includes('invalid jwt')) {
+    return false;
+  }
+  if (/^(22|23|42|P0|PGRST)/.test(code)) return true;
   if (
     msg.includes('row-level security') ||
     msg.includes('permission denied') ||
@@ -82,6 +86,15 @@ let flushInFlight: Promise<{ flushed: number; remaining: number }> | null = null
 
 async function runFlushPendingMutations(): Promise<{ flushed: number; remaining: number }> {
   if (!supabase || !navigator.onLine) {
+    const queued = await loadPendingMutations();
+    return { flushed: 0, remaining: queued.length };
+  }
+
+  // Wait until an authenticated session is active so unauthenticated writes never trigger RLS 42501 drops
+  const {
+    data: { session }
+  } = await supabase.auth.getSession();
+  if (!session) {
     const queued = await loadPendingMutations();
     return { flushed: 0, remaining: queued.length };
   }

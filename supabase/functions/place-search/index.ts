@@ -25,6 +25,25 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 
 const DEFAULT_DEV_ORIGINS = new Set(['http://localhost:5173', 'http://127.0.0.1:5173']);
+const OUTBOUND_FETCH_TIMEOUT_MS = 10_000;
+const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
+const RATE_LIMIT_MAX_REQUESTS = 80;
+const rateLimitBuckets = new Map<number, number[]>();
+
+function checkRateLimit(travelerId: number): { allowed: boolean; retryAfterSeconds: number } {
+  const now = Date.now();
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  const recent = (rateLimitBuckets.get(travelerId) ?? []).filter((ts) => ts > cutoff);
+  if (recent.length >= RATE_LIMIT_MAX_REQUESTS) {
+    const oldest = recent[0] ?? now;
+    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000));
+    rateLimitBuckets.set(travelerId, recent);
+    return { allowed: false, retryAfterSeconds };
+  }
+  recent.push(now);
+  rateLimitBuckets.set(travelerId, recent);
+  return { allowed: true, retryAfterSeconds: 0 };
+}
 
 const GOOGLE_SEARCH_FIELD_MASK = [
   'places.id',
@@ -164,6 +183,7 @@ function isOriginAllowed(origin: string | null): boolean {
     return configured.includes(origin);
   }
 
+  console.warn('place-search: ALLOWED_ORIGINS secret is not set; set it in Supabase Function secrets for strict CORS.');
   if (DEFAULT_DEV_ORIGINS.has(origin)) return true;
   try {
     const parsed = new URL(origin);
@@ -290,10 +310,13 @@ function isAllowedGoogleMapsUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:') return false;
+    if (parsed.port !== '' || parsed.username || parsed.password) return false;
     const host = parsed.hostname.toLowerCase();
     if (ALLOWED_MAP_HOSTS.has(host)) return true;
     // Allow regional Google Maps domains like maps.google.co.th, www.google.com.hk
-    if (/^(www\.|maps\.)?google\.[a-z.]{2,6}$/.test(host)) return true;
+    if (/^(?:www\.|maps\.)?google\.(?:com|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$/.test(host)) {
+      return true;
+    }
     return false;
   } catch {
     return false;
@@ -484,6 +507,7 @@ async function lookupGooglePlaceNearCoords(
   try {
     const res = await fetch('https://places.googleapis.com/v1/places:searchText', {
       method: 'POST',
+      signal: AbortSignal.timeout(OUTBOUND_FETCH_TIMEOUT_MS),
       headers: {
         'Content-Type': 'application/json',
         'X-Goog-Api-Key': googleApiKey,
@@ -536,6 +560,7 @@ async function resolvePhotoUri(googleApiKey: string, photoName: string): Promise
       `https://places.googleapis.com/v1/${photoName}/media?maxWidthPx=480&skipHttpRedirect=true`,
       {
         method: 'GET',
+        signal: AbortSignal.timeout(OUTBOUND_FETCH_TIMEOUT_MS),
         headers: {
           'X-Goog-Api-Key': googleApiKey
         }
@@ -556,6 +581,7 @@ async function fetchPlaceDetailsById(googleApiKey: string, placeId: string) {
   try {
     const res = await fetch(`https://places.googleapis.com/v1/places/${placeId}?languageCode=en`, {
       method: 'GET',
+      signal: AbortSignal.timeout(OUTBOUND_FETCH_TIMEOUT_MS),
       headers: {
         'X-Goog-Api-Key': googleApiKey,
         'X-Goog-FieldMask': GOOGLE_DETAILS_FIELD_MASK
@@ -616,6 +642,7 @@ async function fetchTaxiLocalInfo(
       `https://places.googleapis.com/v1/places/${placeId}?languageCode=${encodeURIComponent(languageCode)}`,
       {
         method: 'GET',
+        signal: AbortSignal.timeout(OUTBOUND_FETCH_TIMEOUT_MS),
         headers: {
           'X-Goog-Api-Key': googleApiKey,
           'X-Goog-FieldMask': GOOGLE_TAXI_FIELD_MASK
@@ -649,6 +676,7 @@ async function resolveShortGoogleMapsLink(
     const res = await fetch(current, {
       method: 'GET',
       redirect: 'manual',
+      signal: AbortSignal.timeout(OUTBOUND_FETCH_TIMEOUT_MS),
       headers: {
         'User-Agent': 'Mozilla/5.0 (compatible; AsiaTripApp/1.0)'
       }
@@ -656,6 +684,7 @@ async function resolveShortGoogleMapsLink(
 
     const loc = res.headers.get('location');
     if (loc && res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
       const nextUrl = new URL(loc, current).toString();
       if (!isAllowedGoogleMapsUrl(nextUrl)) return null;
       const parsed = extractPlaceFromGoogleUrl(nextUrl);
@@ -669,6 +698,8 @@ async function resolveShortGoogleMapsLink(
       const text = (await res.text()).slice(0, 20000);
       const parsed = extractPlaceFromGoogleUrl(text);
       if (parsed) return parsed;
+    } else {
+      await res.body?.cancel().catch(() => {});
     }
     break;
   }
@@ -757,6 +788,18 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: 'Forbidden: traveler account required' }, 403, origin);
     }
 
+    const limit = checkRateLimit(Number(callerRow.id));
+    if (!limit.allowed) {
+      return jsonResponse(
+        {
+          error: `Too many place search requests. Try again in ${limit.retryAfterSeconds}s.`,
+          retryAfterSeconds: limit.retryAfterSeconds
+        },
+        429,
+        origin
+      );
+    }
+
     // 3. Parse request payload
     let body: {
       query?: unknown;
@@ -796,12 +839,15 @@ Deno.serve(async (req) => {
 
     // Action A2: Enrich a pasted full Google Maps URL (name + coords) with a Google Place ID
     if (typeof body.enrichName === 'string' && body.enrichName.trim().length > 0) {
+      const cleanName = body.enrichName.trim().slice(0, 200);
       const lat = typeof body.lat === 'number' && Number.isFinite(body.lat) ? body.lat : null;
       const lng = typeof body.lng === 'number' && Number.isFinite(body.lng) ? body.lng : null;
-      if (!googleApiKey || lat === null || lng === null) {
+      const validCoords =
+        lat !== null && lng !== null && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
+      if (!googleApiKey || !validCoords) {
         return jsonResponse({ configured: Boolean(googleApiKey), place: null }, 200, origin);
       }
-      const place = await lookupGooglePlaceNearCoords(googleApiKey, body.enrichName.trim(), lat, lng);
+      const place = await lookupGooglePlaceNearCoords(googleApiKey, cleanName, lat, lng);
       return jsonResponse({ configured: true, place }, 200, origin);
     }
 
@@ -859,7 +905,7 @@ Deno.serve(async (req) => {
       return jsonResponse({ configured: false, results: [] }, 200, origin);
     }
 
-    const cityName = typeof body.cityName === 'string' ? body.cityName.trim() : '';
+    const cityName = typeof body.cityName === 'string' ? body.cityName.trim().slice(0, 100) : '';
     const lat = typeof body.lat === 'number' && Number.isFinite(body.lat) ? body.lat : null;
     const lng = typeof body.lng === 'number' && Number.isFinite(body.lng) ? body.lng : null;
 
@@ -886,6 +932,7 @@ Deno.serve(async (req) => {
 
     const googleRes = await fetch('https://places.googleapis.com/v1/places:searchText', {
       method: 'POST',
+      signal: AbortSignal.timeout(OUTBOUND_FETCH_TIMEOUT_MS),
       headers: {
         'Content-Type': 'application/json',
         'X-Goog-Api-Key': googleApiKey,

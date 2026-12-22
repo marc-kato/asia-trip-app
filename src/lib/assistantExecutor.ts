@@ -32,6 +32,7 @@ import {
   type NewItineraryInput,
   type NewTravelDayInput
 } from './tripService';
+import { safeHttpUrl } from './url';
 
 export interface AssistantExecutorDeps {
   getLatestData: () => TripData | null;
@@ -158,9 +159,10 @@ export async function executeAssistantAction(
       const doc = docId !== null ? latest.docs.find((d) => d.id === docId) : null;
       if (!doc) return { error: 'Could not find that checklist or document item.' };
 
+      const isAdmin = deps.currentTraveler.role === 'admin';
       const requestedTarget =
         typeof args.target_traveler_id === 'number' ? args.target_traveler_id : deps.currentTraveler.id;
-      const targetTravelerId = canEditShared ? requestedTarget : deps.currentTraveler.id;
+      const targetTravelerId = isAdmin ? requestedTarget : deps.currentTraveler.id;
       const isSingleGroupCheck = doc.kind === 'ticket' && doc.track_per_person === false;
       const currentlyChecked = isSingleGroupCheck
         ? doc.checked_by.length > 0
@@ -238,7 +240,12 @@ export async function executeAssistantAction(
     case 'delete_shopping_item': {
       const docId = typeof args.doc_id === 'number' ? args.doc_id : null;
       const doc = docId !== null ? latest.docs.find((d) => d.id === docId) : null;
-      if (!doc) return { error: 'Could not find that shopping item.' };
+      if (!doc || doc.kind !== 'shopping') {
+        return { error: 'Could not find that shopping item.' };
+      }
+      if (doc.created_by !== deps.currentTraveler.id && deps.currentTraveler.role !== 'admin') {
+        return { error: 'You can only remove items from your own shopping list.' };
+      }
 
       const { nextData, error } = await deleteShoppingItem(doc.id, latest, deps.useRemote);
       if (error) return { error };
@@ -414,7 +421,7 @@ export async function executeAssistantAction(
             ? [deps.currentTraveler.id]
             : [];
       const notes = typeof args.notes === 'string' ? args.notes.trim() || null : null;
-      const url = typeof args.url === 'string' ? args.url.trim() || null : null;
+      const url = typeof args.url === 'string' ? safeHttpUrl(args.url) : null;
 
       const rawLocationInputs = extractLocationInputs(args.locations);
       const rawLocName = typeof args.location_name === 'string' ? args.location_name.trim() : '';
@@ -521,17 +528,38 @@ export async function executeAssistantAction(
       if (args.time_label === null || typeof args.time_label === 'string') {
         patch.time_label = args.time_label;
       }
-      if (typeof args.category === 'string') patch.category = args.category as ItemCategory;
+      if (typeof args.category === 'string') {
+        patch.category = args.category as ItemCategory;
+        if (args.category !== 'transit') {
+          patch.transit_mode = null;
+        }
+      }
       if (typeof args.transit_mode === 'string') {
-        patch.transit_mode = args.transit_mode as TransitMode;
+        const effectiveCategory = patch.category ?? existing.category;
+        if (effectiveCategory === 'transit') {
+          patch.transit_mode = args.transit_mode as TransitMode;
+        }
       }
       if (typeof args.status === 'string') patch.status = args.status as ItemStatus;
       if (typeof args.scope === 'string') patch.scope = args.scope as ItemScope;
       if (Array.isArray(args.traveler_ids)) {
         patch.traveler_ids = args.traveler_ids.filter((id): id is number => typeof id === 'number');
       }
+      if (patch.scope === 'all') {
+        patch.traveler_ids = [];
+      } else if (patch.scope === 'individual') {
+        const nextIds = patch.traveler_ids ?? existing.traveler_ids;
+        if (nextIds.length === 0) {
+          patch.traveler_ids = [deps.currentTraveler.id];
+        }
+      }
       if (args.notes === null || typeof args.notes === 'string') patch.notes = args.notes;
-      if (typeof args.url === 'string') patch.url = args.url;
+      if (args.url === null) {
+        patch.url = null;
+      } else if (typeof args.url === 'string') {
+        const cleanUrl = safeHttpUrl(args.url);
+        if (cleanUrl) patch.url = cleanUrl;
+      }
 
       const targetCityId =
         typeof patch.city_id === 'number' ? patch.city_id : existing.city_id;

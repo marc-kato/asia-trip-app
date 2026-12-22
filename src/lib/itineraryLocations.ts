@@ -1,4 +1,5 @@
 import type { ItineraryItem, ItineraryLocation } from '../data/types';
+import { safeHttpUrl } from './url';
 
 function isValidCoordPair(lat: unknown, lng: unknown): lat is number {
   return (
@@ -27,14 +28,14 @@ export function normalizeItineraryLocations(
     if (!entry || typeof entry !== 'object') continue;
     const name = typeof entry.name === 'string' ? entry.name.trim() : '';
     const note = typeof entry.note === 'string' ? entry.note.trim() || null : null;
-    const url = typeof entry.url === 'string' ? entry.url.trim() || null : null;
+    const url = typeof entry.url === 'string' ? safeHttpUrl(entry.url) : null;
     const hours_note = typeof entry.hours_note === 'string' ? entry.hours_note.trim() || null : null;
     const google_place_id =
       typeof entry.google_place_id === 'string' && /^[A-Za-z0-9_-]{8,256}$/.test(entry.google_place_id.trim())
         ? entry.google_place_id.trim()
         : null;
     const google_maps_uri =
-      typeof entry.google_maps_uri === 'string' ? entry.google_maps_uri.trim() || null : null;
+      typeof entry.google_maps_uri === 'string' ? safeHttpUrl(entry.google_maps_uri) : null;
     const validCoords = isValidCoordPair(entry.lat, entry.lng);
     const lat = validCoords ? (entry.lat as number) : null;
     const lng = validCoords ? (entry.lng as number) : null;

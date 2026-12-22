@@ -15,6 +15,24 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 
 const DEFAULT_DEV_ORIGINS = new Set(['http://localhost:5173', 'http://127.0.0.1:5173']);
+const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
+const RATE_LIMIT_MAX_REQUESTS = 20;
+const rateLimitBuckets = new Map<number, number[]>();
+
+function checkRateLimit(adminId: number): { allowed: boolean; retryAfterSeconds: number } {
+  const now = Date.now();
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  const recent = (rateLimitBuckets.get(adminId) ?? []).filter((ts) => ts > cutoff);
+  if (recent.length >= RATE_LIMIT_MAX_REQUESTS) {
+    const oldest = recent[0] ?? now;
+    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000));
+    rateLimitBuckets.set(adminId, recent);
+    return { allowed: false, retryAfterSeconds };
+  }
+  recent.push(now);
+  rateLimitBuckets.set(adminId, recent);
+  return { allowed: true, retryAfterSeconds: 0 };
+}
 
 function isOriginAllowed(origin: string | null): boolean {
   if (!origin) return false;
@@ -141,6 +159,15 @@ Deno.serve(async (req) => {
     }
     if (!callerRow || callerRow.role !== 'admin') {
       return jsonResponse({ error: 'Forbidden: admin role required' }, 403, origin);
+    }
+
+    const limit = checkRateLimit(Number(callerRow.id));
+    if (!limit.allowed) {
+      return jsonResponse(
+        { error: `Too many password updates. Try again in ${limit.retryAfterSeconds}s.` },
+        429,
+        origin
+      );
     }
 
     // 3. Parse & validate request payload

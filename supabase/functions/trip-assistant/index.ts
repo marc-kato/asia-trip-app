@@ -108,6 +108,7 @@ function isOriginAllowed(origin: string | null): boolean {
     return configured.includes(origin);
   }
 
+  console.warn('trip-assistant: ALLOWED_ORIGINS secret is not set; set it in Supabase Function secrets for strict CORS.');
   if (DEFAULT_DEV_ORIGINS.has(origin)) return true;
   try {
     const parsed = new URL(origin);
@@ -821,8 +822,9 @@ function validateAndSanitizeAction(
       if (docId === undefined) return null;
       const checked = typeof rawArgs.checked === 'boolean' ? rawArgs.checked : undefined;
       const requestedTarget = cleanOptionalInt(rawArgs.target_traveler_id);
+      const isAdmin = caller.role === 'admin';
       const targetTravelerId =
-        canEditShared && requestedTarget && requestedTarget > 0 ? requestedTarget : caller.id;
+        isAdmin && requestedTarget && requestedTarget > 0 ? requestedTarget : caller.id;
       const targetingOther = targetTravelerId !== caller.id;
       return {
         id,

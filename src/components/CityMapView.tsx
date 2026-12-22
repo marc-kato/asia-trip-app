@@ -133,6 +133,7 @@ export function CityMapView({
   const routeRef = useRef<RouteResult | null>(null);
   const travelModeRef = useRef<TravelMode>('walking');
   const navigatingRef = useRef(false);
+  const mountedRef = useRef(true);
 
   const [mapError, setMapError] = useState<string | null>(null);
 
@@ -190,6 +191,7 @@ export function CityMapView({
   // Re-acquire screen wake lock when returning to the app during active navigation
   useEffect(() => {
     if (!navigating) return;
+    let cancelled = false;
     const onVisibility = async () => {
       if (document.visibilityState !== 'visible') return;
       try {
@@ -197,14 +199,23 @@ export function CityMapView({
           wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
         };
         if (navWithWake.wakeLock) {
-          wakeLockRef.current = await navWithWake.wakeLock.request('screen');
+          const lock = await navWithWake.wakeLock.request('screen');
+          if (cancelled || !mountedRef.current || !navigatingRef.current) {
+            lock.release().catch(() => {});
+            return;
+          }
+          wakeLockRef.current?.release().catch(() => {});
+          wakeLockRef.current = lock;
         }
       } catch {
         // Ignore if unsupported
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [navigating]);
 
   // Offline Map Tile Caching state
@@ -500,6 +511,7 @@ export function CityMapView({
   async function startNavigation() {
     if (!selectedPin) return;
     setDirectionsOpen(true);
+    navigatingRef.current = true;
     setNavigating(true);
     setArrived(false);
     setCurrentStepIdx(0);
@@ -512,11 +524,19 @@ export function CityMapView({
         wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
       };
       if (navWithWake.wakeLock) {
-        wakeLockRef.current = await navWithWake.wakeLock.request('screen');
+        const lock = await navWithWake.wakeLock.request('screen');
+        if (!mountedRef.current || !navigatingRef.current) {
+          lock.release().catch(() => {});
+          return;
+        }
+        wakeLockRef.current?.release().catch(() => {});
+        wakeLockRef.current = lock;
       }
     } catch {
       // Optional enhancement; ignore if unsupported
     }
+
+    if (!mountedRef.current || !navigatingRef.current) return;
 
     if ('geolocation' in navigator) {
       if (watchIdRef.current !== null) {
@@ -525,6 +545,7 @@ export function CityMapView({
       setGpsStatus('Live navigation active · tracking GPS…');
       watchIdRef.current = navigator.geolocation.watchPosition(
         (pos) => {
+          if (!mountedRef.current) return;
           const { latitude, longitude } = pos.coords;
           setGpsCoords({ lat: latitude, lng: longitude });
           setGpsStatus('Live GPS tracking active');
@@ -534,6 +555,7 @@ export function CityMapView({
           }
         },
         () => {
+          if (!mountedRef.current) return;
           setGpsStatus('GPS unavailable — you can still step through directions manually.');
         },
         { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 }
@@ -611,7 +633,10 @@ export function CityMapView({
 
   // Cleanup GPS watch + wake lock on unmount
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      navigatingRef.current = false;
       stopNavigation();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -924,6 +949,7 @@ export function CityMapView({
     setGpsStatus('Finding GPS…');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        if (!mountedRef.current) return;
         const { latitude, longitude } = pos.coords;
         setGpsCoords({ lat: latitude, lng: longitude });
         setUseGpsOrigin(true);
@@ -933,6 +959,7 @@ export function CityMapView({
         mapRef.current?.flyTo({ center: [longitude, latitude], zoom: 14, duration: 600 });
       },
       () => {
+        if (!mountedRef.current) return;
         setGpsStatus('Location permission denied or unavailable.');
       },
       { enableHighAccuracy: true, timeout: 10000 }

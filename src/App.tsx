@@ -13,6 +13,7 @@ import {
   Palette,
   Plus,
   RefreshCw,
+  Search,
   Sparkles,
   Wifi,
   X
@@ -21,9 +22,9 @@ import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { clearOfflineData, loadPendingMutations } from './lib/offlineStore';
 import { applyTheme, getSavedTheme, type ThemeId } from './lib/theme';
 import { formatReminderTime, getActionableDocReminders } from './lib/docReminders';
-import { executeAssistantAction } from './lib/assistantExecutor';
 import type { AssistantAction, AssistantChatMessage } from './lib/assistantService';
 import type { PlaceResult } from './lib/placeSearch';
+import type { TripSearchResult } from './lib/tripSearch';
 import {
   addCity,
   addItineraryItem,
@@ -66,21 +67,44 @@ import type { TripData } from './data/fallbackSeed';
 import type { City, DocItem, Flight, ItineraryItem, Stay, TransitMode, TravelDay, TravelerRole } from './data/types';
 import { AuthGate } from './components/AuthGate';
 import { ItineraryView } from './components/ItineraryView';
-import { MoveLocationModal } from './components/MoveLocationModal';
-import { PlanModal } from './components/PlanModal';
-import { StaysFlightsView, type StaysSectionTab } from './components/StaysFlightsView';
-import { DocsView } from './components/DocsView';
+import type { StaysSectionTab } from './components/StaysFlightsView';
+import type { OpenTravelDayRequest } from './components/TripOverviewView';
+import { UpdateBanner } from './components/UpdateBanner';
+import { useAppUpdate } from './lib/useAppUpdate';
 
 const CityMapView = lazy(() =>
   import('./components/CityMapView').then((mod) => ({ default: mod.CityMapView }))
 );
-import { ThemePickerModal } from './components/ThemePickerModal';
-import { TripAssistantModal } from './components/TripAssistantModal';
-import { TripOverviewView, type OpenTravelDayRequest } from './components/TripOverviewView';
-import { AddCityModal } from './components/AddCityModal';
-import { TravelDayModal } from './components/TravelDayModal';
-import { UpdateBanner } from './components/UpdateBanner';
-import { useAppUpdate } from './lib/useAppUpdate';
+const TripOverviewView = lazy(() =>
+  import('./components/TripOverviewView').then((mod) => ({ default: mod.TripOverviewView }))
+);
+const StaysFlightsView = lazy(() =>
+  import('./components/StaysFlightsView').then((mod) => ({ default: mod.StaysFlightsView }))
+);
+const DocsView = lazy(() =>
+  import('./components/DocsView').then((mod) => ({ default: mod.DocsView }))
+);
+const TripAssistantModal = lazy(() =>
+  import('./components/TripAssistantModal').then((mod) => ({ default: mod.TripAssistantModal }))
+);
+const PlanModal = lazy(() =>
+  import('./components/PlanModal').then((mod) => ({ default: mod.PlanModal }))
+);
+const MoveLocationModal = lazy(() =>
+  import('./components/MoveLocationModal').then((mod) => ({ default: mod.MoveLocationModal }))
+);
+const AddCityModal = lazy(() =>
+  import('./components/AddCityModal').then((mod) => ({ default: mod.AddCityModal }))
+);
+const TravelDayModal = lazy(() =>
+  import('./components/TravelDayModal').then((mod) => ({ default: mod.TravelDayModal }))
+);
+const ThemePickerModal = lazy(() =>
+  import('./components/ThemePickerModal').then((mod) => ({ default: mod.ThemePickerModal }))
+);
+const SearchModal = lazy(() =>
+  import('./components/SearchModal').then((mod) => ({ default: mod.SearchModal }))
+);
 
 type AppTab = 'itinerary' | 'map' | 'stays' | 'docs';
 
@@ -170,6 +194,7 @@ export default function App() {
   const [showAllSideCities, setShowAllSideCities] = useState(false);
   const [dismissedReminderKey, setDismissedReminderKey] = useState<string | null>(null);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantMessages, setAssistantMessages] = useState<AssistantChatMessage[]>([]);
   const [returnToAssistantAfterModal, setReturnToAssistantAfterModal] = useState<
@@ -179,7 +204,9 @@ export default function App() {
   const lastAutoSyncRef = useRef<number>(0);
   const appUpdate = useAppUpdate();
 
-  const useRemote = Boolean(isSupabaseConfigured && session && !previewMode);
+  const hasOfflineCachedAuth = Boolean(!isOnline && offlineEmail);
+  const useRemote = Boolean(isSupabaseConfigured && !previewMode && (session || hasOfflineCachedAuth));
+  const hasLiveSession = Boolean(isSupabaseConfigured && session && !previewMode);
 
   const commitTripData = useCallback((next: TripData | null) => {
     tripDataRef.current = next;
@@ -262,7 +289,7 @@ export default function App() {
     const seq = ++refreshSeqRef.current;
     setSyncing(true);
     try {
-      const result = await fetchTripData(useRemote);
+      const result = await fetchTripData(hasLiveSession);
       if (seq !== refreshSeqRef.current) return;
       commitTripData(result.data);
       setPendingCount(result.pendingCount);
@@ -287,9 +314,7 @@ export default function App() {
         setSyncing(false);
       }
     }
-  }, [useRemote, commitTripData]);
-
-  const hasOfflineCachedAuth = Boolean(!isOnline && offlineEmail);
+  }, [hasLiveSession, commitTripData]);
 
   // Initial load once authorized, offline-cached, or in preview mode
   useEffect(() => {
@@ -300,7 +325,7 @@ export default function App() {
 
   // Auto-refresh when returning to the app/tab so updates from other travelers appear automatically
   useEffect(() => {
-    if (!useRemote) return;
+    if (!hasLiveSession) return;
     const maybeRefresh = () => {
       if (document.visibilityState === 'hidden' || !navigator.onLine) return;
       const now = Date.now();
@@ -315,17 +340,17 @@ export default function App() {
       document.removeEventListener('visibilitychange', maybeRefresh);
       window.removeEventListener('focus', maybeRefresh);
     };
-  }, [useRemote, refreshData]);
+  }, [hasLiveSession, refreshData]);
 
   // Also refresh when switching tabs (throttled to 10s)
   useEffect(() => {
-    if (!useRemote || !navigator.onLine) return;
+    if (!hasLiveSession || !navigator.onLine) return;
     const now = Date.now();
     if (now - lastAutoSyncRef.current > 10000) {
       lastAutoSyncRef.current = now;
       refreshData();
     }
-  }, [activeTab, useRemote, refreshData]);
+  }, [activeTab, hasLiveSession, refreshData]);
 
   // Reset scroll to the top when switching tabs (unless jumping to a specific plan)
   useLayoutEffect(() => {
@@ -338,7 +363,7 @@ export default function App() {
   useEffect(() => {
     const onOnline = async () => {
       setIsOnline(true);
-      if (useRemote) {
+      if (hasLiveSession) {
         await flushPendingMutations();
         await refreshData();
       }
@@ -351,7 +376,19 @@ export default function App() {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [useRemote, refreshData]);
+  }, [hasLiveSession, refreshData]);
+
+  // Quick Cmd+K / Ctrl+K shortcut to open offline search on desktop
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const handleManualSync = useCallback(() => {
     void refreshData();
@@ -383,6 +420,7 @@ export default function App() {
       setToastError(null);
       setToastNotice(null);
       setMovingLocationTarget(null);
+      setSearchOpen(false);
       setAssistantOpen(false);
       setAssistantMessages([]);
       initialCityResolvedRef.current = false;
@@ -786,6 +824,7 @@ export default function App() {
     if (!currentTraveler) {
       return { error: 'Traveler profile not loaded.' };
     }
+    const { executeAssistantAction } = await import('./lib/assistantExecutor');
     return executeAssistantAction(
       action,
       {
@@ -830,6 +869,55 @@ export default function App() {
       preResolvedPlace,
       preResolvedPlaces
     );
+  }
+
+  function handleSelectSearchResult(result: TripSearchResult) {
+    if (result.kind === 'plan' && result.plan) {
+      const item = result.plan;
+      if (item.city_id !== null) {
+        if (!myCities.some((c) => c.id === item.city_id)) {
+          setShowAllSideCities(true);
+        }
+        setActiveCityId(item.city_id);
+        setShowOverview(false);
+        setFocusedPinKey(null);
+        setFocusedPlanRequest({ itemId: item.id, nonce: Date.now() });
+      } else {
+        setShowOverview(true);
+        setFocusedPlanRequest(null);
+      }
+      setActiveTab('itinerary');
+      return;
+    }
+
+    if (result.kind === 'stay' && result.stay) {
+      if (!myCities.some((c) => c.id === result.stay!.city_id)) {
+        setShowAllSideCities(true);
+      }
+      setActiveCityId(result.stay.city_id);
+      setShowOverview(false);
+      setStaysSectionRequest({ section: 'stays', nonce: Date.now() });
+      setActiveTab('stays');
+      return;
+    }
+
+    if (result.kind === 'flight') {
+      setShowOverview(true);
+      setStaysSectionRequest({ section: 'flights', nonce: Date.now() });
+      setActiveTab('stays');
+      return;
+    }
+
+    if (result.kind === 'doc') {
+      setActiveTab('docs');
+      return;
+    }
+
+    if (result.kind === 'travel_day') {
+      setShowOverview(true);
+      setFocusedPlanRequest(null);
+      setActiveTab('itinerary');
+    }
   }
 
   function handleEditSavedAssistantItem(itemId: number) {
@@ -1045,6 +1133,16 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Search trip"
+              title="Search plans, hotels, flights & docs (offline)"
+              className="p-1.5 rounded-full text-slate-500 hover:text-teal-700 hover:bg-slate-100"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => setThemeModalOpen(true)}
               aria-label="Choose app theme"
               title="Change theme / Dark Mode"
@@ -1143,57 +1241,65 @@ export default function App() {
       >
         {activeTab === 'itinerary' && currentTraveler && (
           showOverview ? (
-            <TripOverviewView
-              cities={tripData.cities}
-              stays={tripData.stays}
-              items={tripData.itineraryItems}
-              flights={tripData.flights}
-              travelDays={tripData.travelDays ?? []}
-              travelers={tripData.travelers}
-              currentTravelerId={currentTraveler.id}
-              todayIso={todayIso}
-              canEdit={canAddCity}
-              onOpenCity={(cityId) => {
-                setActiveCityId(cityId);
-                setShowOverview(false);
-                setFocusedPlanRequest(null);
-              }}
-              onOpenPlan={(item) => {
-                if (item.city_id !== null) {
-                  if (!myCities.some((c) => c.id === item.city_id)) {
-                    setShowAllSideCities(true);
-                  }
-                  setActiveCityId(item.city_id);
+            <Suspense
+              fallback={
+                <div className="py-12 text-center text-xs text-slate-500">
+                  Loading trip overview…
+                </div>
+              }
+            >
+              <TripOverviewView
+                cities={tripData.cities}
+                stays={tripData.stays}
+                items={tripData.itineraryItems}
+                flights={tripData.flights}
+                travelDays={tripData.travelDays ?? []}
+                travelers={tripData.travelers}
+                currentTravelerId={currentTraveler.id}
+                todayIso={todayIso}
+                canEdit={canAddCity}
+                onOpenCity={(cityId) => {
+                  setActiveCityId(cityId);
                   setShowOverview(false);
-                  setFocusedPinKey(null);
-                  setFocusedPlanRequest({ itemId: item.id, nonce: Date.now() });
-                } else if (canAddCity) {
+                  setFocusedPlanRequest(null);
+                }}
+                onOpenPlan={(item) => {
+                  if (item.city_id !== null) {
+                    if (!myCities.some((c) => c.id === item.city_id)) {
+                      setShowAllSideCities(true);
+                    }
+                    setActiveCityId(item.city_id);
+                    setShowOverview(false);
+                    setFocusedPinKey(null);
+                    setFocusedPlanRequest({ itemId: item.id, nonce: Date.now() });
+                  } else if (canAddCity) {
+                    setEditingItem(item);
+                    setPlanDefaultCityId(item.city_id);
+                    setPlanDefaultDate(item.item_date);
+                    setPlanModalOpen(true);
+                  }
+                }}
+                onEditPlan={(item) => {
                   setEditingItem(item);
                   setPlanDefaultCityId(item.city_id);
                   setPlanDefaultDate(item.item_date);
                   setPlanModalOpen(true);
-                }
-              }}
-              onEditPlan={(item) => {
-                setEditingItem(item);
-                setPlanDefaultCityId(item.city_id);
-                setPlanDefaultDate(item.item_date);
-                setPlanModalOpen(true);
-              }}
-              onOpenFlights={() => {
-                setStaysSectionRequest({ section: 'flights', nonce: Date.now() });
-                setActiveTab('stays');
-              }}
-              onAddTravelDay={(suggestedDate) => {
-                setEditingTravelDay(null);
-                setTravelDayInitialDate(suggestedDate);
-                setTravelDaySuggestedTitle('');
-                setTravelDaySuggestedIcon(null);
-                setTravelDayModalOpen(true);
-              }}
-              onOpenTravelDay={handleOpenTravelDay}
-              onReorderDayEntries={handleReorderDayEntries}
-            />
+                }}
+                onOpenFlights={() => {
+                  setStaysSectionRequest({ section: 'flights', nonce: Date.now() });
+                  setActiveTab('stays');
+                }}
+                onAddTravelDay={(suggestedDate) => {
+                  setEditingTravelDay(null);
+                  setTravelDayInitialDate(suggestedDate);
+                  setTravelDaySuggestedTitle('');
+                  setTravelDaySuggestedIcon(null);
+                  setTravelDayModalOpen(true);
+                }}
+                onOpenTravelDay={handleOpenTravelDay}
+                onReorderDayEntries={handleReorderDayEntries}
+              />
+            </Suspense>
           ) : (
             <ItineraryView
               city={activeCity}
@@ -1277,51 +1383,67 @@ export default function App() {
         )}
 
         {activeTab === 'stays' && currentTraveler && (
-          <StaysFlightsView
-            city={activeCity}
-            cities={barCities}
-            allCities={tripData.cities}
-            showAllTrip={showOverview}
-            stays={tripData.stays}
-            flights={tripData.flights}
-            travelers={tripData.travelers}
-            currentTravelerId={currentTraveler.id}
-            canEdit={canAddCity}
-            sectionRequest={staysSectionRequest}
-            onSelectCity={(cityId) => {
-              setActiveCityId(cityId);
-              setShowOverview(false);
-            }}
-            onOpenStayOnMap={(stay) => {
-              setActiveCityId(stay.city_id);
-              setShowOverview(false);
-              setFocusedPinKey(`stay-${stay.id}`);
-              setActiveTab('map');
-            }}
-            onSaveStay={handleSaveStay}
-            onDeleteStay={handleDeleteStay}
-            onSaveFlight={handleSaveFlight}
-            onDeleteFlight={handleDeleteFlight}
-          />
+          <Suspense
+            fallback={
+              <div className="py-12 text-center text-xs text-slate-500">
+                Loading stays &amp; flights…
+              </div>
+            }
+          >
+            <StaysFlightsView
+              city={activeCity}
+              cities={barCities}
+              allCities={tripData.cities}
+              showAllTrip={showOverview}
+              stays={tripData.stays}
+              flights={tripData.flights}
+              travelers={tripData.travelers}
+              currentTravelerId={currentTraveler.id}
+              canEdit={canAddCity}
+              sectionRequest={staysSectionRequest}
+              onSelectCity={(cityId) => {
+                setActiveCityId(cityId);
+                setShowOverview(false);
+              }}
+              onOpenStayOnMap={(stay) => {
+                setActiveCityId(stay.city_id);
+                setShowOverview(false);
+                setFocusedPinKey(`stay-${stay.id}`);
+                setActiveTab('map');
+              }}
+              onSaveStay={handleSaveStay}
+              onDeleteStay={handleDeleteStay}
+              onSaveFlight={handleSaveFlight}
+              onDeleteFlight={handleDeleteFlight}
+            />
+          </Suspense>
         )}
 
         {activeTab === 'docs' && currentTraveler && (
-          <DocsView
-            city={activeCity}
-            docs={tripData.docs}
-            travelers={tripData.travelers}
-            currentTraveler={currentTraveler}
-            todayIso={todayIso}
-            useRemote={useRemote}
-            isOnline={isOnline}
-            onNotify={showSuccessNotice}
-            onToggleDoc={handleToggleDoc}
-            onSaveTicket={handleSaveTicket}
-            onDeleteTicket={handleDeleteTicket}
-            onAddShopping={handleAddShopping}
-            onDeleteShopping={handleDeleteShopping}
-            onChangeTravelerRole={handleChangeTravelerRole}
-          />
+          <Suspense
+            fallback={
+              <div className="py-12 text-center text-xs text-slate-500">
+                Loading docs &amp; checklists…
+              </div>
+            }
+          >
+            <DocsView
+              city={activeCity}
+              docs={tripData.docs}
+              travelers={tripData.travelers}
+              currentTraveler={currentTraveler}
+              todayIso={todayIso}
+              useRemote={useRemote}
+              isOnline={isOnline}
+              onNotify={showSuccessNotice}
+              onToggleDoc={handleToggleDoc}
+              onSaveTicket={handleSaveTicket}
+              onDeleteTicket={handleDeleteTicket}
+              onAddShopping={handleAddShopping}
+              onDeleteShopping={handleDeleteShopping}
+              onChangeTravelerRole={handleChangeTravelerRole}
+            />
+          </Suspense>
         )}
       </main>
 
@@ -1382,148 +1504,162 @@ export default function App() {
         )}
       </nav>
 
-      {/* Add / Edit Itinerary Plan Modal */}
-      {planModalOpen && currentTraveler && (
-        <PlanModal
-          cities={tripData.cities}
-          defaultCityId={planDefaultCityId}
-          defaultDate={planDefaultDate}
-          travelers={tripData.travelers}
-          currentTravelerId={currentTraveler.id}
-          editingItem={editingItem}
-          onClose={() => {
-            const shouldReturnToAssistant = returnToAssistantAfterModal === 'plan';
-            setPlanModalOpen(false);
-            setEditingItem(null);
-            setPlanDefaultDate(null);
-            if (shouldReturnToAssistant) {
-              setReturnToAssistantAfterModal(null);
-              setAssistantOpen(true);
-            }
-          }}
-          onSave={handleSavePlan}
-          onDelete={handleDeletePlan}
-        />
-      )}
-      {/* Move Location to Existing or New Plan Modal */}
-      {movingLocationTarget && currentTraveler && (() => {
-        const sourceItem = tripData.itineraryItems.find((it) => it.id === movingLocationTarget.itemId);
-        if (!sourceItem) return null;
-        return (
-          <MoveLocationModal
-            key={`${sourceItem.id}-${movingLocationTarget.locationIndex}`}
-            sourceItem={sourceItem}
-            locationIndex={movingLocationTarget.locationIndex}
+      {/* Lazy-Loaded Modals */}
+      <Suspense fallback={null}>
+        {/* Offline Global Search Modal */}
+        {searchOpen && (
+          <SearchModal
+            tripData={tripData}
+            onSelectResult={handleSelectSearchResult}
+            onClose={() => setSearchOpen(false)}
+          />
+        )}
+
+        {/* Add / Edit Itinerary Plan Modal */}
+        {planModalOpen && currentTraveler && (
+          <PlanModal
             cities={tripData.cities}
-            items={tripData.itineraryItems}
+            defaultCityId={planDefaultCityId}
+            defaultDate={planDefaultDate}
             travelers={tripData.travelers}
             currentTravelerId={currentTraveler.id}
-            onClose={() => setMovingLocationTarget(null)}
-            onConfirm={handleMoveLocation}
+            editingItem={editingItem}
+            onClose={() => {
+              const shouldReturnToAssistant = returnToAssistantAfterModal === 'plan';
+              setPlanModalOpen(false);
+              setEditingItem(null);
+              setPlanDefaultDate(null);
+              if (shouldReturnToAssistant) {
+                setReturnToAssistantAfterModal(null);
+                setAssistantOpen(true);
+              }
+            }}
+            onSave={handleSavePlan}
+            onDelete={handleDeletePlan}
           />
-        );
-      })()}
-      {/* Add / Edit City Modal */}
-      {addCityModalOpen && currentTraveler && (
-        <AddCityModal
-          existingCities={tripData.cities}
-          travelers={tripData.travelers}
-          currentTravelerId={currentTraveler.id}
-          editingCity={editingCity}
-          canDelete={canAddCity}
-          cityStayCount={
-            editingCity ? tripData.stays.filter((s) => s.city_id === editingCity.id).length : 0
-          }
-          cityPlanCount={
-            editingCity
-              ? tripData.itineraryItems.filter((it) => it.city_id === editingCity.id).length
-              : 0
-          }
-          onClose={() => {
-            setAddCityModalOpen(false);
-            setEditingCity(null);
-          }}
-          onSave={handleSaveCity}
-          onDelete={handleDeleteCity}
-        />
-      )}
+        )}
 
-      {/* Add / Edit Travel Day Card Modal */}
-      {travelDayModalOpen && currentTraveler && (
-        <TravelDayModal
-          cities={tripData.cities}
-          existingTravelDays={tripData.travelDays ?? []}
-          travelers={tripData.travelers}
-          currentTravelerId={currentTraveler.id}
-          editingTravelDay={editingTravelDay}
-          initialDate={travelDayInitialDate}
-          suggestedTitle={travelDaySuggestedTitle}
-          suggestedIcon={travelDaySuggestedIcon}
-          items={tripData.itineraryItems}
-          onClose={() => {
-            const shouldReturnToAssistant = returnToAssistantAfterModal === 'travel_day';
-            setTravelDayModalOpen(false);
-            setEditingTravelDay(null);
-            setTravelDayInitialDate(null);
-            setTravelDaySuggestedTitle('');
-            setTravelDaySuggestedIcon(null);
-            if (shouldReturnToAssistant) {
-              setReturnToAssistantAfterModal(null);
-              setAssistantOpen(true);
+        {/* Move Location to Existing or New Plan Modal */}
+        {movingLocationTarget && currentTraveler && (() => {
+          const sourceItem = tripData.itineraryItems.find((it) => it.id === movingLocationTarget.itemId);
+          if (!sourceItem) return null;
+          return (
+            <MoveLocationModal
+              key={`${sourceItem.id}-${movingLocationTarget.locationIndex}`}
+              sourceItem={sourceItem}
+              locationIndex={movingLocationTarget.locationIndex}
+              cities={tripData.cities}
+              items={tripData.itineraryItems}
+              travelers={tripData.travelers}
+              currentTravelerId={currentTraveler.id}
+              onClose={() => setMovingLocationTarget(null)}
+              onConfirm={handleMoveLocation}
+            />
+          );
+        })()}
+
+        {/* Add / Edit City Modal */}
+        {addCityModalOpen && currentTraveler && (
+          <AddCityModal
+            existingCities={tripData.cities}
+            travelers={tripData.travelers}
+            currentTravelerId={currentTraveler.id}
+            editingCity={editingCity}
+            canDelete={canAddCity}
+            cityStayCount={
+              editingCity ? tripData.stays.filter((s) => s.city_id === editingCity.id).length : 0
             }
-          }}
-          onSave={handleSaveTravelDay}
-          onDelete={handleDeleteTravelDay}
-          onAddPlanForDate={(dateIso) => {
-            setTravelDayModalOpen(false);
-            setReturnToAssistantAfterModal(null);
-            setEditingItem(null);
-            setPlanDefaultCityId(null);
-            setPlanDefaultDate(dateIso);
-            setPlanModalOpen(true);
-          }}
-          onEditPlan={(item) => {
-            setTravelDayModalOpen(false);
-            setReturnToAssistantAfterModal(null);
-            setEditingItem(item);
-            setPlanDefaultCityId(item.city_id);
-            setPlanDefaultDate(item.item_date);
-            setPlanModalOpen(true);
-          }}
-        />
-      )}
+            cityPlanCount={
+              editingCity
+                ? tripData.itineraryItems.filter((it) => it.city_id === editingCity.id).length
+                : 0
+            }
+            onClose={() => {
+              setAddCityModalOpen(false);
+              setEditingCity(null);
+            }}
+            onSave={handleSaveCity}
+            onDelete={handleDeleteCity}
+          />
+        )}
 
-      {/* AI Trip Assistant Modal */}
-      {assistantOpen && currentTraveler && (
-        <TripAssistantModal
-          tripData={tripData}
-          currentTraveler={currentTraveler}
-          activeCity={activeCity}
-          activeTab={activeTab}
-          todayIso={todayIso}
-          isOnline={isOnline}
-          previewMode={previewMode}
-          accessToken={session?.access_token ?? null}
-          messages={assistantMessages}
-          setMessages={setAssistantMessages}
-          onExecuteAction={handleExecuteAssistantAction}
-          onEditSavedItem={handleEditSavedAssistantItem}
-          onEditSavedTravelDay={handleEditSavedAssistantTravelDay}
-          onClose={() => setAssistantOpen(false)}
-        />
-      )}
+        {/* Add / Edit Travel Day Card Modal */}
+        {travelDayModalOpen && currentTraveler && (
+          <TravelDayModal
+            cities={tripData.cities}
+            existingTravelDays={tripData.travelDays ?? []}
+            travelers={tripData.travelers}
+            currentTravelerId={currentTraveler.id}
+            editingTravelDay={editingTravelDay}
+            initialDate={travelDayInitialDate}
+            suggestedTitle={travelDaySuggestedTitle}
+            suggestedIcon={travelDaySuggestedIcon}
+            items={tripData.itineraryItems}
+            onClose={() => {
+              const shouldReturnToAssistant = returnToAssistantAfterModal === 'travel_day';
+              setTravelDayModalOpen(false);
+              setEditingTravelDay(null);
+              setTravelDayInitialDate(null);
+              setTravelDaySuggestedTitle('');
+              setTravelDaySuggestedIcon(null);
+              if (shouldReturnToAssistant) {
+                setReturnToAssistantAfterModal(null);
+                setAssistantOpen(true);
+              }
+            }}
+            onSave={handleSaveTravelDay}
+            onDelete={handleDeleteTravelDay}
+            onAddPlanForDate={(dateIso) => {
+              setTravelDayModalOpen(false);
+              setReturnToAssistantAfterModal(null);
+              setEditingItem(null);
+              setPlanDefaultCityId(null);
+              setPlanDefaultDate(dateIso);
+              setPlanModalOpen(true);
+            }}
+            onEditPlan={(item) => {
+              setTravelDayModalOpen(false);
+              setReturnToAssistantAfterModal(null);
+              setEditingItem(item);
+              setPlanDefaultCityId(item.city_id);
+              setPlanDefaultDate(item.item_date);
+              setPlanModalOpen(true);
+            }}
+          />
+        )}
 
-      {/* Theme Picker Modal */}
-      {themeModalOpen && (
-        <ThemePickerModal
-          currentTheme={themeId}
-          onSelectTheme={(next) => {
-            setThemeId(next);
-            applyTheme(next);
-          }}
-          onClose={() => setThemeModalOpen(false)}
-        />
-      )}
+        {/* AI Trip Assistant Modal */}
+        {assistantOpen && currentTraveler && (
+          <TripAssistantModal
+            tripData={tripData}
+            currentTraveler={currentTraveler}
+            activeCity={activeCity}
+            activeTab={activeTab}
+            todayIso={todayIso}
+            isOnline={isOnline}
+            previewMode={previewMode}
+            accessToken={session?.access_token ?? null}
+            messages={assistantMessages}
+            setMessages={setAssistantMessages}
+            onExecuteAction={handleExecuteAssistantAction}
+            onEditSavedItem={handleEditSavedAssistantItem}
+            onEditSavedTravelDay={handleEditSavedAssistantTravelDay}
+            onClose={() => setAssistantOpen(false)}
+          />
+        )}
+
+        {/* Theme Picker Modal */}
+        {themeModalOpen && (
+          <ThemePickerModal
+            currentTheme={themeId}
+            onSelectTheme={(next) => {
+              setThemeId(next);
+              applyTheme(next);
+            }}
+            onClose={() => setThemeModalOpen(false)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }
