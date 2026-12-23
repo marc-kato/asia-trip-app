@@ -289,8 +289,8 @@ export function MoveLocationModal({
             </div>
           </div>
           {spot.note && (
-            <div className="flex items-start gap-1.5 rounded-lg bg-amber-50/85 border border-amber-200/80 px-2 py-1.5 text-[11px] text-amber-950 leading-snug">
-              <Lightbulb className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+            <div className="flex items-start gap-1.5 rounded-lg bg-slate-100/80 border border-slate-200/80 px-2 py-1.5 text-[11px] text-slate-700 leading-snug">
+              <Lightbulb className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
               <span className="min-w-0 flex-1 whitespace-pre-line break-words">{spot.note}</span>
             </div>
           )}

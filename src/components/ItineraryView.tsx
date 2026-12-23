@@ -298,17 +298,9 @@ export function ItineraryView({
                         setExpandedTipsCityId((prev) => (prev === city.id ? null : city.id))
                       }
                       aria-expanded={cityTipsOpen}
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border transition ${
-                        cityTipsOpen
-                          ? 'bg-teal-50 text-teal-800 border-teal-200'
-                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-800'
-                      }`}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border transition bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100/80"
                     >
-                      <Lightbulb
-                        className={`w-3 h-3 shrink-0 ${
-                          cityTipsOpen ? 'text-teal-700' : 'text-slate-400'
-                        }`}
-                      />
+                      <Lightbulb className="w-3 h-3 shrink-0 text-teal-700" />
                       <span>City Tips</span>
                       {cityTipsOpen ? (
                         <ChevronUp className="w-3 h-3 shrink-0" />
@@ -810,8 +802,8 @@ export function ItineraryView({
                                 )}
                               </div>
                               {spot.note && (
-                                <div className="mt-1.5 flex items-start gap-1.5 rounded-lg bg-amber-50/85 border border-amber-200/80 px-2 py-1.5 text-[11px] text-amber-950 leading-snug">
-                                  <Lightbulb className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                                <div className="mt-1.5 flex items-start gap-1.5 rounded-lg bg-slate-100/80 border border-slate-200/80 px-2 py-1.5 text-[11px] text-slate-700 leading-snug">
+                                  <Lightbulb className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
                                   <span className="min-w-0 flex-1 whitespace-pre-line break-words">
                                     {spot.note}
                                   </span>

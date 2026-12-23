@@ -468,7 +468,7 @@ export function PlanModal({
                 {locationDrafts[0].showExtras ? (
                   <div className="space-y-1.5 pt-0.5">
                     <div className="relative">
-                      <Lightbulb className="w-3.5 h-3.5 text-amber-500 absolute left-2.5 top-2.5 pointer-events-none" />
+                      <Lightbulb className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
                       <textarea
                         rows={2}
                         value={locationDrafts[0].note}
@@ -524,7 +524,7 @@ export function PlanModal({
                     onClick={() => updateLocationDraft(locationDrafts[0].key, { showExtras: true })}
                     className="text-[11px] font-medium text-teal-700 hover:underline inline-flex items-center gap-1"
                   >
-                    <Lightbulb className="w-3 h-3 text-amber-500" />
+                    <Lightbulb className="w-3 h-3 shrink-0" />
                     + Add travel tip, custom hours, or link
                   </button>
                 )}
@@ -612,7 +612,7 @@ export function PlanModal({
                     {draft.showExtras ? (
                       <div className="space-y-1.5 pt-0.5">
                         <div className="relative">
-                          <Lightbulb className="w-3.5 h-3.5 text-amber-500 absolute left-2.5 top-2.5 pointer-events-none" />
+                          <Lightbulb className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
                           <textarea
                             rows={2}
                             value={draft.note}
@@ -660,7 +660,7 @@ export function PlanModal({
                         onClick={() => updateLocationDraft(draft.key, { showExtras: true })}
                         className="text-[11px] font-medium text-teal-700 hover:underline inline-flex items-center gap-1"
                       >
-                        <Lightbulb className="w-3 h-3 text-amber-500" />
+                        <Lightbulb className="w-3 h-3 shrink-0" />
                         + Add travel tip, hours, or link for this spot
                       </button>
                     )}

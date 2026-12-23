@@ -1411,13 +1411,13 @@ export function CityMapView({
           {(selectedPin.locationNote || selectedPin.details) && (
             <div className="space-y-2">
               {selectedPin.locationNote && (
-                <div className="flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2">
-                  <Lightbulb className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                <div className="flex items-start gap-2 rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2">
+                  <Lightbulb className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
                   <div className="min-w-0">
-                    <span className="block text-[10px] font-bold uppercase tracking-wider text-amber-700">
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
                       Location Tip
                     </span>
-                    <p className="text-xs font-medium text-amber-950 leading-snug whitespace-pre-line break-words">
+                    <p className="text-xs font-medium text-slate-700 leading-snug whitespace-pre-line break-words">
                       {selectedPin.locationNote}
                     </p>
                   </div>
