@@ -298,13 +298,17 @@ export function ItineraryView({
                         setExpandedTipsCityId((prev) => (prev === city.id ? null : city.id))
                       }
                       aria-expanded={cityTipsOpen}
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border transition ${
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border transition ${
                         cityTipsOpen
-                          ? 'bg-amber-100 text-amber-900 border-amber-300'
-                          : 'bg-amber-50/90 text-amber-800 border-amber-200/90 hover:bg-amber-100/80'
+                          ? 'bg-teal-50 text-teal-800 border-teal-200'
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-800'
                       }`}
                     >
-                      <Lightbulb className="w-3 h-3 text-amber-600 shrink-0" />
+                      <Lightbulb
+                        className={`w-3 h-3 shrink-0 ${
+                          cityTipsOpen ? 'text-teal-700' : 'text-slate-400'
+                        }`}
+                      />
                       <span>City Tips</span>
                       {cityTipsOpen ? (
                         <ChevronUp className="w-3 h-3 shrink-0" />
@@ -358,13 +362,13 @@ export function ItineraryView({
                   </div>
                 )}
                 {exchangeTips && (
-                  <div className="flex items-start gap-2 rounded-xl bg-amber-50/70 border border-amber-200/80 px-2.5 py-2 text-xs">
-                    <Banknote className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+                  <div className="flex items-start gap-2 rounded-xl bg-slate-50 border border-slate-200/80 px-2.5 py-2 text-xs">
+                    <Banknote className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" />
                     <div className="min-w-0 flex-1">
-                      <span className="block text-[10px] font-bold uppercase tracking-wider text-amber-700">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
                         Money &amp; Exchange
                       </span>
-                      <p className="text-amber-950 leading-snug whitespace-pre-line break-words">
+                      <p className="text-slate-700 leading-snug whitespace-pre-line break-words">
                         {exchangeTips}
                       </p>
                     </div>
