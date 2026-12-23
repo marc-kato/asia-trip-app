@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   CloudOff,
   FileText,
-  LogOut,
   Map as MapIcon,
   Palette,
   Plus,
@@ -102,6 +101,9 @@ const TravelDayModal = lazy(() =>
 const ThemePickerModal = lazy(() =>
   import('./components/ThemePickerModal').then((mod) => ({ default: mod.ThemePickerModal }))
 );
+const AccountModal = lazy(() =>
+  import('./components/AccountModal').then((mod) => ({ default: mod.AccountModal }))
+);
 const SearchModal = lazy(() =>
   import('./components/SearchModal').then((mod) => ({ default: mod.SearchModal }))
 );
@@ -194,6 +196,7 @@ export default function App() {
   const [showAllSideCities, setShowAllSideCities] = useState(false);
   const [dismissedReminderKey, setDismissedReminderKey] = useState<string | null>(null);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantMessages, setAssistantMessages] = useState<AssistantChatMessage[]>([]);
@@ -420,6 +423,7 @@ export default function App() {
       setToastError(null);
       setToastNotice(null);
       setMovingLocationTarget(null);
+      setAccountModalOpen(false);
       setSearchOpen(false);
       setAssistantOpen(false);
       setAssistantMessages([]);
@@ -1087,9 +1091,14 @@ export default function App() {
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="min-w-0">
             <h1 className="text-lg font-bold text-slate-900 leading-tight truncate">Asia 2027</h1>
-            <p className="text-[11px] text-slate-500 truncate">
+            <button
+              type="button"
+              onClick={() => setAccountModalOpen(true)}
+              className="block max-w-full text-left text-[11px] text-slate-500 hover:text-teal-700 truncate transition"
+              title="Open account settings"
+            >
               {previewMode ? 'Local Preview Mode' : `Signed in as ${currentTraveler?.display_name ?? 'Traveler'}`}
-            </p>
+            </button>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -1153,11 +1162,13 @@ export default function App() {
 
             <button
               type="button"
-              onClick={handleSignOut}
-              aria-label="Sign out"
-              className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+              onClick={() => setAccountModalOpen(true)}
+              aria-label="Account and password settings"
+              title="Account, change password, or sign out"
+              style={{ backgroundColor: currentTraveler.color || '#0f766e' }}
+              className="w-7 h-7 rounded-full text-[11px] font-bold text-white flex items-center justify-center shadow-2xs hover:opacity-90 active:scale-95 transition shrink-0"
             >
-              <LogOut className="w-4 h-4" />
+              {currentTraveler.initials}
             </button>
           </div>
         </div>
@@ -1657,6 +1668,21 @@ export default function App() {
               applyTheme(next);
             }}
             onClose={() => setThemeModalOpen(false)}
+          />
+        )}
+
+        {/* Account & Password Modal */}
+        {accountModalOpen && currentTraveler && (
+          <AccountModal
+            traveler={currentTraveler}
+            accountEmail={activeEmail}
+            previewMode={previewMode}
+            hasLiveSession={hasLiveSession}
+            isOnline={isOnline}
+            pendingCount={pendingCount}
+            onSignOut={handleSignOut}
+            onPasswordUpdated={() => showSuccessNotice('Password updated!')}
+            onClose={() => setAccountModalOpen(false)}
           />
         )}
       </Suspense>
