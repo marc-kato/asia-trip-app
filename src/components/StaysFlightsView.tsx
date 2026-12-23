@@ -16,7 +16,6 @@ import {
   Plane,
   Plus,
   Trash2,
-  User,
   X
 } from 'lucide-react';
 import type { City, Flight, FlightSeat, Stay, Traveler } from '../data/types';
@@ -196,7 +195,7 @@ export function StaysFlightsView({
   onDeleteFlight
 }: StaysFlightsViewProps) {
   const [sectionTab, setSectionTab] = useState<StaysSectionTab>('all');
-  const [whoFilter, setWhoFilter] = useState<string>('everyone');
+  const [scopeMode, setScopeMode] = useState<'mine' | 'everyone'>('everyone');
   const [expandedSeatFlightIds, setExpandedSeatFlightIds] = useState<Record<number, boolean>>({});
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [taxiTarget, setTaxiTarget] = useState<TaxiCardTarget | null>(null);
@@ -251,13 +250,8 @@ export function StaysFlightsView({
   const cityById = useMemo(() => new Map(allCities.map((c) => [c.id, c])), [allCities]);
 
   const currentTraveler = travelerById.get(currentTravelerId) ?? travelers[0] ?? null;
-  const selectedPersonId = whoFilter.startsWith('person:') ? Number(whoFilter.slice(7)) : null;
-  const selectedPerson =
-    selectedPersonId !== null && !Number.isNaN(selectedPersonId)
-      ? travelerById.get(selectedPersonId) ?? null
-      : null;
-  const focusTraveler = selectedPerson ?? currentTraveler;
-  const isFilteringToSinglePerson = selectedPerson !== null || whoFilter === 'mine';
+  const focusTraveler = currentTraveler;
+  const isFilteringToSinglePerson = scopeMode === 'mine';
 
   const visibleCities = useMemo(() => (showAllTrip ? cities : [city]), [showAllTrip, cities, city]);
   const sortedFlights = useMemo(() => [...flights].sort(compareFlights), [flights]);
@@ -536,10 +530,7 @@ export function StaysFlightsView({
       !isFocusStay && focusCityStay && focusCityStay.id !== stay.id
         ? formatWalkingOffset(focusCityStay, stay)
         : null;
-    const stayBadgeLabel =
-      selectedPerson && focusTraveler
-        ? `${selectedPerson.display_name}'s Stay`
-        : 'Your Stay';
+    const stayBadgeLabel = 'Your Stay';
 
     return (
       <article
@@ -628,7 +619,7 @@ export function StaysFlightsView({
             <div>
               <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
                 <Footprints className="w-3 h-3 text-teal-700 shrink-0" />
-                {walkLabel} from {selectedPerson ? `${selectedPerson.display_name}'s` : 'your'} stay
+                {walkLabel} from your stay
               </span>
             </div>
           )}
@@ -854,7 +845,7 @@ export function StaysFlightsView({
             {focusTraveler && focusSeat ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold bg-teal-50 text-teal-800 border border-teal-200">
                 <span>
-                  {focusTraveler.id === currentTravelerId && !selectedPerson
+                  {focusTraveler.id === currentTravelerId
                     ? 'Your seat:'
                     : `${focusTraveler.display_name}'s seat:`}
                 </span>
@@ -987,43 +978,27 @@ export function StaysFlightsView({
           ))}
         </div>
 
-        {/* Unified Traveler Filter */}
-        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
-          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 shrink-0">
-            <User className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-            <span>Showing</span>
-          </div>
-          <div className="flex items-center gap-1.5 min-w-0">
-            <select
-              aria-label="Filter stays and flights by traveler"
-              value={whoFilter}
-              onChange={(e) => setWhoFilter(e.target.value)}
-              className="text-xs rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-slate-800 font-semibold max-w-[200px]"
+        {/* Scope Toggle: Mine | Everyone */}
+        <div className="pt-2 border-t border-slate-200/70">
+          <div className="grid grid-cols-2 rounded-xl bg-slate-200/70 p-0.5 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setScopeMode('mine')}
+              className={`py-1.5 rounded-lg transition ${
+                scopeMode === 'mine' ? 'bg-white text-teal-800 shadow-2xs' : 'text-slate-600'
+              }`}
             >
-              <option value="everyone">Everyone</option>
-              <option value="mine">
-                My Stays &amp; Flights{currentTraveler ? ` (${currentTraveler.display_name})` : ''}
-              </option>
-              <optgroup label="By Traveler">
-                {travelers
-                  .filter((t) => t.id !== currentTravelerId)
-                  .map((t) => (
-                    <option key={t.id} value={`person:${t.id}`}>
-                      {t.display_name}
-                    </option>
-                  ))}
-              </optgroup>
-            </select>
-            {whoFilter !== 'everyone' && (
-              <button
-                type="button"
-                onClick={() => setWhoFilter('everyone')}
-                aria-label="Reset traveler filter to everyone"
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+              Mine{currentTraveler ? ` (${currentTraveler.display_name})` : ''}
+            </button>
+            <button
+              type="button"
+              onClick={() => setScopeMode('everyone')}
+              className={`py-1.5 rounded-lg transition ${
+                scopeMode === 'everyone' ? 'bg-white text-teal-800 shadow-2xs' : 'text-slate-600'
+              }`}
+            >
+              Everyone
+            </button>
           </div>
         </div>
       </div>
@@ -1109,7 +1084,7 @@ export function StaysFlightsView({
                       {isFilteringToSinglePerson && allCityStays.length > 0 && (
                         <button
                           type="button"
-                          onClick={() => setWhoFilter('everyone')}
+                          onClick={() => setScopeMode('everyone')}
                           className="px-3 py-1 rounded-xl text-xs font-semibold bg-teal-50 text-teal-800 border border-teal-200"
                         >
                           View {allCityStays.length} group {allCityStays.length === 1 ? 'stay' : 'stays'}
@@ -1158,7 +1133,7 @@ export function StaysFlightsView({
               {isFilteringToSinglePerson && sortedFlights.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setWhoFilter('everyone')}
+                  onClick={() => setScopeMode('everyone')}
                   className="px-3 py-1 rounded-xl text-xs font-semibold bg-teal-50 text-teal-800 border border-teal-200"
                 >
                   Show all {sortedFlights.length} group flights

@@ -394,7 +394,7 @@ export function ItineraryView({
               type="button"
               onClick={() => setViewMode('individual')}
               className={`px-2.5 py-1.5 rounded-lg transition ${
-                viewMode === 'individual' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600'
+                viewMode === 'individual' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
               }`}
             >
               Individual
