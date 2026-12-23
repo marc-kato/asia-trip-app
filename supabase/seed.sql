@@ -17,14 +17,15 @@ values
   ('Sharon',   'SH', '#059669', 'editor', null),
   ('Miya',     'MY', '#10b981', 'editor', null),
   ('Annie',    'AN', '#16a34a', 'editor', null),
-  ('Boun',     'BN', '#4f46e5', 'editor', null)
+  ('Boun',     'BN', '#4f46e5', 'editor', null),
+  ('Sim',      'SM', '#6366f1', 'editor', null)
 on conflict (display_name) do nothing;
 
 -- 2. Cities
 insert into public.cities (slug, name, country, sort_order, start_date, end_date, center_lat, center_lng, transit_tips, exchange_tips)
 values
-  ('macau',         'Macau',         'Macau SAR', 1, '2027-01-06', '2027-01-08', 22.1987, 113.5439, 'Taxi; ferries between HK & Macau run every 15–30 min until 11:59 PM', 'Exchange money at Tsim Sha Tsui or near Lisboa'),
-  ('hong-kong',     'Hong Kong',     'Hong Kong', 2, '2027-01-08', '2027-01-11', 22.2855, 114.1577, 'MTR or Taxi; Star Ferry across Victoria Harbour', 'Exchange money at Casa De Cambio or near Lisboa'),
+  ('macau',         'Macau',         'Macau SAR', 1, '2027-01-06', '2027-01-08', 22.1987, 113.5439, 'Taxi; ferries between HK & Macau run every 15–30 min until 11:59 PM', 'Exchange money near Lisboa or Senado Square'),
+  ('hong-kong',     'Hong Kong',     'Hong Kong', 2, '2027-01-08', '2027-01-11', 22.2855, 114.1577, 'MTR or Taxi; Star Ferry across Victoria Harbour', 'Exchange money at Tsim Sha Tsui or Casa De Cambio'),
   ('vientiane',     'Vientiane',     'Laos',      3, '2027-01-11', '2027-01-14', 17.9757, 102.6331, 'Kokkok Move ride app; Laos–China Railway to Luang Prabang', 'Exchange money at banks or in Vientiane'),
   ('luang-prabang', 'Luang Prabang', 'Laos',      4, '2027-01-14', '2027-01-18', 19.8856, 102.1347, 'Tuk-tuk, walking, and chartered Mekong river boat', 'Keep cash on hand for morning & night markets'),
   ('bangkok',       'Bangkok',       'Thailand',  5, '2027-01-18', '2027-01-21', 13.7308, 100.5418, 'Bolt, Muvmi (electric tuk-tuk), BTS Skytrain & MRT', 'Exchange money at SuperRich')
@@ -130,7 +131,7 @@ from (
     ('luang-prabang', '2027-01-15', 'Daytime',  1, 'Kuang Si Waterfalls, Bear Sanctuary & Hmong Village', 'sight', 'confirmed', 'all', array[]::text[], 'Kuang Si Waterfalls', 19.7494, 101.9923, 'Reminder: submit Laos digital departure card & Thai TDAC arrival card today!', null),
     ('luang-prabang', '2027-01-16', 'Daytime',  1, 'Charter Boat along the Mekong (Tour Uncle Mo''s Village)', 'special', 'confirmed', 'all', array[]::text[], 'Mekong River Pier', 19.8925, 102.1338, 'Full group river excursion.', null),
     ('luang-prabang', '2027-01-17', 'Morning',  1, 'Lazy Day / Brunch', 'food', 'tentative', 'all', array[]::text[], 'Luang Prabang Old Town', 19.8913, 102.1359, 'Easy recovery day before flying to Bangkok.', null),
-    ('luang-prabang', '2027-01-17', 'PM',       2, 'Boun & Sim return to Vientiane', 'transit', 'confirmed', 'individual', array['Boun'], 'Luang Prabang', 19.8856, 102.1347, 'B&S return to VTE in the afternoon; rejoin group in Bangkok on Jan 19.', null),
+    ('luang-prabang', '2027-01-17', 'PM',       2, 'Boun & Sim return to Vientiane', 'transit', 'confirmed', 'individual', array['Boun','Sim'], 'Luang Prabang', 19.8856, 102.1347, 'B&S return to VTE in the afternoon; rejoin group in Bangkok on Jan 19.', null),
 
     -- Bangkok
     ('bangkok', '2027-01-18', 'Daytime',  1, 'Fly LPQ → BKK + Patpong / Silom Rooftops', 'transit', 'confirmed', 'all', array[]::text[], 'Crowne Plaza Lumpini / Silom', 13.7289, 100.5327, 'Patpong Night Market, Soi Thaniya (Little Tokyo), Silom Soi 4, Convent Rd. Rooftop bars: Spire, 1970 Bar, Marcus Bar.', null),

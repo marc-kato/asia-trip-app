@@ -70,9 +70,10 @@ function loadCachedRates(): CachedRates {
 
 interface CurrencyConverterProps {
   city: City;
+  embedded?: boolean;
 }
 
-export function CurrencyConverter({ city }: CurrencyConverterProps) {
+export function CurrencyConverter({ city, embedded = false }: CurrencyConverterProps) {
   const [currency, setCurrency] = useState<CurrencyCode>(() => defaultCurrencyForCity(city));
   const [direction, setDirection] = useState<'local-to-usd' | 'usd-to-local'>('local-to-usd');
   const [amountText, setAmountText] = useState<string>(() =>
@@ -193,25 +194,43 @@ export function CurrencyConverter({ city }: CurrencyConverterProps) {
   }
 
   return (
-    <section className="space-y-2">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-          <Coins className="w-4 h-4 text-teal-700" />
-          Offline Currency Converter
-        </h2>
-        <button
-          type="button"
-          onClick={() => void refreshRates(true)}
-          disabled={refreshing}
-          className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-teal-700"
-          title="Refresh exchange rates when online"
-        >
-          <RefreshCw className={`w-3 h-3 ${refreshing ? 'animate-spin' : ''}`} />
-          {rateNotice ?? (cached.updatedAt ? 'Rates cached' : 'Est. rates')}
-        </button>
-      </div>
+    <section className={embedded ? 'space-y-3' : 'space-y-2'}>
+      {embedded ? (
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-medium text-slate-500">
+            {meta.name} ({meta.code})
+          </span>
+          <button
+            type="button"
+            onClick={() => void refreshRates(true)}
+            disabled={refreshing}
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-teal-700"
+            title="Refresh exchange rates when online"
+          >
+            <RefreshCw className={`w-3 h-3 ${refreshing ? 'animate-spin' : ''}`} />
+            {rateNotice ?? (cached.updatedAt ? 'Rates cached' : 'Est. rates')}
+          </button>
+        </div>
+      ) : (
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+            <Coins className="w-4 h-4 text-teal-700" />
+            Offline Currency Converter
+          </h2>
+          <button
+            type="button"
+            onClick={() => void refreshRates(true)}
+            disabled={refreshing}
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-teal-700"
+            title="Refresh exchange rates when online"
+          >
+            <RefreshCw className={`w-3 h-3 ${refreshing ? 'animate-spin' : ''}`} />
+            {rateNotice ?? (cached.updatedAt ? 'Rates cached' : 'Est. rates')}
+          </button>
+        </div>
+      )}
 
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-2xs">
+      <div className={embedded ? 'space-y-3' : 'bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-2xs'}>
         {/* Currency selector pills + side-trip currency picker */}
         <div className="flex items-center gap-1.5">
           <div className="grid grid-cols-4 gap-1.5 flex-1">

@@ -15,7 +15,7 @@ We will import your existing `Asia 2027` spreadsheet data directly into Supabase
   - **Macau (Jan 6–8):** The St. Regis Macao @ The Londoner *(Marc/Manila, Latda/Whit, Victoria, David)*
   - **Hong Kong (Jan 8–11):** Motto by Hilton Hong Kong Soho *(Marc/Manila, Latda/Whit)* · Eco Tree Hotel Sheung Wan *(David)*
   - **Vientiane (Jan 11–14):** Amari Vientiane *(Marc/Manila, Latda/Whit, David)* · Airbnb *(Sharon/Miya)*
-  - **Luang Prabang (Jan 14–18):** V Maison *(Marc/Manila, Latda/Whit)* · Elegant Boutique Hotel *(Sharon, Miya/Annie)* · Airbnb near Elegant *(David/Victor)*
+  - **Luang Prabang (Jan 14–18):** V Maison *(Marc/Manila, Latda/Whit)* · Elegant Boutique Hotel *(Sharon, Miya/Annie)* · Airbnb near Elegant *(David)*
   - **Bangkok (Jan 18–21):** Crowne Plaza Bangkok Lumpini Park *(Marc/Manila, Latda/Whit, David)*
 - **Flights & Seats:** SFO→HKG, HKG→BKK→VTE, LPQ→BKK, BKK→TPE→SFO + `7 kg / 56×45×25 cm` carry-on limit reminder.
 - **Visas & Documents:** Laos eVisa (\$50 + print approval), Jan 8 Laos Digital Arrival Card, Jan 15 Laos Digital Departure Card, Jan 15 Thailand TDAC Card.
@@ -56,7 +56,7 @@ We will import your existing `Asia 2027` spreadsheet data directly into Supabase
 Any authorized Editor can add, edit, or delete plans right from their phone:
 1. **All Travelers (Group Plan):** Sets `scope = 'all'`. Shows up for everyone automatically on their Itinerary and Map.
 2. **Just Me (Individual Plan):** Sets `scope = 'individual'` and sets `traveler_ids = [currentUser]`. Appears with a `Personal` badge on their schedule without cluttering everyone else's default view.
-3. **Selected Buddies (Sub-Group):** Multi-select travelers (e.g., *Marc & Manila*, *David & Victor*, *Sharon / Miya / Annie*) for shared side plans.
+3. **Selected Buddies (Sub-Group):** Multi-select travelers (e.g., *Marc & Manila*, *Boun & Sim*, *Sharon / Miya / Annie*) for shared side plans.
 
 ### Viewing Modes
 - **My Schedule (Default):** Merges **`All` (Group)** plans + **`My Individual`** / sub-group plans cleanly in chronological order.

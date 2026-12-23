@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Building2,
   Calendar,
+  Car,
   Check,
   ChevronDown,
   Copy,
@@ -23,9 +24,11 @@ import { getCityStyle } from '../lib/cityColors';
 import { compareFlights } from '../lib/itinerarySort';
 import type { PlaceResult } from '../lib/placeSearch';
 import { formatDistance, formatDuration, haversineMeters } from '../lib/routing';
+import { matchesTravelerSeat } from '../lib/travelerMatch';
 import type { NewFlightInput, NewStayInput } from '../lib/tripService';
 import { ModalShell } from './ModalShell';
 import { PlaceSearchBox } from './PlaceSearchBox';
+import { TaxiCardModal, type TaxiCardTarget } from './TaxiCardModal';
 
 export type StaysSectionTab = 'all' | 'stays' | 'flights';
 
@@ -90,18 +93,6 @@ function isAirbnbStay(stay: Stay): boolean {
 
 function needsAddressConfirmation(stay: Stay): boolean {
   return /update exact|once confirmed/i.test(`${stay.address ?? ''} ${stay.notes ?? ''}`);
-}
-
-function matchesTravelerSeat(seatName: string, traveler: Traveler): boolean {
-  const seatNorm = seatName.trim().toLowerCase();
-  const displayNorm = traveler.display_name.trim().toLowerCase();
-  if (!seatNorm || !displayNorm) return false;
-  if (seatNorm === displayNorm) return true;
-  // Support common shortened names in seat lists (e.g. "Whit" -> "Whitney")
-  if (seatNorm.length >= 3 && displayNorm.startsWith(seatNorm)) return true;
-  const firstWord = displayNorm.split(/\s+/)[0];
-  if (firstWord.length >= 3 && (seatNorm === firstWord || firstWord.startsWith(seatNorm))) return true;
-  return false;
 }
 
 function parseFlightRoute(route: string): { from: string; to: string; via: string[] } {
@@ -205,10 +196,10 @@ export function StaysFlightsView({
   onDeleteFlight
 }: StaysFlightsViewProps) {
   const [sectionTab, setSectionTab] = useState<StaysSectionTab>('all');
-  const [scopeMode, setScopeMode] = useState<'mine' | 'everyone'>('everyone');
-  const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+  const [whoFilter, setWhoFilter] = useState<string>('everyone');
   const [expandedSeatFlightIds, setExpandedSeatFlightIds] = useState<Record<number, boolean>>({});
   const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [taxiTarget, setTaxiTarget] = useState<TaxiCardTarget | null>(null);
 
   // Stay editor modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -260,9 +251,13 @@ export function StaysFlightsView({
   const cityById = useMemo(() => new Map(allCities.map((c) => [c.id, c])), [allCities]);
 
   const currentTraveler = travelerById.get(currentTravelerId) ?? travelers[0] ?? null;
-  const selectedPerson = selectedPersonId !== null ? travelerById.get(selectedPersonId) ?? null : null;
+  const selectedPersonId = whoFilter.startsWith('person:') ? Number(whoFilter.slice(7)) : null;
+  const selectedPerson =
+    selectedPersonId !== null && !Number.isNaN(selectedPersonId)
+      ? travelerById.get(selectedPersonId) ?? null
+      : null;
   const focusTraveler = selectedPerson ?? currentTraveler;
-  const isFilteringToSinglePerson = selectedPerson !== null || scopeMode === 'mine';
+  const isFilteringToSinglePerson = selectedPerson !== null || whoFilter === 'mine';
 
   const visibleCities = useMemo(() => (showAllTrip ? cities : [city]), [showAllTrip, cities, city]);
   const sortedFlights = useMemo(() => [...flights].sort(compareFlights), [flights]);
@@ -676,45 +671,59 @@ export function StaysFlightsView({
         )}
 
         {/* Action Bar */}
-        {(stay.address || (stay.lat !== null && stay.lng !== null)) && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
-            {stay.address && (
+        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+          <button
+            type="button"
+            onClick={() =>
+              setTaxiTarget({
+                name: stay.name,
+                address: stay.address,
+                googlePlaceId: null,
+                phone: null,
+                city: stayCity ?? city
+              })
+            }
+            className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 hover:text-amber-800 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-amber-50 transition"
+          >
+            <Car className="w-3.5 h-3.5 text-amber-600" />
+            Taxi Card
+          </button>
+          {stay.address && (
+            <button
+              type="button"
+              onClick={() => handleCopyAddress(stay)}
+              className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 hover:text-slate-900 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200/70 transition"
+            >
+              {copiedId === stay.id ? (
+                <Check className="w-3.5 h-3.5 text-emerald-600" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              {copiedId === stay.id ? 'Copied' : 'Copy Address'}
+            </button>
+          )}
+          {stay.lat !== null && stay.lng !== null && (
+            <>
               <button
                 type="button"
-                onClick={() => handleCopyAddress(stay)}
-                className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 hover:text-slate-900 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200/70 transition"
+                onClick={() => onOpenStayOnMap(stay)}
+                className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 hover:text-teal-800 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-teal-50 transition"
               >
-                {copiedId === stay.id ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
-                {copiedId === stay.id ? 'Copied' : 'Copy Address'}
+                <MapIcon className="w-3.5 h-3.5 text-teal-700" />
+                Map
               </button>
-            )}
-            {stay.lat !== null && stay.lng !== null && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => onOpenStayOnMap(stay)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 hover:text-teal-800 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-teal-50 transition"
-                >
-                  <MapIcon className="w-3.5 h-3.5 text-teal-700" />
-                  Show on Map
-                </button>
-                <a
-                  href={`https://www.google.com/maps/search/?api=1&query=${stay.lat},${stay.lng}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-900 px-2.5 py-1.5 rounded-xl bg-teal-50 ml-auto transition"
-                >
-                  Maps
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              </>
-            )}
-          </div>
-        )}
+              <a
+                href={`https://www.google.com/maps/search/?api=1&query=${stay.lat},${stay.lng}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-900 px-2.5 py-1.5 rounded-xl bg-teal-50 ml-auto transition"
+              >
+                Google Maps
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </>
+          )}
+        </div>
       </article>
     );
   }
@@ -978,75 +987,46 @@ export function StaysFlightsView({
           ))}
         </div>
 
-        {/* Scope Toggle (Mine | Everyone) + Person Filter Dropdown */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
-          <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 text-xs font-medium">
-            <button
-              type="button"
-              onClick={() => {
-                setScopeMode('mine');
-                setSelectedPersonId(null);
-              }}
-              className={`px-2.5 py-1 rounded-lg transition ${
-                scopeMode === 'mine' && selectedPersonId === null
-                  ? 'bg-white text-teal-800 shadow-2xs'
-                  : 'text-slate-600'
-              }`}
-            >
-              Mine{currentTraveler ? ` (${currentTraveler.display_name})` : ''}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setScopeMode('everyone');
-                setSelectedPersonId(null);
-              }}
-              className={`px-2.5 py-1 rounded-lg transition ${
-                scopeMode === 'everyone' && selectedPersonId === null
-                  ? 'bg-white text-teal-800 shadow-2xs'
-                  : 'text-slate-600'
-              }`}
-            >
-              Everyone
-            </button>
+        {/* Unified Traveler Filter */}
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
+          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 shrink-0">
+            <User className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+            <span>Showing</span>
           </div>
-
-          <select
-            aria-label="Filter stays and flights by traveler"
-            value={selectedPersonId !== null ? String(selectedPersonId) : ''}
-            onChange={(e) => {
-              const next = e.target.value ? Number(e.target.value) : null;
-              setSelectedPersonId(next);
-            }}
-            className="text-xs rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-slate-700 font-medium"
-          >
-            <option value="">All people…</option>
-            {travelers.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.display_name}
+          <div className="flex items-center gap-1.5 min-w-0">
+            <select
+              aria-label="Filter stays and flights by traveler"
+              value={whoFilter}
+              onChange={(e) => setWhoFilter(e.target.value)}
+              className="text-xs rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-slate-800 font-semibold max-w-[200px]"
+            >
+              <option value="everyone">Everyone</option>
+              <option value="mine">
+                My Stays &amp; Flights{currentTraveler ? ` (${currentTraveler.display_name})` : ''}
               </option>
-            ))}
-          </select>
+              <optgroup label="By Traveler">
+                {travelers
+                  .filter((t) => t.id !== currentTravelerId)
+                  .map((t) => (
+                    <option key={t.id} value={`person:${t.id}`}>
+                      {t.display_name}
+                    </option>
+                  ))}
+              </optgroup>
+            </select>
+            {whoFilter !== 'everyone' && (
+              <button
+                type="button"
+                onClick={() => setWhoFilter('everyone')}
+                aria-label="Reset traveler filter to everyone"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
-
-      {/* Active Person Filter Banner (matches ItineraryView) */}
-      {selectedPerson && (
-        <div className="bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs text-indigo-900">
-          <span className="font-semibold flex items-center gap-1.5">
-            <User className="w-3.5 h-3.5 shrink-0" />
-            Viewing {selectedPerson.display_name}'s hotels &amp; flight seats
-          </span>
-          <button
-            type="button"
-            onClick={() => setSelectedPersonId(null)}
-            aria-label="Clear person filter"
-            className="p-0.5 rounded hover:bg-indigo-100"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
 
       {/* All-Trip Lodging Chain Strip */}
       {showAllTrip && sectionTab !== 'flights' && cities.length > 0 && focusTraveler && (
@@ -1129,10 +1109,7 @@ export function StaysFlightsView({
                       {isFilteringToSinglePerson && allCityStays.length > 0 && (
                         <button
                           type="button"
-                          onClick={() => {
-                            setScopeMode('everyone');
-                            setSelectedPersonId(null);
-                          }}
+                          onClick={() => setWhoFilter('everyone')}
                           className="px-3 py-1 rounded-xl text-xs font-semibold bg-teal-50 text-teal-800 border border-teal-200"
                         >
                           View {allCityStays.length} group {allCityStays.length === 1 ? 'stay' : 'stays'}
@@ -1181,10 +1158,7 @@ export function StaysFlightsView({
               {isFilteringToSinglePerson && sortedFlights.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setScopeMode('everyone');
-                    setSelectedPersonId(null);
-                  }}
+                  onClick={() => setWhoFilter('everyone')}
                   className="px-3 py-1 rounded-xl text-xs font-semibold bg-teal-50 text-teal-800 border border-teal-200"
                 >
                   Show all {sortedFlights.length} group flights
@@ -1591,6 +1565,10 @@ export function StaysFlightsView({
             </div>
           </form>
         </ModalShell>
+      )}
+
+      {taxiTarget && (
+        <TaxiCardModal target={taxiTarget} onClose={() => setTaxiTarget(null)} />
       )}
     </div>
   );

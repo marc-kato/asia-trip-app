@@ -16,6 +16,7 @@ import {
   Pencil,
   Plus,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   ThumbsUp,
   TrainFront,
@@ -61,8 +62,6 @@ interface ItineraryViewProps {
   onReorderItems: (updates: Array<{ id: number; sort_order: number }>) => Promise<void>;
 }
 
-type ViewMode = 'mine' | 'individual' | 'everyone';
-
 function formatDateHeading(isoDate: string): string {
   const parts = isoDate.split('-').map(Number);
   if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDate;
@@ -104,10 +103,10 @@ export function ItineraryView({
   onMoveLocation,
   onReorderItems
 }: ItineraryViewProps) {
-  const [viewMode, setViewMode] = useState<ViewMode>('mine');
-  const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+  const [whoFilter, setWhoFilter] = useState<string>('mine');
   const [includeGroupForPerson, setIncludeGroupForPerson] = useState<boolean>(true);
   const [statusFilter, setStatusFilter] = useState<'all' | 'anytime' | ItemStatus>('all');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [reorderMode, setReorderMode] = useState(false);
   const [expandedTipsCityId, setExpandedTipsCityId] = useState<number | null>(null);
   const [expandedLocationsIds, setExpandedLocationsIds] = useState<number[]>([]);
@@ -124,7 +123,11 @@ export function ItineraryView({
 
   const travelerById = new Map(travelers.map((t) => [t.id, t]));
   const cityById = new Map(cities.map((c) => [c.id, c]));
-  const selectedPerson = selectedPersonId !== null ? travelerById.get(selectedPersonId) ?? null : null;
+  const selectedPersonId = whoFilter.startsWith('person:') ? Number(whoFilter.slice(7)) : null;
+  const selectedPerson =
+    selectedPersonId !== null && !Number.isNaN(selectedPersonId)
+      ? travelerById.get(selectedPersonId) ?? null
+      : null;
 
   function matchesTraveler(item: ItineraryItem, travelerId: number): boolean {
     if (item.traveler_ids.length > 0) {
@@ -140,16 +143,16 @@ export function ItineraryView({
       return false;
     }
 
-    // If a specific person is selected from the Person dropdown:
+    // If a specific person is selected from the unified Who dropdown:
     if (selectedPerson !== null) {
       if (item.scope === 'all') {
-        return viewMode !== 'individual' && includeGroupForPerson;
+        return includeGroupForPerson;
       }
       return matchesTraveler(item, selectedPerson.id);
     }
 
-    if (viewMode === 'everyone') return true;
-    if (viewMode === 'individual') {
+    if (whoFilter === 'everyone') return true;
+    if (whoFilter === 'individual') {
       return item.scope === 'individual';
     }
     // 'mine': All group plans + plans assigned to current traveler
@@ -172,20 +175,17 @@ export function ItineraryView({
     lastHandledNonceRef.current = focusedPlanRequest.nonce;
 
     // Widen filters if the target plan would otherwise be hidden
-    if (selectedPersonId !== null) {
-      setSelectedPersonId(null);
-    }
     if (statusFilter === 'anytime') {
       if (targetItem.item_date !== null) setStatusFilter('all');
     } else if (statusFilter !== 'all' && targetItem.status !== statusFilter) {
       setStatusFilter('all');
     }
     if (targetItem.scope === 'individual') {
-      if (!matchesTraveler(targetItem, currentTravelerId)) {
-        setViewMode('everyone');
+      if (selectedPerson !== null || !matchesTraveler(targetItem, currentTravelerId)) {
+        setWhoFilter('everyone');
       }
-    } else if (viewMode === 'individual') {
-      setViewMode('mine');
+    } else if (whoFilter === 'individual' || selectedPerson !== null) {
+      setWhoFilter('mine');
     }
 
     setPendingScrollPlanId(targetItem.id);
@@ -389,123 +389,120 @@ export function ItineraryView({
         </div>
       )}
 
-      {/* View Mode & Person Selector */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 text-xs font-medium">
-          <button
-            type="button"
-            onClick={() => {
-              setViewMode('mine');
-              setSelectedPersonId(null);
-            }}
-            className={`px-2.5 py-1.5 rounded-lg transition ${
-              viewMode === 'mine' && selectedPersonId === null
-                ? 'bg-white text-teal-800 shadow-xs'
-                : 'text-slate-600'
-            }`}
-          >
-            My Schedule
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('individual')}
-            className={`px-2.5 py-1.5 rounded-lg transition ${
-              viewMode === 'individual' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600'
-            }`}
-          >
-            Individual
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setViewMode('everyone');
-              setSelectedPersonId(null);
-            }}
-            className={`px-2.5 py-1.5 rounded-lg transition ${
-              viewMode === 'everyone' && selectedPersonId === null
-                ? 'bg-white text-teal-800 shadow-xs'
-                : 'text-slate-600'
-            }`}
-          >
-            Everyone
-          </button>
-        </div>
-
-        <select
-          aria-label="View a specific person's itinerary"
-          value={selectedPersonId !== null ? String(selectedPersonId) : ''}
-          onChange={(e) => {
-            const next = e.target.value ? Number(e.target.value) : null;
-            setSelectedPersonId(next);
-          }}
-          className="text-xs rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-slate-700 font-medium"
-        >
-          <option value="">All people…</option>
-          {travelers.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.display_name}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* Active Person Filter Banner */}
-      {selectedPerson && (
-        <div className="bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-indigo-900">
-          <span className="font-semibold flex items-center gap-1.5">
-            <User className="w-3.5 h-3.5" />
-            Viewing {selectedPerson.display_name}'s {viewMode === 'individual' || !includeGroupForPerson ? 'individual plans' : 'full itinerary'}
-          </span>
-          <div className="flex items-center gap-2">
-            {viewMode !== 'individual' && (
-              <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px] font-medium">
+      {/* Unified Who + Collapsible Status Filter Bar */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <select
+              aria-label="Filter itinerary by traveler or scope"
+              value={whoFilter}
+              onChange={(e) => setWhoFilter(e.target.value)}
+              className="text-xs rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-slate-800 font-semibold max-w-full truncate shadow-2xs"
+            >
+              <option value="mine">My Schedule</option>
+              <option value="everyone">Everyone</option>
+              <option value="individual">Personal Only</option>
+              <optgroup label="By Traveler">
+                {travelers.map((t) => (
+                  <option key={t.id} value={`person:${t.id}`}>
+                    {t.display_name}
+                    {t.id === currentTravelerId ? ' (You)' : ''}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+            {selectedPerson && (
+              <label className="inline-flex items-center gap-1 px-2 py-1 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-800 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0">
                 <input
                   type="checkbox"
                   checked={includeGroupForPerson}
                   onChange={(e) => setIncludeGroupForPerson(e.target.checked)}
                   className="accent-indigo-600 rounded"
                 />
-                Include group plans
+                + Group
               </label>
             )}
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              onClick={() => setSelectedPersonId(null)}
-              aria-label="Clear person filter"
-              className="p-0.5 rounded hover:bg-indigo-100"
+              onClick={() => setFiltersOpen((v) => !v)}
+              aria-expanded={filtersOpen}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition ${
+                statusFilter !== 'all'
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : filtersOpen
+                    ? 'bg-teal-50 text-teal-800 border-teal-200'
+                    : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+              }`}
             >
-              <X className="w-3.5 h-3.5" />
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span className="capitalize">
+                {statusFilter === 'all'
+                  ? 'Filter'
+                  : statusFilter === 'anytime'
+                    ? 'Anytime'
+                    : statusFilter}
+              </span>
             </button>
+            {statusFilter !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setStatusFilter('all')}
+                aria-label="Clear status filter"
+                className="p-1.5 rounded-xl border border-slate-200 bg-white text-slate-500 hover:text-slate-800 transition"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
-      )}
 
-      {/* Status chips */}
-      <div className="flex gap-1.5 overflow-x-auto max-w-full pb-0.5">
-        {(['all', 'confirmed', 'tentative', 'idea', 'anytime'] as const).map((st) => (
-          <button
-            key={st}
-            type="button"
-            onClick={() => setStatusFilter(st)}
-            className={`px-2.5 py-1 rounded-full text-xs font-medium capitalize border transition whitespace-nowrap ${
-              statusFilter === st
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
-            }`}
-          >
-            {st === 'all' ? 'All' : st === 'anytime' ? 'Anytime Ideas' : st}
-          </button>
-        ))}
+        {/* Collapsible Status Chips */}
+        {filtersOpen && (
+          <div className="flex gap-1.5 overflow-x-auto max-w-full pb-0.5">
+            {(['all', 'confirmed', 'tentative', 'idea', 'anytime'] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => {
+                  setStatusFilter(st);
+                  if (st === 'all') setFiltersOpen(false);
+                }}
+                className={`px-2.5 py-1 rounded-full text-xs font-medium capitalize border transition whitespace-nowrap ${
+                  statusFilter === st
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                {st === 'all' ? 'All' : st === 'anytime' ? 'Anytime Ideas' : st}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Grouped Days */}
       {grouped.size === 0 ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center space-y-2">
           <p className="text-sm font-semibold text-slate-700">
-            {viewMode === 'individual'
-              ? `No individual plans in ${city.name}${selectedPerson ? ` for ${selectedPerson.display_name}` : ''} yet`
+            {whoFilter === 'individual'
+              ? `No individual plans in ${city.name} yet`
               : 'No plans match this filter'}
           </p>
+          {(whoFilter !== 'mine' || statusFilter !== 'all') && (
+            <button
+              type="button"
+              onClick={() => {
+                setWhoFilter('mine');
+                setStatusFilter('all');
+              }}
+              className="px-3 py-1 rounded-xl text-xs font-semibold bg-teal-50 text-teal-800 border border-teal-200"
+            >
+              Reset filters
+            </button>
+          )}
           {canEditCity && (
             <p className="text-xs text-slate-500">
               Tap “Add Plan” and choose <strong>Just Me / Select</strong> to add an individual plan in {city.name}.

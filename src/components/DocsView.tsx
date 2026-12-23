@@ -2,6 +2,9 @@ import { useEffect, useState, type FormEvent } from 'react';
 import {
   Bell,
   CalendarPlus,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   FileCheck2,
   Pencil,
@@ -11,7 +14,7 @@ import {
   Trash2,
   User
 } from 'lucide-react';
-import type { City, DocItem, Traveler } from '../data/types';
+import type { DocItem, Traveler } from '../data/types';
 import {
   exportAllRemindersIcs,
   exportDocReminderIcs,
@@ -21,11 +24,11 @@ import {
   type DocReminderInfo
 } from '../lib/docReminders';
 import { safeHttpUrl } from '../lib/url';
-import { CurrencyConverter } from './CurrencyConverter';
 import { TicketModal, type TicketFormInput } from './TicketModal';
 
+type DocsSectionTab = 'prep' | 'shopping';
+
 interface DocsViewProps {
-  city: City;
   docs: DocItem[];
   travelers: Traveler[];
   currentTraveler: Traveler;
@@ -52,7 +55,6 @@ function getReminderPillClasses(info: DocReminderInfo): string {
 }
 
 export function DocsView({
-  city,
   docs,
   travelers,
   currentTraveler,
@@ -64,6 +66,7 @@ export function DocsView({
   onAddShopping,
   onDeleteShopping
 }: DocsViewProps) {
+  const [sectionTab, setSectionTab] = useState<DocsSectionTab>('prep');
   const [selectedTravelerId, setSelectedTravelerId] = useState<number>(currentTraveler.id);
   const [newItem, setNewItem] = useState('');
   const [adding, setAdding] = useState(false);
@@ -71,6 +74,7 @@ export function DocsView({
   const [modalKind, setModalKind] = useState<'visa' | 'ticket'>('ticket');
   const [editingTicket, setEditingTicket] = useState<DocItem | null>(null);
   const [ticketFilter, setTicketFilter] = useState<'all' | 'open' | 'done'>('all');
+  const [showCompletedVisas, setShowCompletedVisas] = useState(false);
 
   // Keep default synced if signed-in traveler changes (e.g. Preview Mode switcher)
   useEffect(() => {
@@ -84,6 +88,14 @@ export function DocsView({
   const canManageTickets = currentTraveler.role === 'admin' || currentTraveler.role === 'editor';
 
   const visas = docs.filter((d) => d.kind === 'visa');
+  const applicableVisas = visas.filter((d) => {
+    const assigned = d.traveler_ids ?? [];
+    return assigned.length === 0 || assigned.includes(selectedTraveler.id);
+  });
+  const openVisaCount = applicableVisas.filter((d) => !d.checked_by.includes(selectedTraveler.id)).length;
+  const allVisasDoneForSelected = applicableVisas.length > 0 && openVisaCount === 0;
+  const visasCollapsed = allVisasDoneForSelected && !showCompletedVisas;
+
   const tickets = docs
     .filter((d) => d.kind === 'ticket')
     .sort((a, b) => {
@@ -138,6 +150,8 @@ export function DocsView({
   }).length;
 
   const shopping = docs.filter((d) => d.kind === 'shopping' && d.created_by === selectedTraveler.id);
+  const openShoppingCount = shopping.filter((item) => !item.checked_by.includes(selectedTraveler.id)).length;
+  const totalOpenPrepCount = openVisaCount + openTicketCount;
   const travelerById = new Map(travelers.map((t) => [t.id, t.display_name]));
   const totalWithEmail = travelers.filter((t) => Boolean(t.email)).length || travelers.length;
 
@@ -169,94 +183,184 @@ export function DocsView({
   }
 
   return (
-    <div className="space-y-5 pb-24">
-      {/* Person Switcher for Visas & What to Buy */}
-      <div className="bg-white border border-slate-200 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-2xs">
-        <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-          <User className="w-4 h-4 text-teal-700 shrink-0" />
-          <span>Viewing checklists for</span>
-        </div>
-        <select
-          aria-label="Select traveler for Visas and What to Buy"
-          value={selectedTraveler.id}
-          onChange={(e) => setSelectedTravelerId(Number(e.target.value))}
-          className="text-xs rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-semibold text-slate-800"
-        >
-          {travelers.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.display_name}
-              {t.id === currentTraveler.id ? ' (You)' : ''}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* Calendar Reminders Summary & 1-Tap Bulk .ics Export */}
-      {exportableReminders.length > 0 && (
-        <div className="bg-teal-50/70 border border-teal-200 rounded-2xl px-3.5 py-3 flex items-center justify-between gap-3 shadow-2xs">
-          <div className="flex items-start gap-2.5 min-w-0">
-            <Bell className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-teal-950">
-                {exportableReminders.length} open reminder{exportableReminders.length === 1 ? '' : 's'}
-                {urgentReminderCount > 0 ? ` · ${urgentReminderCount} due soon` : ''}
-              </div>
-              <p className="text-[11px] text-teal-800 leading-snug">
-                Save to Apple or Google Calendar for offline phone alerts.
-              </p>
-            </div>
+    <div className="space-y-4 pb-24">
+      {/* Header Control Card: Person Switcher + Section Sub-Tabs */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-3 space-y-2.5 shadow-2xs">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+            <User className="w-4 h-4 text-teal-700 shrink-0" />
+            <span>Checklists for</span>
           </div>
+          <select
+            aria-label="Select traveler for Visas and What to Buy"
+            value={selectedTraveler.id}
+            onChange={(e) => setSelectedTravelerId(Number(e.target.value))}
+            className="text-xs rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-semibold text-slate-800"
+          >
+            {travelers.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.display_name}
+                {t.id === currentTraveler.id ? ' (You)' : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Docs sections"
+          className="grid grid-cols-2 rounded-xl bg-slate-200/70 p-0.5 text-xs font-semibold"
+        >
           <button
             type="button"
-            onClick={handleExportAllIcs}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold shrink-0 transition"
+            role="tab"
+            aria-selected={sectionTab === 'prep'}
+            onClick={() => setSectionTab('prep')}
+            className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg transition ${
+              sectionTab === 'prep' ? 'bg-white text-teal-800 shadow-2xs' : 'text-slate-600'
+            }`}
           >
-            <CalendarPlus className="w-3.5 h-3.5" />
-            Export All
-          </button>
-        </div>
-      )}
-
-      {/* Visas & Digital Cards */}
-      <section className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-            <FileCheck2 className="w-4 h-4 text-teal-700" />
-            Visas &amp; Entry Cards ({selectedTraveler.display_name})
-          </h2>
-          <div className="flex items-center gap-1.5">
-            {!canEditSelectedVisas && (
-              <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 font-medium">
-                View only
+            <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
+            <span>Visas &amp; Tickets</span>
+            {totalOpenPrepCount > 0 && (
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] leading-none font-bold ${
+                  sectionTab === 'prep'
+                    ? 'bg-teal-100 text-teal-800'
+                    : 'bg-slate-300/80 text-slate-700'
+                }`}
+              >
+                {totalOpenPrepCount}
               </span>
             )}
-            {canManageTickets && (
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={sectionTab === 'shopping'}
+            onClick={() => setSectionTab('shopping')}
+            className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg transition ${
+              sectionTab === 'shopping' ? 'bg-white text-teal-800 shadow-2xs' : 'text-slate-600'
+            }`}
+          >
+            <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+            <span>Shopping</span>
+            {openShoppingCount > 0 && (
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] leading-none font-bold ${
+                  sectionTab === 'shopping'
+                    ? 'bg-teal-100 text-teal-800'
+                    : 'bg-slate-300/80 text-slate-700'
+                }`}
+              >
+                {openShoppingCount}
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Visas & Tickets Tab */}
+      {sectionTab === 'prep' && (
+        <>
+          {/* Calendar Reminders Summary & 1-Tap Bulk .ics Export */}
+          {exportableReminders.length > 0 && (
+            <div className="bg-teal-50/70 border border-teal-200 rounded-2xl px-3.5 py-3 flex items-center justify-between gap-3 shadow-2xs">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Bell className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-teal-950">
+                    {exportableReminders.length} open reminder{exportableReminders.length === 1 ? '' : 's'}
+                    {urgentReminderCount > 0 ? ` · ${urgentReminderCount} due soon` : ''}
+                  </div>
+                  <p className="text-[11px] text-teal-800 leading-snug">
+                    Save to Apple or Google Calendar for offline phone alerts.
+                  </p>
+                </div>
+              </div>
               <button
                 type="button"
-                onClick={() => {
-                  setModalKind('visa');
-                  setEditingTicket(null);
-                  setTicketModalOpen(true);
-                }}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold transition"
+                onClick={handleExportAllIcs}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold shrink-0 transition"
               >
-                <Plus className="w-3.5 h-3.5" />
-                Add Visa
+                <CalendarPlus className="w-3.5 h-3.5" />
+                Export All
               </button>
-            )}
-          </div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden shadow-2xs">
-          {visas.length === 0 ? (
-            <div className="p-4 text-xs text-slate-500 text-center space-y-1">
-              <p>No visas or entry cards added yet.</p>
-              {canManageTickets && (
-                <p className="text-[11px] text-slate-400">
-                  Tap <strong>+ Add Visa</strong> to track eVisas or digital arrival/departure cards.
-                </p>
-              )}
             </div>
-          ) : (
+          )}
+
+          {/* Visas & Digital Cards */}
+          <section className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                <FileCheck2 className="w-4 h-4 text-teal-700" />
+                Visas &amp; Entry Cards ({selectedTraveler.display_name})
+              </h2>
+              <div className="flex items-center gap-1.5">
+                {!canEditSelectedVisas && (
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 font-medium">
+                    View only
+                  </span>
+                )}
+                {canManageTickets && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalKind('visa');
+                      setEditingTicket(null);
+                      setTicketModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Visa
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {visasCollapsed ? (
+              <button
+                type="button"
+                onClick={() => setShowCompletedVisas(true)}
+                className="w-full bg-emerald-50/70 border border-emerald-200 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-emerald-50 transition shadow-2xs"
+              >
+                <span className="inline-flex items-center gap-2 text-xs font-semibold text-emerald-800 min-w-0">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span className="truncate">
+                    All {applicableVisas.length} visa{applicableVisas.length === 1 ? '' : 's'} &amp; entry cards completed for {selectedTraveler.display_name}
+                  </span>
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 shrink-0">
+                  Show
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </span>
+              </button>
+            ) : (
+              <>
+                {allVisasDoneForSelected && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setShowCompletedVisas(false)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-teal-700"
+                    >
+                      Collapse completed visas
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+                <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden shadow-2xs">
+                  {visas.length === 0 ? (
+                    <div className="p-4 text-xs text-slate-500 text-center space-y-1">
+                      <p>No visas or entry cards added yet.</p>
+                      {canManageTickets && (
+                        <p className="text-[11px] text-slate-400">
+                          Tap <strong>+ Add Visa</strong> to track eVisas or digital arrival/departure cards.
+                        </p>
+                      )}
+                    </div>
+                  ) : (
             visas.map((doc) => {
               const assignedIds = doc.traveler_ids ?? [];
               const appliesToAll = assignedIds.length === 0;
@@ -394,9 +498,11 @@ export function DocsView({
                 </div>
               );
             })
-          )}
-        </div>
-      </section>
+                  )}
+                </div>
+              </>
+            )}
+          </section>
 
       {/* Tickets, Passes & Rentals (Bus, Ferry, Train, Attractions, Car Rentals) */}
       <section className="space-y-2">
@@ -665,8 +771,11 @@ export function DocsView({
           )}
         </div>
       </section>
+        </>
+      )}
 
       {/* Personal Shopping List (Switchable by Person) */}
+      {sectionTab === 'shopping' && (
       <section className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
@@ -737,9 +846,7 @@ export function DocsView({
           )}
         </div>
       </section>
-
-      {/* Offline Currency Converter */}
-      <CurrencyConverter city={city} />
+      )}
 
       {ticketModalOpen && (
         <TicketModal

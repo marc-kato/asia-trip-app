@@ -95,6 +95,20 @@ function formatTimeAgo(iso: string): string {
   return `${Math.round(hrs / 24)}d ago`;
 }
 
+function formatMapDayLabel(isoDate: string, todayIso: string): string {
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDate;
+  const [y, m, d] = parts;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const formatted = dt.toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC'
+  });
+  return isoDate === todayIso ? `Today (${formatted})` : formatted;
+}
+
 const ROUTE_SOURCE_ID = 'active-route-source';
 const ROUTE_LAYER_ID = 'active-route-layer';
 
@@ -138,6 +152,7 @@ export function CityMapView({
   const [mapError, setMapError] = useState<string | null>(null);
 
   const [filterKind, setFilterKind] = useState<'all' | MapPinItem['kind']>('all');
+  const [dayFilter, setDayFilter] = useState<string>('all');
   const [selectedKey, setSelectedKey] = useState<string | null>(focusedPinKey);
 
   // GPS & Directions state
@@ -314,17 +329,44 @@ export function CityMapView({
     return list;
   }, [city.id, stays, items, cityCheckIns, travelerById, travelerObjById, currentTravelerId]);
 
-  const visiblePins = useMemo(
-    () => (filterKind === 'all' ? pins : pins.filter((p) => p.kind === filterKind)),
-    [pins, filterKind]
-  );
-
   const hotelPins = useMemo(() => pins.filter((p) => p.kind === 'hotel'), [pins]);
   const planPins = useMemo(
     () => pins.filter((p) => p.kind !== 'hotel' && p.kind !== 'checkin'),
     [pins]
   );
   const checkInPins = useMemo(() => pins.filter((p) => p.kind === 'checkin'), [pins]);
+
+  const availablePlanDates = useMemo(() => {
+    const dates = new Set<string>();
+    for (const p of planPins) {
+      if (p.itemDate) dates.add(p.itemDate);
+    }
+    return Array.from(dates).sort();
+  }, [planPins]);
+
+  const hasAnytimePlanPins = useMemo(
+    () => planPins.some((p) => !p.itemDate),
+    [planPins]
+  );
+
+  // Reset day filter when switching cities so stale dates from a prior city never hide pins
+  useEffect(() => {
+    setDayFilter('all');
+  }, [city.id]);
+
+  const visiblePins = useMemo(() => {
+    return pins.filter((p) => {
+      if (filterKind !== 'all' && p.kind !== filterKind) return false;
+      if (dayFilter !== 'all' && p.kind !== 'hotel' && p.kind !== 'checkin') {
+        if (dayFilter === '__anytime__') {
+          if (p.itemDate !== null && p.itemDate !== undefined) return false;
+        } else if (p.itemDate !== dayFilter) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [pins, filterKind, dayFilter]);
 
   // Automatic base origin: user's assigned hotel in this city > first hotel > city center
   const autoBaseOrigin = useMemo<{
@@ -662,6 +704,13 @@ export function CityMapView({
     lastAppliedFocusRef.current = focusedPinKey;
     setSelectedKey(focusedPinKey);
     setFilterKind((prev) => (prev === 'all' || prev === target.kind ? prev : 'all'));
+    if (target.kind !== 'hotel' && target.kind !== 'checkin') {
+      setDayFilter((prev) => {
+        if (prev === 'all') return prev;
+        if (prev === '__anytime__') return target.itemDate ? 'all' : prev;
+        return target.itemDate === prev ? prev : 'all';
+      });
+    }
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
     if (mapRef.current && mapLoadedRef.current) {
       mapRef.current.flyTo({
@@ -1058,8 +1107,34 @@ export function CityMapView({
       {/* Filter & GPS bar (hidden while actively navigating for cleaner screen) */}
       {!navigating && (
         <div className="space-y-2 min-w-0">
-          {/* Row 1: Full-width Pin Category Filters (never squished by action buttons) */}
+          {/* Row 1: Day Filter + Full-width Pin Category Filters */}
           <div className="flex gap-1.5 overflow-x-auto max-w-full pb-0.5">
+            {(availablePlanDates.length > 0 || hasAnytimePlanPins) && (
+              <select
+                aria-label="Filter map pins by day"
+                value={dayFilter}
+                onChange={(e) => setDayFilter(e.target.value)}
+                className={`px-2.5 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap shrink-0 transition ${
+                  dayFilter !== 'all'
+                    ? 'bg-teal-700 text-white border-teal-700'
+                    : 'bg-white text-slate-700 border-slate-200'
+                }`}
+              >
+                <option value="all" className="bg-white text-slate-800">
+                  All Days
+                </option>
+                {availablePlanDates.map((d) => (
+                  <option key={d} value={d} className="bg-white text-slate-800">
+                    {formatMapDayLabel(d, localTodayIso)}
+                  </option>
+                ))}
+                {hasAnytimePlanPins && (
+                  <option value="__anytime__" className="bg-white text-slate-800">
+                    Anytime Ideas
+                  </option>
+                )}
+              </select>
+            )}
             {(
               [
                 ['all', 'All'],

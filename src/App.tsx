@@ -7,6 +7,7 @@ import {
   Calendar,
   CheckCircle2,
   CloudOff,
+  Coins,
   FileText,
   Map as MapIcon,
   Palette,
@@ -101,6 +102,9 @@ const TravelDayModal = lazy(() =>
 const ThemePickerModal = lazy(() =>
   import('./components/ThemePickerModal').then((mod) => ({ default: mod.ThemePickerModal }))
 );
+const CurrencyModal = lazy(() =>
+  import('./components/CurrencyModal').then((mod) => ({ default: mod.CurrencyModal }))
+);
 const AccountModal = lazy(() =>
   import('./components/AccountModal').then((mod) => ({ default: mod.AccountModal }))
 );
@@ -156,7 +160,8 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('itinerary');
   const [activeCityId, setActiveCityId] = useState<number | null>(null);
   const activeCityIdRef = useRef<number | null>(null);
-  const [showOverview, setShowOverview] = useState<boolean>(false);
+  const [itineraryOverview, setItineraryOverview] = useState<boolean>(false);
+  const [staysOverview, setStaysOverview] = useState<boolean>(false);
   const initialCityResolvedRef = useRef(false);
   const refreshSeqRef = useRef(0);
   const [previewTravelerId, setPreviewTravelerId] = useState<number>(1);
@@ -196,6 +201,7 @@ export default function App() {
   const [showAllSideCities, setShowAllSideCities] = useState(false);
   const [dismissedReminderKey, setDismissedReminderKey] = useState<string | null>(null);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
+  const [currencyModalOpen, setCurrencyModalOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
@@ -424,11 +430,14 @@ export default function App() {
       setToastNotice(null);
       setMovingLocationTarget(null);
       setAccountModalOpen(false);
+      setCurrencyModalOpen(false);
       setSearchOpen(false);
       setAssistantOpen(false);
       setAssistantMessages([]);
       initialCityResolvedRef.current = false;
       setActiveCityId(null);
+      setItineraryOverview(false);
+      setStaysOverview(false);
       setPreviewMode(false);
     }
   }
@@ -741,7 +750,11 @@ export default function App() {
     commitTripData(nextData);
     if (newCity) {
       setActiveCityId(newCity.id);
-      setShowOverview(false);
+      if (activeTab === 'stays') {
+        setStaysOverview(false);
+      } else {
+        setItineraryOverview(false);
+      }
     }
     return null;
   }
@@ -839,15 +852,24 @@ export default function App() {
         activeCity,
         useRemote,
         onNavigate: ({ tab, cityId, itemId, showOverview: nextOverview }) => {
+          const targetTab = tab ?? activeTab;
           if (cityId !== undefined) {
             if (!myCities.some((c) => c.id === cityId)) {
               setShowAllSideCities(true);
             }
             setActiveCityId(cityId);
-            setShowOverview(false);
+            if (targetTab === 'stays') {
+              setStaysOverview(false);
+            } else {
+              setItineraryOverview(false);
+            }
           }
           if (nextOverview !== undefined) {
-            setShowOverview(nextOverview);
+            if (targetTab === 'stays') {
+              setStaysOverview(nextOverview);
+            } else {
+              setItineraryOverview(nextOverview);
+            }
           }
           if (itemId !== undefined) {
             const latest = tripDataRef.current;
@@ -855,7 +877,7 @@ export default function App() {
             if (targetItem) {
               if (targetItem.city_id !== null) {
                 setActiveCityId(targetItem.city_id);
-                setShowOverview(false);
+                setItineraryOverview(false);
               }
               if (tab === 'map') {
                 setFocusedPinKey(getLocationPinKey(targetItem.id, 0));
@@ -883,11 +905,11 @@ export default function App() {
           setShowAllSideCities(true);
         }
         setActiveCityId(item.city_id);
-        setShowOverview(false);
+        setItineraryOverview(false);
         setFocusedPinKey(null);
         setFocusedPlanRequest({ itemId: item.id, nonce: Date.now() });
       } else {
-        setShowOverview(true);
+        setItineraryOverview(true);
         setFocusedPlanRequest(null);
       }
       setActiveTab('itinerary');
@@ -899,14 +921,14 @@ export default function App() {
         setShowAllSideCities(true);
       }
       setActiveCityId(result.stay.city_id);
-      setShowOverview(false);
+      setStaysOverview(false);
       setStaysSectionRequest({ section: 'stays', nonce: Date.now() });
       setActiveTab('stays');
       return;
     }
 
     if (result.kind === 'flight') {
-      setShowOverview(true);
+      setStaysOverview(true);
       setStaysSectionRequest({ section: 'flights', nonce: Date.now() });
       setActiveTab('stays');
       return;
@@ -918,7 +940,7 @@ export default function App() {
     }
 
     if (result.kind === 'travel_day') {
-      setShowOverview(true);
+      setItineraryOverview(true);
       setFocusedPlanRequest(null);
       setActiveTab('itinerary');
     }
@@ -984,6 +1006,16 @@ export default function App() {
   const otherSideCityCount = tripData.cities.length - myCities.length;
   const barCities = showAllSideCities ? tripData.cities : myCities;
   const canAddCity = currentTraveler?.role === 'admin' || currentTraveler?.role === 'editor';
+  const showOverviewForActiveTab =
+    activeTab === 'itinerary' ? itineraryOverview : activeTab === 'stays' ? staysOverview : false;
+
+  // Count recent active "here" check-ins in the active city (within last 24h) to badge the Map tab
+  const activeHereCheckInCount = (tripData.checkIns ?? []).filter((ci) => {
+    if (ci.status !== 'here') return false;
+    if (ci.city_id !== null && ci.city_id !== activeCity.id) return false;
+    const ageMs = Date.now() - new Date(ci.updated_at).getTime();
+    return Number.isFinite(ageMs) && ageMs <= 24 * 60 * 60 * 1000;
+  }).length;
 
   return (
     <div className="min-h-screen w-full bg-slate-50 text-slate-900 flex flex-col max-w-lg mx-auto border-x border-slate-200/70 overflow-x-clip">
@@ -1101,7 +1133,7 @@ export default function App() {
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             {previewMode && (
               <select
                 aria-label="Acting as traveler"
@@ -1121,7 +1153,7 @@ export default function App() {
               type="button"
               onClick={handleManualSync}
               disabled={syncing}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-semibold border transition ${
                 !isOnline
                   ? 'bg-amber-50 text-amber-800 border-amber-200'
                   : pendingCount > 0
@@ -1138,6 +1170,16 @@ export default function App() {
                 <CloudOff className="w-3 h-3" />
               )}
               {!isOnline ? 'Offline' : pendingCount > 0 ? `${pendingCount} pending` : 'Offline Ready'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCurrencyModalOpen(true)}
+              aria-label="Open currency converter"
+              title={`Currency converter (${activeCity.name})`}
+              className="p-1.5 rounded-full text-slate-500 hover:text-teal-700 hover:bg-slate-100"
+            >
+              <Coins className="w-4 h-4" />
             </button>
 
             <button
@@ -1180,11 +1222,15 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setShowOverview(true);
-                  setFocusedPlanRequest(null);
+                  if (activeTab === 'stays') {
+                    setStaysOverview(true);
+                  } else {
+                    setItineraryOverview(true);
+                    setFocusedPlanRequest(null);
+                  }
                 }}
                 className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border transition ${
-                  showOverview
+                  showOverviewForActiveTab
                     ? 'bg-teal-700 text-white border-teal-700'
                     : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300'
                 }`}
@@ -1193,16 +1239,18 @@ export default function App() {
               </button>
             )}
             {barCities.map((c) => {
-              const active =
-                !((activeTab === 'itinerary' || activeTab === 'stays') && showOverview) &&
-                c.id === activeCity.id;
+              const active = !showOverviewForActiveTab && c.id === activeCity.id;
               const isSideTrip = c.scope === 'individual';
               return (
                 <button
                   key={c.id}
                   type="button"
                   onClick={() => {
-                    setShowOverview(false);
+                    if (activeTab === 'stays') {
+                      setStaysOverview(false);
+                    } else if (activeTab === 'itinerary') {
+                      setItineraryOverview(false);
+                    }
                     setActiveCityId(c.id);
                     setFocusedPinKey(null);
                     setFocusedPlanRequest(null);
@@ -1251,7 +1299,7 @@ export default function App() {
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
         {activeTab === 'itinerary' && currentTraveler && (
-          showOverview ? (
+          itineraryOverview ? (
             <Suspense
               fallback={
                 <div className="py-12 text-center text-xs text-slate-500">
@@ -1271,7 +1319,7 @@ export default function App() {
                 canEdit={canAddCity}
                 onOpenCity={(cityId) => {
                   setActiveCityId(cityId);
-                  setShowOverview(false);
+                  setItineraryOverview(false);
                   setFocusedPlanRequest(null);
                 }}
                 onOpenPlan={(item) => {
@@ -1280,7 +1328,7 @@ export default function App() {
                       setShowAllSideCities(true);
                     }
                     setActiveCityId(item.city_id);
-                    setShowOverview(false);
+                    setItineraryOverview(false);
                     setFocusedPinKey(null);
                     setFocusedPlanRequest({ itemId: item.id, nonce: Date.now() });
                   } else if (canAddCity) {
@@ -1297,6 +1345,7 @@ export default function App() {
                   setPlanModalOpen(true);
                 }}
                 onOpenFlights={() => {
+                  setStaysOverview(true);
                   setStaysSectionRequest({ section: 'flights', nonce: Date.now() });
                   setActiveTab('stays');
                 }}
@@ -1331,7 +1380,7 @@ export default function App() {
               }}
               onSwitchCity={(cityId) => {
                 setActiveCityId(cityId);
-                setShowOverview(false);
+                setItineraryOverview(false);
                 setFocusedPinKey(null);
                 setFocusedPlanRequest(null);
               }}
@@ -1405,7 +1454,7 @@ export default function App() {
               city={activeCity}
               cities={barCities}
               allCities={tripData.cities}
-              showAllTrip={showOverview}
+              showAllTrip={staysOverview}
               stays={tripData.stays}
               flights={tripData.flights}
               travelers={tripData.travelers}
@@ -1414,11 +1463,11 @@ export default function App() {
               sectionRequest={staysSectionRequest}
               onSelectCity={(cityId) => {
                 setActiveCityId(cityId);
-                setShowOverview(false);
+                setStaysOverview(false);
               }}
               onOpenStayOnMap={(stay) => {
                 setActiveCityId(stay.city_id);
-                setShowOverview(false);
+                setStaysOverview(false);
                 setFocusedPinKey(`stay-${stay.id}`);
                 setActiveTab('map');
               }}
@@ -1439,7 +1488,6 @@ export default function App() {
             }
           >
             <DocsView
-              city={activeCity}
               docs={tripData.docs}
               travelers={tripData.travelers}
               currentTraveler={currentTraveler}
@@ -1471,13 +1519,27 @@ export default function App() {
           ] as const
         ).map(([id, label, Icon]) => {
           const active = activeTab === id;
-          const badgeCount = id === 'docs' ? actionableReminders.length : 0;
+          const reminderBadgeCount = id === 'docs' ? actionableReminders.length : 0;
+          const checkInBadgeCount = id === 'map' ? activeHereCheckInCount : 0;
+          const badgeCount = reminderBadgeCount || checkInBadgeCount;
+          const badgeColorClass =
+            id === 'map'
+              ? 'bg-emerald-600'
+              : hasUrgentReminder
+                ? 'bg-red-600'
+                : 'bg-amber-600';
+          const ariaLabel =
+            reminderBadgeCount > 0
+              ? `${label} (${reminderBadgeCount} due reminders)`
+              : checkInBadgeCount > 0
+                ? `${label} (${checkInBadgeCount} active check-${checkInBadgeCount === 1 ? 'in' : 'ins'} in ${activeCity.name})`
+                : label;
           return (
             <button
               key={id}
               type="button"
               onClick={() => setActiveTab(id)}
-              aria-label={badgeCount > 0 ? `${label} (${badgeCount} due reminders)` : label}
+              aria-label={ariaLabel}
               className={`flex flex-col items-center gap-0.5 py-1 rounded-xl text-[11px] font-semibold transition ${
                 active ? 'text-teal-700 bg-teal-50/70' : 'text-slate-500 hover:text-slate-800'
               }`}
@@ -1486,9 +1548,7 @@ export default function App() {
                 <Icon className="w-5 h-5" />
                 {badgeCount > 0 && (
                   <span
-                    className={`absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full text-[10px] font-bold leading-none flex items-center justify-center text-white shadow-xs ${
-                      hasUrgentReminder ? 'bg-red-600' : 'bg-amber-600'
-                    }`}
+                    className={`absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full text-[10px] font-bold leading-none flex items-center justify-center text-white shadow-xs ${badgeColorClass}`}
                   >
                     {badgeCount > 9 ? '9+' : badgeCount}
                   </span>
@@ -1665,6 +1725,14 @@ export default function App() {
               applyTheme(next);
             }}
             onClose={() => setThemeModalOpen(false)}
+          />
+        )}
+
+        {/* Offline Currency Converter Modal */}
+        {currencyModalOpen && (
+          <CurrencyModal
+            city={activeCity}
+            onClose={() => setCurrencyModalOpen(false)}
           />
         )}
 
