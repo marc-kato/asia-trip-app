@@ -11,7 +11,7 @@ import {
   Trash2,
   User
 } from 'lucide-react';
-import type { City, DocItem, Traveler, TravelerRole } from '../data/types';
+import type { City, DocItem, Traveler } from '../data/types';
 import {
   exportAllRemindersIcs,
   exportDocReminderIcs,
@@ -21,7 +21,6 @@ import {
   type DocReminderInfo
 } from '../lib/docReminders';
 import { safeHttpUrl } from '../lib/url';
-import { AdminPasswordPanel } from './AdminPasswordPanel';
 import { CurrencyConverter } from './CurrencyConverter';
 import { TicketModal, type TicketFormInput } from './TicketModal';
 
@@ -31,15 +30,12 @@ interface DocsViewProps {
   travelers: Traveler[];
   currentTraveler: Traveler;
   todayIso: string;
-  useRemote: boolean;
-  isOnline: boolean;
   onNotify?: (message: string) => void;
   onToggleDoc: (doc: DocItem, targetTravelerId: number) => Promise<void>;
   onSaveTicket: (input: TicketFormInput, editingId: number | null) => Promise<string | null>;
   onDeleteTicket: (doc: DocItem) => Promise<void>;
   onAddShopping: (title: string, targetTravelerId: number) => Promise<void>;
   onDeleteShopping: (doc: DocItem) => Promise<void>;
-  onChangeTravelerRole: (travelerId: number, role: TravelerRole) => Promise<string | null>;
 }
 
 function getReminderPillClasses(info: DocReminderInfo): string {
@@ -61,15 +57,12 @@ export function DocsView({
   travelers,
   currentTraveler,
   todayIso,
-  useRemote,
-  isOnline,
   onNotify,
   onToggleDoc,
   onSaveTicket,
   onDeleteTicket,
   onAddShopping,
-  onDeleteShopping,
-  onChangeTravelerRole
+  onDeleteShopping
 }: DocsViewProps) {
   const [selectedTravelerId, setSelectedTravelerId] = useState<number>(currentTraveler.id);
   const [newItem, setNewItem] = useState('');
@@ -747,17 +740,6 @@ export function DocsView({
 
       {/* Offline Currency Converter */}
       <CurrencyConverter city={city} />
-
-      {/* Admin-Only Roles & Password Manager */}
-      {currentTraveler.role === 'admin' && (
-        <AdminPasswordPanel
-          travelers={travelers}
-          currentTravelerId={currentTraveler.id}
-          useRemote={useRemote}
-          isOnline={isOnline}
-          onChangeRole={onChangeTravelerRole}
-        />
-      )}
 
       {ticketModalOpen && (
         <TicketModal

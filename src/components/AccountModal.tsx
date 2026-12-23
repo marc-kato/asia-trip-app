@@ -8,11 +8,12 @@ import {
   KeyRound,
   Lock,
   LogOut,
+  ShieldAlert,
   ShieldCheck,
   User,
   X
 } from 'lucide-react';
-import type { Traveler } from '../data/types';
+import type { Traveler, TravelerRole } from '../data/types';
 import {
   formatPasswordError,
   MAX_PASSWORD_LENGTH,
@@ -20,15 +21,19 @@ import {
   validatePasswordChange
 } from '../lib/passwordValidation';
 import { supabase } from '../lib/supabase';
+import { AdminPasswordPanel } from './AdminPasswordPanel';
 import { ModalShell } from './ModalShell';
 
 interface AccountModalProps {
   traveler: Traveler;
+  travelers: Traveler[];
   accountEmail: string | null;
   previewMode: boolean;
+  useRemote: boolean;
   hasLiveSession: boolean;
   isOnline: boolean;
   pendingCount: number;
+  onChangeTravelerRole: (travelerId: number, role: TravelerRole) => Promise<string | null>;
   onSignOut: () => void | Promise<void>;
   onPasswordUpdated?: () => void;
   onClose: () => void;
@@ -36,15 +41,19 @@ interface AccountModalProps {
 
 export function AccountModal({
   traveler,
+  travelers,
   accountEmail,
   previewMode,
+  useRemote,
   hasLiveSession,
   isOnline,
   pendingCount,
+  onChangeTravelerRole,
   onSignOut,
   onPasswordUpdated,
   onClose
 }: AccountModalProps) {
+  const [activeTab, setActiveTab] = useState<'account' | 'admin'>('account');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -139,13 +148,24 @@ export function AccountModal({
     newPassword.length < MIN_PASSWORD_LENGTH ||
     confirmPassword.length < MIN_PASSWORD_LENGTH;
 
+  const isAdmin = traveler.role === 'admin';
+  const resolvedTab = isAdmin ? activeTab : 'account';
+
   return (
-    <ModalShell onClose={onClose} ariaLabel="Account Settings" maxWidthClass="sm:max-w-sm">
+    <ModalShell
+      onClose={onClose}
+      ariaLabel="Account Settings"
+      maxWidthClass={isAdmin ? 'sm:max-w-md' : 'sm:max-w-sm'}
+    >
       {/* Header */}
       <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
         <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-          <User className="w-4 h-4 text-teal-700" />
-          Account
+          {resolvedTab === 'admin' ? (
+            <ShieldAlert className="w-4 h-4 text-teal-700" />
+          ) : (
+            <User className="w-4 h-4 text-teal-700" />
+          )}
+          {resolvedTab === 'admin' ? 'Admin' : 'Account'}
         </h2>
         <button
           type="button"
@@ -157,8 +177,58 @@ export function AccountModal({
         </button>
       </div>
 
+      {/* Admin Tab Switcher */}
+      {isAdmin && (
+        <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 shrink-0">
+          <div
+            role="tablist"
+            aria-label="Account sections"
+            className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={resolvedTab === 'account'}
+              onClick={() => setActiveTab('account')}
+              className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg text-xs font-semibold transition ${
+                resolvedTab === 'account'
+                  ? 'bg-teal-700 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <User className="w-3.5 h-3.5" />
+              My Account
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={resolvedTab === 'admin'}
+              onClick={() => setActiveTab('admin')}
+              className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg text-xs font-semibold transition ${
+                resolvedTab === 'admin'
+                  ? 'bg-teal-700 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ShieldAlert className="w-3.5 h-3.5" />
+              Admin
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Body */}
       <div className="overflow-y-auto p-4 space-y-4">
+        {resolvedTab === 'admin' ? (
+          <AdminPasswordPanel
+            travelers={travelers}
+            currentTravelerId={traveler.id}
+            useRemote={useRemote}
+            isOnline={isOnline}
+            onChangeRole={onChangeTravelerRole}
+          />
+        ) : (
+          <>
         {/* Traveler Profile Summary */}
         <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 flex items-center gap-3">
           <div
@@ -370,6 +440,8 @@ export function AccountModal({
             {signingOut ? 'Signing out…' : previewMode ? 'Exit Preview Mode' : 'Sign Out'}
           </button>
         </div>
+          </>
+        )}
       </div>
     </ModalShell>
   );

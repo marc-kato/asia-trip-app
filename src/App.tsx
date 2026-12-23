@@ -1444,15 +1444,12 @@ export default function App() {
               travelers={tripData.travelers}
               currentTraveler={currentTraveler}
               todayIso={todayIso}
-              useRemote={useRemote}
-              isOnline={isOnline}
               onNotify={showSuccessNotice}
               onToggleDoc={handleToggleDoc}
               onSaveTicket={handleSaveTicket}
               onDeleteTicket={handleDeleteTicket}
               onAddShopping={handleAddShopping}
               onDeleteShopping={handleDeleteShopping}
-              onChangeTravelerRole={handleChangeTravelerRole}
             />
           </Suspense>
         )}
@@ -1675,11 +1672,14 @@ export default function App() {
         {accountModalOpen && currentTraveler && (
           <AccountModal
             traveler={currentTraveler}
+            travelers={tripData.travelers}
             accountEmail={activeEmail}
             previewMode={previewMode}
+            useRemote={useRemote}
             hasLiveSession={hasLiveSession}
             isOnline={isOnline}
             pendingCount={pendingCount}
+            onChangeTravelerRole={handleChangeTravelerRole}
             onSignOut={handleSignOut}
             onPasswordUpdated={() => showSuccessNotice('Password updated!')}
             onClose={() => setAccountModalOpen(false)}
