@@ -16,6 +16,7 @@ import {
   Plane,
   Plus,
   Trash2,
+  Users,
   X
 } from 'lucide-react';
 import type { City, Flight, FlightSeat, Stay, Traveler } from '../data/types';
@@ -196,6 +197,8 @@ export function StaysFlightsView({
 }: StaysFlightsViewProps) {
   const [sectionTab, setSectionTab] = useState<StaysSectionTab>('all');
   const [scopeMode, setScopeMode] = useState<'mine' | 'everyone'>('everyone');
+  const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+  const [travelerPickerOpen, setTravelerPickerOpen] = useState(false);
   const [expandedSeatFlightIds, setExpandedSeatFlightIds] = useState<Record<number, boolean>>({});
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [taxiTarget, setTaxiTarget] = useState<TaxiCardTarget | null>(null);
@@ -250,8 +253,9 @@ export function StaysFlightsView({
   const cityById = useMemo(() => new Map(allCities.map((c) => [c.id, c])), [allCities]);
 
   const currentTraveler = travelerById.get(currentTravelerId) ?? travelers[0] ?? null;
-  const focusTraveler = currentTraveler;
-  const isFilteringToSinglePerson = scopeMode === 'mine';
+  const selectedPerson = selectedPersonId !== null ? travelerById.get(selectedPersonId) ?? null : null;
+  const focusTraveler = selectedPerson ?? currentTraveler;
+  const isFilteringToSinglePerson = selectedPerson !== null || scopeMode === 'mine';
 
   const visibleCities = useMemo(() => (showAllTrip ? cities : [city]), [showAllTrip, cities, city]);
   const sortedFlights = useMemo(() => [...flights].sort(compareFlights), [flights]);
@@ -530,7 +534,10 @@ export function StaysFlightsView({
       !isFocusStay && focusCityStay && focusCityStay.id !== stay.id
         ? formatWalkingOffset(focusCityStay, stay)
         : null;
-    const stayBadgeLabel = 'Your Stay';
+    const stayBadgeLabel =
+      selectedPerson && focusTraveler
+        ? `${selectedPerson.display_name}'s Stay`
+        : 'Your Stay';
 
     return (
       <article
@@ -619,7 +626,7 @@ export function StaysFlightsView({
             <div>
               <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
                 <Footprints className="w-3 h-3 text-teal-700 shrink-0" />
-                {walkLabel} from your stay
+                {walkLabel} from {selectedPerson ? `${selectedPerson.display_name}'s` : 'your'} stay
               </span>
             </div>
           )}
@@ -845,7 +852,7 @@ export function StaysFlightsView({
             {focusTraveler && focusSeat ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold bg-teal-50 text-teal-800 border border-teal-200">
                 <span>
-                  {focusTraveler.id === currentTravelerId
+                  {focusTraveler.id === currentTravelerId && !selectedPerson
                     ? 'Your seat:'
                     : `${focusTraveler.display_name}'s seat:`}
                 </span>
@@ -978,28 +985,105 @@ export function StaysFlightsView({
           ))}
         </div>
 
-        {/* Scope Toggle: Mine | Everyone */}
-        <div className="pt-2 border-t border-slate-200/70">
-          <div className="grid grid-cols-2 rounded-xl bg-slate-200/70 p-0.5 text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => setScopeMode('mine')}
-              className={`py-1.5 rounded-lg transition ${
-                scopeMode === 'mine' ? 'bg-white text-teal-800 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              Mine{currentTraveler ? ` (${currentTraveler.display_name})` : ''}
-            </button>
-            <button
-              type="button"
-              onClick={() => setScopeMode('everyone')}
-              className={`py-1.5 rounded-lg transition ${
-                scopeMode === 'everyone' ? 'bg-white text-teal-800 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              Everyone
-            </button>
+        {/* Scope Toggle: Mine | Everyone + Pill-Based Traveler Picker */}
+        <div className="space-y-2 pt-2 border-t border-slate-200/70">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => {
+                  setScopeMode('mine');
+                  setSelectedPersonId(null);
+                }}
+                className={`px-3 py-1.5 rounded-lg transition ${
+                  scopeMode === 'mine' && selectedPerson === null
+                    ? 'bg-white text-teal-800 shadow-2xs'
+                    : 'text-slate-600'
+                }`}
+              >
+                Mine{currentTraveler ? ` (${currentTraveler.display_name})` : ''}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setScopeMode('everyone');
+                  setSelectedPersonId(null);
+                }}
+                className={`px-3 py-1.5 rounded-lg transition ${
+                  scopeMode === 'everyone' && selectedPerson === null
+                    ? 'bg-white text-teal-800 shadow-2xs'
+                    : 'text-slate-600'
+                }`}
+              >
+                Everyone
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setTravelerPickerOpen((v) => !v)}
+                aria-expanded={travelerPickerOpen}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition max-w-[140px] ${
+                  selectedPerson !== null
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : travelerPickerOpen
+                      ? 'bg-teal-50 text-teal-800 border-teal-200'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {selectedPerson ? selectedPerson.display_name : 'Traveler'}
+                </span>
+              </button>
+              {selectedPerson !== null && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedPersonId(null)}
+                  aria-label="Clear traveler filter"
+                  className="p-1.5 rounded-xl border border-slate-200 bg-white text-slate-500 hover:text-slate-800 transition shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           </div>
+
+          {travelerPickerOpen && (
+            <div className="pt-2 border-t border-slate-100 flex flex-wrap gap-1.5">
+              {travelers.map((t) => {
+                const active = selectedPersonId === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      if (active) {
+                        setSelectedPersonId(null);
+                      } else {
+                        setSelectedPersonId(t.id);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition whitespace-nowrap ${
+                      active
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: active ? '#ffffff' : t.color }}
+                    />
+                    <span>
+                      {t.display_name}
+                      {t.id === currentTravelerId ? ' (You)' : ''}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
@@ -1084,7 +1168,10 @@ export function StaysFlightsView({
                       {isFilteringToSinglePerson && allCityStays.length > 0 && (
                         <button
                           type="button"
-                          onClick={() => setScopeMode('everyone')}
+                          onClick={() => {
+                            setScopeMode('everyone');
+                            setSelectedPersonId(null);
+                          }}
                           className="px-3 py-1 rounded-xl text-xs font-semibold bg-teal-50 text-teal-800 border border-teal-200"
                         >
                           View {allCityStays.length} group {allCityStays.length === 1 ? 'stay' : 'stays'}
@@ -1133,7 +1220,10 @@ export function StaysFlightsView({
               {isFilteringToSinglePerson && sortedFlights.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setScopeMode('everyone')}
+                  onClick={() => {
+                    setScopeMode('everyone');
+                    setSelectedPersonId(null);
+                  }}
                   className="px-3 py-1 rounded-xl text-xs font-semibold bg-teal-50 text-teal-800 border border-teal-200"
                 >
                   Show all {sortedFlights.length} group flights

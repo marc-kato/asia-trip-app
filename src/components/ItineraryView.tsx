@@ -106,6 +106,8 @@ export function ItineraryView({
   onReorderItems
 }: ItineraryViewProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('mine');
+  const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+  const [includeGroupForPerson, setIncludeGroupForPerson] = useState<boolean>(true);
   const [statusFilter, setStatusFilter] = useState<'all' | 'anytime' | ItemStatus>('all');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [reorderMode, setReorderMode] = useState(false);
@@ -124,6 +126,7 @@ export function ItineraryView({
 
   const travelerById = new Map(travelers.map((t) => [t.id, t]));
   const cityById = new Map(cities.map((c) => [c.id, c]));
+  const selectedPerson = selectedPersonId !== null ? travelerById.get(selectedPersonId) ?? null : null;
 
   function matchesTraveler(item: ItineraryItem, travelerId: number): boolean {
     if (item.traveler_ids.length > 0) {
@@ -137,6 +140,13 @@ export function ItineraryView({
       if (item.item_date !== null) return false;
     } else if (statusFilter !== 'all' && item.status !== statusFilter) {
       return false;
+    }
+
+    if (selectedPerson !== null) {
+      if (item.scope === 'all') {
+        return includeGroupForPerson;
+      }
+      return matchesTraveler(item, selectedPerson.id);
     }
 
     if (viewMode === 'everyone') return true;
@@ -163,6 +173,9 @@ export function ItineraryView({
     lastHandledNonceRef.current = focusedPlanRequest.nonce;
 
     // Widen filters if the target plan would otherwise be hidden
+    if (selectedPersonId !== null) {
+      setSelectedPersonId(null);
+    }
     if (statusFilter === 'anytime') {
       if (targetItem.item_date !== null) setStatusFilter('all');
     } else if (statusFilter !== 'all' && targetItem.status !== statusFilter) {
@@ -377,111 +390,204 @@ export function ItineraryView({
         </div>
       )}
 
-      {/* View Mode Pills + Collapsible Status Filter Bar */}
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 text-xs font-medium">
-            <button
-              type="button"
-              onClick={() => setViewMode('mine')}
-              className={`px-2.5 py-1.5 rounded-lg transition ${
-                viewMode === 'mine' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
-              }`}
-            >
-              My Schedule
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('individual')}
-              className={`px-2.5 py-1.5 rounded-lg transition ${
-                viewMode === 'individual' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
-              }`}
-            >
-              Individual
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('everyone')}
-              className={`px-2.5 py-1.5 rounded-lg transition ${
-                viewMode === 'everyone' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
-              }`}
-            >
-              Everyone
-            </button>
-          </div>
+      {/* View Mode Pills + Collapsible Filter Bar (Traveler & Status Chips) */}
+      {(() => {
+        const hasActiveFilter = selectedPerson !== null || statusFilter !== 'all';
+        const statusSummary =
+          statusFilter === 'all' ? null : statusFilter === 'anytime' ? 'Anytime' : statusFilter;
+        const filterButtonLabel =
+          selectedPerson && statusSummary
+            ? `${selectedPerson.display_name} · ${statusSummary}`
+            : selectedPerson
+              ? selectedPerson.display_name
+              : statusSummary ?? 'Filter';
 
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => setFiltersOpen((v) => !v)}
-              aria-expanded={filtersOpen}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition ${
-                statusFilter !== 'all'
-                  ? 'bg-slate-900 text-white border-slate-900'
-                  : filtersOpen
-                    ? 'bg-teal-50 text-teal-800 border-teal-200'
-                    : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
-              }`}
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-              <span className="capitalize">
-                {statusFilter === 'all'
-                  ? 'Filter'
-                  : statusFilter === 'anytime'
-                    ? 'Anytime'
-                    : statusFilter}
-              </span>
-            </button>
-            {statusFilter !== 'all' && (
-              <button
-                type="button"
-                onClick={() => setStatusFilter('all')}
-                aria-label="Clear status filter"
-                className="p-1.5 rounded-xl border border-slate-200 bg-white text-slate-500 hover:text-slate-800 transition"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+        return (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 text-xs font-medium">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode('mine');
+                    setSelectedPersonId(null);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg transition ${
+                    viewMode === 'mine' && selectedPerson === null
+                      ? 'bg-white text-teal-800 shadow-xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  My Schedule
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode('individual');
+                    setSelectedPersonId(null);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg transition ${
+                    viewMode === 'individual' && selectedPerson === null
+                      ? 'bg-white text-teal-800 shadow-xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  Individual
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode('everyone');
+                    setSelectedPersonId(null);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg transition ${
+                    viewMode === 'everyone' && selectedPerson === null
+                      ? 'bg-white text-teal-800 shadow-xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  Everyone
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0 max-w-full">
+                <button
+                  type="button"
+                  onClick={() => setFiltersOpen((v) => !v)}
+                  aria-expanded={filtersOpen}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition max-w-[160px] ${
+                    hasActiveFilter
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : filtersOpen
+                        ? 'bg-teal-50 text-teal-800 border-teal-200'
+                        : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate capitalize">{filterButtonLabel}</span>
+                </button>
+                {hasActiveFilter && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedPersonId(null);
+                      setStatusFilter('all');
+                    }}
+                    aria-label="Clear filters"
+                    className="p-1.5 rounded-xl border border-slate-200 bg-white text-slate-500 hover:text-slate-800 transition shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Collapsible Filter Panel: Traveler Pills + Status Pills */}
+            {filtersOpen && (
+              <div className="bg-white border border-slate-200 rounded-2xl p-3 space-y-2.5 shadow-2xs">
+                {/* Traveler Chips */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Traveler
+                    </span>
+                    {selectedPerson && (
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={includeGroupForPerson}
+                          onChange={(e) => setIncludeGroupForPerson(e.target.checked)}
+                          className="accent-teal-700 rounded"
+                        />
+                        Include group plans
+                      </label>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPersonId(null)}
+                      className={`px-2.5 py-1 rounded-full text-xs font-medium border transition whitespace-nowrap ${
+                        selectedPersonId === null
+                          ? 'bg-teal-700 text-white border-teal-700'
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      All
+                    </button>
+                    {travelers.map((t) => {
+                      const active = selectedPersonId === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() =>
+                            setSelectedPersonId((prev) => (prev === t.id ? null : t.id))
+                          }
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition whitespace-nowrap ${
+                            active
+                              ? 'bg-teal-700 text-white border-teal-700'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
+                          }`}
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: active ? '#ffffff' : t.color }}
+                          />
+                          <span>
+                            {t.display_name}
+                            {t.id === currentTravelerId ? ' (You)' : ''}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Status Chips */}
+                <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                  <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Status
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(['all', 'confirmed', 'tentative', 'idea', 'anytime'] as const).map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => setStatusFilter(st)}
+                        className={`px-2.5 py-1 rounded-full text-xs font-medium capitalize border transition whitespace-nowrap ${
+                          statusFilter === st
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300'
+                        }`}
+                      >
+                        {st === 'all' ? 'All' : st === 'anytime' ? 'Anytime Ideas' : st}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
             )}
           </div>
-        </div>
-
-        {/* Collapsible Status Chips */}
-        {filtersOpen && (
-          <div className="flex gap-1.5 overflow-x-auto max-w-full pb-0.5">
-            {(['all', 'confirmed', 'tentative', 'idea', 'anytime'] as const).map((st) => (
-              <button
-                key={st}
-                type="button"
-                onClick={() => {
-                  setStatusFilter(st);
-                  if (st === 'all') setFiltersOpen(false);
-                }}
-                className={`px-2.5 py-1 rounded-full text-xs font-medium capitalize border transition whitespace-nowrap ${
-                  statusFilter === st
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
-                }`}
-              >
-                {st === 'all' ? 'All' : st === 'anytime' ? 'Anytime Ideas' : st}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+        );
+      })()}
 
       {/* Grouped Days */}
       {grouped.size === 0 ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center space-y-2">
           <p className="text-sm font-semibold text-slate-700">
-            {viewMode === 'individual'
-              ? `No individual plans in ${city.name} yet`
-              : 'No plans match this filter'}
+            {selectedPerson
+              ? `No plans in ${city.name} for ${selectedPerson.display_name}`
+              : viewMode === 'individual'
+                ? `No individual plans in ${city.name} yet`
+                : 'No plans match this filter'}
           </p>
-          {(viewMode !== 'mine' || statusFilter !== 'all') && (
+          {(viewMode !== 'mine' || selectedPerson !== null || statusFilter !== 'all') && (
             <button
               type="button"
               onClick={() => {
                 setViewMode('mine');
+                setSelectedPersonId(null);
                 setStatusFilter('all');
               }}
               className="px-3 py-1 rounded-xl text-xs font-semibold bg-teal-50 text-teal-800 border border-teal-200"
