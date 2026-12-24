@@ -269,6 +269,155 @@ export async function enrichPlaceFromCoords(
   }
 }
 
+const resolvedPlaceIdCache = new Map<string, string | null>();
+const MAX_RESOLVED_PLACE_ID_CACHE = 100;
+
+function approxMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const rad = Math.PI / 180;
+  const dLat = (lat2 - lat1) * rad;
+  const dLng = (lng2 - lng1) * rad;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLng / 2) ** 2;
+  return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function setCachedResolvedPlaceId(key: string, value: string | null) {
+  if (resolvedPlaceIdCache.size >= MAX_RESOLVED_PLACE_ID_CACHE) {
+    const oldest = resolvedPlaceIdCache.keys().next().value;
+    if (oldest !== undefined) resolvedPlaceIdCache.delete(oldest);
+  }
+  resolvedPlaceIdCache.set(key, value);
+}
+
+/**
+ * Resolves a Google Place ID on demand for a place that doesn't store one
+ * (such as a Stay/hotel) so features like the local-language Taxi Card can
+ * fetch localized names and addresses.
+ */
+export async function resolveGooglePlaceIdForTarget(
+  params: {
+    name: string;
+    address?: string | null;
+    lat?: number | null;
+    lng?: number | null;
+    city: City | null;
+  },
+  signal?: AbortSignal
+): Promise<string | null> {
+  if (!navigator.onLine) return null;
+
+  const cleanName = params.name.trim();
+  const cleanAddress = params.address?.trim() ?? '';
+  if (!cleanName && !cleanAddress) return null;
+
+  const hasCoords =
+    typeof params.lat === 'number' &&
+    typeof params.lng === 'number' &&
+    isValidCoord(params.lat, params.lng);
+
+  const cacheKey = [
+    params.city?.id ?? 'any',
+    cleanName.toLowerCase(),
+    cleanAddress.toLowerCase(),
+    hasCoords ? `${params.lat!.toFixed(4)},${params.lng!.toFixed(4)}` : ''
+  ].join('::');
+
+  if (resolvedPlaceIdCache.has(cacheKey)) {
+    return resolvedPlaceIdCache.get(cacheKey) ?? null;
+  }
+
+  // 1. Most accurate: coordinate-biased Google Place lookup within 600m
+  if (hasCoords) {
+    const primaryQuery = cleanName || cleanAddress;
+    const enriched = await enrichPlaceFromCoords(primaryQuery, params.lat!, params.lng!, signal);
+    if (enriched?.googlePlaceId) {
+      setCachedResolvedPlaceId(cacheKey, enriched.googlePlaceId);
+      return enriched.googlePlaceId;
+    }
+    if (cleanAddress && cleanAddress.toLowerCase() !== primaryQuery.toLowerCase()) {
+      const enrichedByAddr = await enrichPlaceFromCoords(
+        cleanAddress,
+        params.lat!,
+        params.lng!,
+        signal
+      );
+      if (enrichedByAddr?.googlePlaceId) {
+        setCachedResolvedPlaceId(cacheKey, enrichedByAddr.googlePlaceId);
+        return enrichedByAddr.googlePlaceId;
+      }
+    }
+  }
+
+  // 2. Fallback: Google Places Text Search biased to the city
+  const queries: string[] = [];
+  if (cleanName && cleanAddress && !cleanAddress.toLowerCase().includes(cleanName.toLowerCase())) {
+    queries.push(`${cleanName}, ${cleanAddress}`.slice(0, 180));
+  }
+  if (cleanName.length >= 2) queries.push(cleanName.slice(0, 180));
+  if (cleanAddress.length >= 2 && cleanAddress.toLowerCase() !== cleanName.toLowerCase()) {
+    queries.push(cleanAddress.slice(0, 180));
+  }
+
+  let attemptedGoogleSearch = false;
+  for (const q of queries) {
+    if (Date.now() < googleSkipUntil) break;
+    const results = await searchGooglePlaces(q, params.city, signal);
+    if (results === null) continue;
+    attemptedGoogleSearch = true;
+
+    const googleMatches = results.filter(
+      (r): r is PlaceResult & { googlePlaceId: string } =>
+        Boolean(r.googlePlaceId && r.googlePlaceId.trim().length > 0)
+    );
+    if (googleMatches.length === 0) continue;
+
+    if (hasCoords) {
+      let best: (PlaceResult & { googlePlaceId: string }) | null = null;
+      let bestDist = Infinity;
+      for (const candidate of googleMatches) {
+        if (!isValidCoord(candidate.lat, candidate.lng)) continue;
+        const d = approxMeters(params.lat!, params.lng!, candidate.lat, candidate.lng);
+        if (d <= 5000 && d < bestDist) {
+          bestDist = d;
+          best = candidate;
+        }
+      }
+      if (best) {
+        setCachedResolvedPlaceId(cacheKey, best.googlePlaceId);
+        return best.googlePlaceId;
+      }
+      continue;
+    }
+
+    if (params.city && isValidCoord(params.city.center_lat, params.city.center_lng)) {
+      const inCity = googleMatches.find(
+        (candidate) =>
+          isValidCoord(candidate.lat, candidate.lng) &&
+          approxMeters(
+            params.city!.center_lat,
+            params.city!.center_lng,
+            candidate.lat,
+            candidate.lng
+          ) <= 50_000
+      );
+      if (inCity) {
+        setCachedResolvedPlaceId(cacheKey, inCity.googlePlaceId);
+        return inCity.googlePlaceId;
+      }
+      continue;
+    }
+
+    setCachedResolvedPlaceId(cacheKey, googleMatches[0].googlePlaceId);
+    return googleMatches[0].googlePlaceId;
+  }
+
+  if (attemptedGoogleSearch && !signal?.aborted) {
+    setCachedResolvedPlaceId(cacheKey, null);
+  }
+  return null;
+}
+
 async function searchGooglePlaces(
   query: string,
   city: City | null,

@@ -677,6 +677,8 @@ export function StaysFlightsView({
                 name: stay.name,
                 address: stay.address,
                 googlePlaceId: null,
+                lat: stay.lat,
+                lng: stay.lng,
                 phone: null,
                 city: stayCity ?? city
               })

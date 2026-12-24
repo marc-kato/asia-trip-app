@@ -281,6 +281,8 @@ export function PlaceInsightsBar({
                     name: details.displayName || location.name || fallbackTitle,
                     address: details.formattedAddress || location.name || null,
                     googlePlaceId: location.google_place_id ?? details.googlePlaceId,
+                    lat: location.lat,
+                    lng: location.lng,
                     phone,
                     city
                   })

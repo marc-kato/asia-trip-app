@@ -6,12 +6,15 @@ import {
   getLocalLanguageForCity,
   type TaxiLocalInfo
 } from '../lib/placeDetails';
+import { resolveGooglePlaceIdForTarget } from '../lib/placeSearch';
 import { ModalShell } from './ModalShell';
 
 export interface TaxiCardTarget {
   name: string;
   address: string | null;
   googlePlaceId: string | null;
+  lat?: number | null;
+  lng?: number | null;
   phone: string | null;
   city: City | null;
 }
@@ -23,31 +26,82 @@ interface TaxiCardModalProps {
 
 export function TaxiCardModal({ target, onClose }: TaxiCardModalProps) {
   const localLang = getLocalLanguageForCity(target.city);
-  const [loading, setLoading] = useState(Boolean(target.googlePlaceId && localLang && navigator.onLine));
+  const canLookupLocal = Boolean(
+    localLang &&
+      navigator.onLine &&
+      (target.googlePlaceId || target.name.trim() || target.address?.trim())
+  );
+  const [loading, setLoading] = useState(canLookupLocal);
   const [localInfo, setLocalInfo] = useState<TaxiLocalInfo | null>(null);
 
   useEffect(() => {
-    if (!target.googlePlaceId || !localLang) {
+    if (!localLang || !navigator.onLine) {
+      setLocalInfo(null);
       setLoading(false);
       return;
     }
+    if (!target.googlePlaceId && !target.name.trim() && !target.address?.trim()) {
+      setLocalInfo(null);
+      setLoading(false);
+      return;
+    }
+
     let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
-    void fetchTaxiLocalInfo(target.googlePlaceId, localLang.code)
-      .then((res) => {
+    setLocalInfo(null);
+
+    void (async () => {
+      try {
+        const placeId =
+          target.googlePlaceId ||
+          (await resolveGooglePlaceIdForTarget(
+            {
+              name: target.name,
+              address: target.address,
+              lat: target.lat ?? null,
+              lng: target.lng ?? null,
+              city: target.city
+            },
+            controller.signal
+          ));
+        if (cancelled || !placeId) return;
+        const res = await fetchTaxiLocalInfo(placeId, localLang.code);
         if (!cancelled) setLocalInfo(res);
-      })
-      .finally(() => {
+      } catch (err) {
+        if ((err as Error).name !== 'AbortError' && !cancelled) {
+          setLocalInfo(null);
+        }
+      } finally {
         if (!cancelled) setLoading(false);
-      });
+      }
+    })();
+
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [target.googlePlaceId, localLang?.code]);
+  }, [
+    target.googlePlaceId,
+    target.name,
+    target.address,
+    target.lat,
+    target.lng,
+    target.city,
+    localLang?.code
+  ]);
 
   const hasDistinctLocalName = Boolean(
     localInfo?.localName &&
       localInfo.localName.trim().toLowerCase() !== target.name.trim().toLowerCase()
+  );
+  const hasDistinctLocalAddress = Boolean(
+    localInfo?.localAddress &&
+      (!target.address ||
+        localInfo.localAddress.trim().toLowerCase() !== target.address.trim().toLowerCase())
+  );
+  const showLocalBlock = Boolean(
+    localInfo && (hasDistinctLocalName || hasDistinctLocalAddress)
   );
 
   return (
@@ -78,7 +132,7 @@ export function TaxiCardModal({ target, onClose }: TaxiCardModalProps) {
         ) : (
           <>
             {/* Local Script Primary Block */}
-            {localInfo && (localInfo.localName || localInfo.localAddress) ? (
+            {showLocalBlock && localInfo ? (
               <div className="rounded-2xl bg-amber-50 border-2 border-amber-300 p-4 space-y-2.5">
                 {localInfo.localName && (
                   <div className="text-2xl sm:text-3xl font-extrabold text-slate-950 leading-snug break-words">
@@ -97,19 +151,17 @@ export function TaxiCardModal({ target, onClose }: TaxiCardModalProps) {
             {/* English Reference Block (Primary when no distinct local script is loaded) */}
             <div
               className={`rounded-2xl border p-4 space-y-1.5 ${
-                localInfo && (localInfo.localName || localInfo.localAddress)
+                showLocalBlock
                   ? 'bg-slate-50 border-slate-200'
                   : 'bg-amber-50 border-2 border-amber-300'
               }`}
             >
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                {hasDistinctLocalName || localInfo?.localAddress ? 'English Reference' : 'Destination'}
+                {showLocalBlock ? 'English Reference' : 'Destination'}
               </div>
               <div
                 className={`font-bold text-slate-900 break-words ${
-                  localInfo && (localInfo.localName || localInfo.localAddress)
-                    ? 'text-base'
-                    : 'text-2xl leading-snug'
+                  showLocalBlock ? 'text-base' : 'text-2xl leading-snug'
                 }`}
               >
                 {target.name}
@@ -117,9 +169,7 @@ export function TaxiCardModal({ target, onClose }: TaxiCardModalProps) {
               {target.address && target.address !== target.name && (
                 <div
                   className={`text-slate-700 break-words ${
-                    localInfo && (localInfo.localName || localInfo.localAddress)
-                      ? 'text-xs'
-                      : 'text-base font-medium leading-relaxed'
+                    showLocalBlock ? 'text-xs' : 'text-base font-medium leading-relaxed'
                   }`}
                 >
                   {target.address}
@@ -137,7 +187,7 @@ export function TaxiCardModal({ target, onClose }: TaxiCardModalProps) {
               </a>
             )}
 
-            {localInfo && (
+            {showLocalBlock && (
               <p className="text-[10px] text-slate-400 text-right">Powered by Google</p>
             )}
           </>
