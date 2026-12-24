@@ -19,11 +19,12 @@ import {
   X
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
-import { clearOfflineData, loadPendingMutations } from './lib/offlineStore';
+import { clearOfflineData, loadPendingMutations, setOfflineOwner } from './lib/offlineStore';
+import { clearPlaceDetailsCache } from './lib/placeDetails';
+import { clearPlaceSearchCache, type PlaceResult } from './lib/placeSearch';
 import { applyTheme, getSavedTheme, type ThemeId } from './lib/theme';
 import { formatReminderTime, getActionableDocReminders } from './lib/docReminders';
 import type { AssistantAction, AssistantChatMessage } from './lib/assistantService';
-import type { PlaceResult } from './lib/placeSearch';
 import type { TripSearchResult } from './lib/tripSearch';
 import {
   addCity,
@@ -116,6 +117,12 @@ const SearchModal = lazy(() =>
 type AppTab = 'itinerary' | 'map' | 'stays' | 'docs';
 
 const LAST_USER_EMAIL_KEY = 'asia-2027-last-email';
+const SUPABASE_AUTH_STORAGE_KEY = 'asia-2027-auth';
+
+interface StoredOfflineAuth {
+  userId: string;
+  email: string;
+}
 
 function safeGetStorage(key: string): string | null {
   try {
@@ -125,19 +132,33 @@ function safeGetStorage(key: string): string | null {
   }
 }
 
-function safeSetStorage(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // Ignore storage quota / private browsing errors
-  }
-}
-
 function safeRemoveStorage(key: string): void {
   try {
     localStorage.removeItem(key);
   } catch {
     // Ignore storage errors
+  }
+}
+
+/**
+ * Reads Supabase's own persisted auth record for offline/Airplane Mode reopens.
+ * Never trusts standalone editable email flags when no Supabase session record exists.
+ */
+function readStoredOfflineAuth(): StoredOfflineAuth | null {
+  const raw = safeGetStorage(SUPABASE_AUTH_STORAGE_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as {
+      access_token?: unknown;
+      user?: { id?: unknown; email?: unknown };
+    };
+    const token = typeof parsed?.access_token === 'string' ? parsed.access_token.trim() : '';
+    const userId = typeof parsed?.user?.id === 'string' ? parsed.user.id.trim() : '';
+    const email = typeof parsed?.user?.email === 'string' ? parsed.user.email.trim() : '';
+    if (!token || !userId || !email) return null;
+    return { userId, email };
+  } catch {
+    return null;
   }
 }
 
@@ -151,13 +172,14 @@ function getLocalTodayIso(): string {
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
-  const [offlineEmail, setOfflineEmail] = useState<string | null>(() => safeGetStorage(LAST_USER_EMAIL_KEY));
+  const [offlineAuth, setOfflineAuth] = useState<StoredOfflineAuth | null>(() => readStoredOfflineAuth());
   const [authChecked, setAuthChecked] = useState(!isSupabaseConfigured);
   const [previewMode, setPreviewMode] = useState(false);
 
   const [tripData, setTripData] = useState<TripData | null>(null);
   const tripDataRef = useRef<TripData | null>(null);
   const [loadedOnce, setLoadedOnce] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>('itinerary');
   const [activeCityId, setActiveCityId] = useState<number | null>(null);
   const activeCityIdRef = useRef<number | null>(null);
@@ -165,6 +187,7 @@ export default function App() {
   const [staysOverview, setStaysOverview] = useState<boolean>(false);
   const initialCityResolvedRef = useRef(false);
   const refreshSeqRef = useRef(0);
+  const lastAuthUserIdRef = useRef<string | null>(offlineAuth?.userId ?? null);
   const [previewTravelerId, setPreviewTravelerId] = useState<number>(1);
   const [focusedPinKey, setFocusedPinKey] = useState<string | null>(null);
   const [focusedPlanRequest, setFocusedPlanRequest] = useState<{
@@ -218,7 +241,9 @@ export default function App() {
   const lastAutoSyncRef = useRef<number>(0);
   const appUpdate = useAppUpdate();
 
-  const hasOfflineCachedAuth = Boolean(!isOnline && offlineEmail);
+  const sessionUserId = session?.user.id ?? null;
+  const effectiveOwnerUserId = sessionUserId ?? (!isOnline ? offlineAuth?.userId ?? null : null);
+  const hasOfflineCachedAuth = Boolean(!isOnline && offlineAuth);
   const useRemote = Boolean(isSupabaseConfigured && !previewMode && (session || hasOfflineCachedAuth));
   const hasLiveSession = Boolean(isSupabaseConfigured && session && !previewMode);
 
@@ -249,6 +274,48 @@ export default function App() {
     }, 4000);
   }, []);
 
+  const resetLocalUserState = useCallback(async (opts?: { preserveOwnerId?: string | null }) => {
+    refreshSeqRef.current += 1;
+    await clearOfflineData();
+    if (opts?.preserveOwnerId) {
+      await setOfflineOwner(opts.preserveOwnerId);
+    }
+    clearPlaceDetailsCache();
+    clearPlaceSearchCache();
+    safeRemoveStorage(LAST_USER_EMAIL_KEY);
+    safeRemoveStorage('asia-2027-route-cache-v2');
+    safeRemoveStorage('asia-2027-map-origins-v1');
+    safeRemoveStorage('asia-2027-cached-cities-v1');
+    if (!opts?.preserveOwnerId) {
+      setOfflineAuth(null);
+      lastAuthUserIdRef.current = null;
+    }
+    commitTripData(null);
+    setLoadedOnce(false);
+    setLoadError(null);
+    setPendingCount(0);
+    setToastError(null);
+    setToastNotice(null);
+    setPlanModalOpen(false);
+    setEditingItem(null);
+    setMovingLocationTarget(null);
+    setAddCityModalOpen(false);
+    setEditingCity(null);
+    setTravelDayModalOpen(false);
+    setEditingTravelDay(null);
+    setAccountModalOpen(false);
+    setCurrencyModalOpen(false);
+    setThemeModalOpen(false);
+    setSearchOpen(false);
+    setAssistantOpen(false);
+    setAssistantMessages([]);
+    initialCityResolvedRef.current = false;
+    setActiveCityId(null);
+    setItineraryOverview(false);
+    setStaysOverview(false);
+    setPreviewMode(false);
+  }, [commitTripData]);
+
   useEffect(() => {
     return () => {
       if (toastTimerRef.current !== null) {
@@ -269,31 +336,53 @@ export default function App() {
     setPendingCount(list.length);
   }, [useRemote]);
 
-  // Track Supabase Auth session & persist last signed-in email for Airplane Mode reopens
+  // Track Supabase Auth session, enforce per-user offline ownership, and purge local state on SIGNED_OUT or user switch
   useEffect(() => {
     if (!supabase) return;
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
-      if (data.session?.user.email) {
-        safeSetStorage(LAST_USER_EMAIL_KEY, data.session.user.email);
-        setOfflineEmail(data.session.user.email);
+    // Clean up deprecated plaintext email key from earlier versions
+    safeRemoveStorage(LAST_USER_EMAIL_KEY);
+
+    supabase.auth.getSession().then(async ({ data }) => {
+      const nextSession = data.session;
+      if (nextSession?.user.id && nextSession.user.email) {
+        const prevOwner = lastAuthUserIdRef.current;
+        if (prevOwner && prevOwner !== nextSession.user.id) {
+          await resetLocalUserState({ preserveOwnerId: nextSession.user.id });
+        } else {
+          await setOfflineOwner(nextSession.user.id);
+        }
+        lastAuthUserIdRef.current = nextSession.user.id;
+        setOfflineAuth({ userId: nextSession.user.id, email: nextSession.user.email });
+      } else if (!navigator.onLine) {
+        setOfflineAuth(readStoredOfflineAuth());
+      } else {
+        setOfflineAuth(null);
       }
+      setSession(nextSession);
       setAuthChecked(true);
     });
+
     const {
       data: { subscription }
     } = supabase.auth.onAuthStateChange((event, nextSession) => {
       setSession(nextSession);
-      if (nextSession?.user.email) {
-        safeSetStorage(LAST_USER_EMAIL_KEY, nextSession.user.email);
-        setOfflineEmail(nextSession.user.email);
+      if (nextSession?.user.id && nextSession.user.email) {
+        const nextUserId = nextSession.user.id;
+        const nextEmail = nextSession.user.email;
+        const prevUserId = lastAuthUserIdRef.current;
+        lastAuthUserIdRef.current = nextUserId;
+        setOfflineAuth({ userId: nextUserId, email: nextEmail });
+        if (prevUserId && prevUserId !== nextUserId) {
+          void resetLocalUserState({ preserveOwnerId: nextUserId });
+        } else {
+          void setOfflineOwner(nextUserId);
+        }
       } else if (event === 'SIGNED_OUT') {
-        safeRemoveStorage(LAST_USER_EMAIL_KEY);
-        setOfflineEmail(null);
+        void resetLocalUserState();
       }
     });
     return () => subscription.unsubscribe();
-  }, []);
+  }, [resetLocalUserState]);
 
   useEffect(() => {
     activeCityIdRef.current = activeCityId;
@@ -303,39 +392,51 @@ export default function App() {
     const seq = ++refreshSeqRef.current;
     setSyncing(true);
     try {
-      const result = await fetchTripData(hasLiveSession);
+      const result = await fetchTripData(hasLiveSession || hasOfflineCachedAuth, effectiveOwnerUserId);
       if (seq !== refreshSeqRef.current) return;
-      commitTripData(result.data);
-      setPendingCount(result.pendingCount);
-      setLoadedOnce(true);
-      if (result.data.cities.length > 0) {
-        const currentCityId = activeCityIdRef.current;
-        if (!initialCityResolvedRef.current) {
-          const today = getLocalTodayIso();
-          const todayCity = result.data.cities.find((c) => today >= c.start_date && today <= c.end_date);
-          if (todayCity) {
-            setActiveCityId(todayCity.id);
+      if (result.droppedCount > 0) {
+        showErrorNotice(
+          result.droppedCount === 1
+            ? '1 offline change could not be synced (insufficient permission or item removed) and was discarded.'
+            : `${result.droppedCount} offline changes could not be synced and were discarded.`
+        );
+      }
+      if (result.data) {
+        commitTripData(result.data);
+        setLoadError(null);
+        if (result.data.cities.length > 0) {
+          const currentCityId = activeCityIdRef.current;
+          if (!initialCityResolvedRef.current) {
+            const today = getLocalTodayIso();
+            const todayCity = result.data.cities.find((c) => today >= c.start_date && today <= c.end_date);
+            if (todayCity) {
+              setActiveCityId(todayCity.id);
+            } else if (currentCityId === null || !result.data.cities.some((c) => c.id === currentCityId)) {
+              setActiveCityId(result.data.cities[0].id);
+            }
+            initialCityResolvedRef.current = true;
           } else if (currentCityId === null || !result.data.cities.some((c) => c.id === currentCityId)) {
             setActiveCityId(result.data.cities[0].id);
           }
-          initialCityResolvedRef.current = true;
-        } else if (currentCityId === null || !result.data.cities.some((c) => c.id === currentCityId)) {
-          setActiveCityId(result.data.cities[0].id);
         }
+      } else if (result.error) {
+        setLoadError(result.error);
       }
+      setPendingCount(result.pendingCount);
+      setLoadedOnce(true);
     } finally {
       if (seq === refreshSeqRef.current) {
         setSyncing(false);
       }
     }
-  }, [hasLiveSession, commitTripData]);
+  }, [hasLiveSession, hasOfflineCachedAuth, effectiveOwnerUserId, commitTripData, showErrorNotice]);
 
-  // Initial load once authorized, offline-cached, or in preview mode
+  // Initial load once authorized, offline-cached, or in preview mode (keyed on user ID, not session object ref)
   useEffect(() => {
-    if (session || hasOfflineCachedAuth || previewMode) {
+    if (sessionUserId || hasOfflineCachedAuth || previewMode) {
       refreshData();
     }
-  }, [session, hasOfflineCachedAuth, previewMode, refreshData]);
+  }, [sessionUserId, hasOfflineCachedAuth, previewMode, refreshData]);
 
   // Auto-refresh when returning to the app/tab so updates from other travelers appear automatically
   useEffect(() => {
@@ -378,7 +479,14 @@ export default function App() {
     const onOnline = async () => {
       setIsOnline(true);
       if (hasLiveSession) {
-        await flushPendingMutations();
+        const flushRes = await flushPendingMutations();
+        if (flushRes.droppedCount > 0) {
+          showErrorNotice(
+            flushRes.droppedCount === 1
+              ? '1 offline change could not be synced and was discarded.'
+              : `${flushRes.droppedCount} offline changes could not be synced and were discarded.`
+          );
+        }
         await refreshData();
       }
     };
@@ -390,7 +498,7 @@ export default function App() {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [hasLiveSession, refreshData]);
+  }, [hasLiveSession, refreshData, showErrorNotice]);
 
   // Quick Cmd+K / Ctrl+K shortcut to open offline search on desktop
   useEffect(() => {
@@ -422,28 +530,8 @@ export default function App() {
         // ignore
       }
     } finally {
-      await clearOfflineData();
-      safeRemoveStorage(LAST_USER_EMAIL_KEY);
-      safeRemoveStorage('asia-2027-route-cache-v2');
-      safeRemoveStorage('asia-2027-map-origins-v1');
-      safeRemoveStorage('asia-2027-cached-cities-v1');
-      setOfflineEmail(null);
-      commitTripData(null);
-      setLoadedOnce(false);
-      setPendingCount(0);
-      setToastError(null);
-      setToastNotice(null);
-      setMovingLocationTarget(null);
-      setAccountModalOpen(false);
-      setCurrencyModalOpen(false);
-      setSearchOpen(false);
-      setAssistantOpen(false);
-      setAssistantMessages([]);
-      initialCityResolvedRef.current = false;
-      setActiveCityId(null);
-      setItineraryOverview(false);
-      setStaysOverview(false);
-      setPreviewMode(false);
+      setSession(null);
+      await resetLocalUserState();
     }
   }
 
@@ -471,6 +559,33 @@ export default function App() {
     );
   }
 
+  if (!tripData && loadedOnce && loadError) {
+    return (
+      <main className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="max-w-sm w-full bg-white border border-slate-200 rounded-3xl p-6 space-y-4 text-center">
+          <h1 className="text-lg font-bold text-slate-900">Unable to Load Trip</h1>
+          <p className="text-xs text-slate-600 leading-relaxed">{loadError}</p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={refreshData}
+              className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-xs font-semibold"
+            >
+              Retry Sync
+            </button>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   if (!tripData || !loadedOnce) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-center text-sm text-slate-600">
@@ -480,8 +595,8 @@ export default function App() {
   }
 
   // Resolve signed-in traveler profile (auth_user_id first, then email)
-  const activeAuthUserId = session?.user.id ?? null;
-  const activeEmail = session?.user.email ?? offlineEmail;
+  const activeAuthUserId = session?.user.id ?? (!isOnline ? offlineAuth?.userId ?? null : null);
+  const activeEmail = session?.user.email ?? (!isOnline ? offlineAuth?.email ?? null : null);
   const signedInTraveler =
     (activeAuthUserId ? tripData.travelers.find((t) => t.auth_user_id === activeAuthUserId) : undefined) ??
     (activeEmail
@@ -498,7 +613,7 @@ export default function App() {
         <div className="max-w-sm w-full bg-white border border-slate-200 rounded-3xl p-6 space-y-4 text-center">
           <h1 className="text-lg font-bold text-slate-900">Access Pending</h1>
           <p className="text-xs text-slate-600 leading-relaxed">
-            You're signed in as <strong>{session?.user.email ?? offlineEmail}</strong>, but no matching traveler profile or trip data was found. Make sure your email is listed in Supabase's <code className="bg-slate-100 px-1 py-0.5 rounded">travelers</code> table and <code className="bg-slate-100 px-1 py-0.5 rounded">seed.sql</code> has been run.
+            You're signed in as <strong>{activeEmail}</strong>, but no matching traveler profile was found for this trip yet. Ask your trip admin to verify your email on the traveler roster, then tap Retry Sync.
           </p>
           <div className="flex gap-2">
             <button
@@ -1723,7 +1838,6 @@ export default function App() {
             todayIso={todayIso}
             isOnline={isOnline}
             previewMode={previewMode}
-            accessToken={session?.access_token ?? null}
             messages={assistantMessages}
             setMessages={setAssistantMessages}
             onExecuteAction={handleExecuteAssistantAction}

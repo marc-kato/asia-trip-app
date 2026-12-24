@@ -2,194 +2,452 @@
 // Deploy via Supabase CLI (`supabase functions deploy admin-set-password --no-verify-jwt`)
 // or Supabase Dashboard -> Edge Functions -> admin-set-password.
 //
-// Optional secret:
+// Required secret for production CORS:
 //   ALLOWED_ORIGINS = comma-separated list of allowed web origins
 //   (e.g. "https://asia-trip-app.your-domain.workers.dev,http://localhost:5173")
 //
 // Security:
-// 1. Verifies the caller's JWT via Supabase Auth (`getUser`) and checks `email_confirmed_at`.
-// 2. Confirms caller has role = 'admin' in public.travelers using exact matching (no ILIKE wildcards).
-// 3. Only allows creating/updating passwords for emails listed in public.travelers.
-// 4. Uses SUPABASE_SERVICE_ROLE_KEY strictly server-side (auto-injected by Supabase).
+// 1. Strict fail-closed CORS via _shared/cors.ts.
+// 2. Verifies the caller's JWT via Supabase Auth (`getUser`), checks `email_confirmed_at`,
+//    and confirms caller has role = 'admin' in public.travelers.
+// 3. Enforces pre-parse body size limit (4 KB) and durable sliding-window rate limit.
+// 4. Verifies target auth_user_id is not already linked to a different traveler before
+//    mutating any Auth password, and emits a structured audit log (never logging passwords).
 
-import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
+import { createClient, type SupabaseClient, type User } from 'npm:@supabase/supabase-js@2.49.4';
 
-const DEFAULT_DEV_ORIGINS = new Set(['http://localhost:5173', 'http://127.0.0.1:5173']);
-const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
-const RATE_LIMIT_MAX_REQUESTS = 20;
-const rateLimitBuckets = new Map<number, number[]>();
+// --- Self-contained Security Helpers (Dashboard single-file deploy compatible) ---
 
-function checkRateLimit(adminId: number): { allowed: boolean; retryAfterSeconds: number } {
-  const now = Date.now();
-  const cutoff = now - RATE_LIMIT_WINDOW_MS;
-  const recent = (rateLimitBuckets.get(adminId) ?? []).filter((ts) => ts > cutoff);
-  if (recent.length >= RATE_LIMIT_MAX_REQUESTS) {
-    const oldest = recent[0] ?? now;
-    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000));
-    rateLimitBuckets.set(adminId, recent);
-    return { allowed: false, retryAfterSeconds };
-  }
-  recent.push(now);
-  rateLimitBuckets.set(adminId, recent);
-  return { allowed: true, retryAfterSeconds: 0 };
+const DEV_LOCALHOST_ORIGINS = new Set(['http://localhost:5173', 'http://127.0.0.1:5173']);
+
+function normalizeOrigin(raw: string): string {
+  return raw.trim().replace(/\/+$/, '');
 }
 
-function isOriginAllowed(origin: string | null): boolean {
+function isOriginAllowed(origin: string | null, fnName: string): boolean {
   if (!origin) return false;
+  const normalized = normalizeOrigin(origin);
+  if (!normalized) return false;
+
   const configured = (Deno.env.get('ALLOWED_ORIGINS') ?? '')
     .split(',')
-    .map((o) => o.trim())
+    .map(normalizeOrigin)
     .filter(Boolean);
 
   if (configured.length > 0) {
-    return configured.includes(origin);
+    return configured.includes(normalized);
   }
 
-  // Fallback when ALLOWED_ORIGINS secret is not configured yet: log warning and allow local dev / static hosts
-  console.warn('admin-set-password: ALLOWED_ORIGINS secret is not set; set it in Supabase Function secrets for strict CORS.');
-  if (DEFAULT_DEV_ORIGINS.has(origin)) return true;
-  try {
-    const parsed = new URL(origin);
-    if (parsed.protocol !== 'https:') return false;
-    return (
-      parsed.hostname.endsWith('.workers.dev') ||
-      parsed.hostname.endsWith('.pages.dev') ||
-      parsed.hostname.endsWith('.vercel.app')
-    );
-  } catch {
-    return false;
+  const allowLocalhost = (Deno.env.get('ALLOW_LOCALHOST_ORIGINS') ?? '').trim().toLowerCase() === 'true';
+  if (allowLocalhost && DEV_LOCALHOST_ORIGINS.has(normalized)) {
+    return true;
   }
+
+  console.error(
+    `${fnName}: ALLOWED_ORIGINS secret is not set; rejecting cross-origin request. Configure ALLOWED_ORIGINS in Supabase Edge Function secrets.`
+  );
+  return false;
 }
 
-function buildCorsHeaders(origin: string | null): Record<string, string> {
+function buildCorsHeaders(origin: string | null, fnName: string): Record<string, string> {
   const headers: Record<string, string> = {
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     Vary: 'Origin'
   };
-  if (origin && isOriginAllowed(origin)) {
-    headers['Access-Control-Allow-Origin'] = origin;
+  if (origin && isOriginAllowed(origin, fnName)) {
+    headers['Access-Control-Allow-Origin'] = normalizeOrigin(origin);
   }
   return headers;
 }
 
-function jsonResponse(body: Record<string, unknown>, status = 200, origin: string | null = null) {
+function jsonResponse(
+  body: Record<string, unknown>,
+  status = 200,
+  origin: string | null = null,
+  fnName = 'edge-fn',
+  extraHeaders?: Record<string, string>
+): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...buildCorsHeaders(origin), 'Content-Type': 'application/json' }
+    headers: {
+      ...buildCorsHeaders(origin, fnName),
+      'Content-Type': 'application/json',
+      ...(extraHeaders ?? {})
+    }
   });
 }
 
-Deno.serve(async (req) => {
+function handlePreflightAndMethod(req: Request, fnName: string): Response | null {
   const origin = req.headers.get('Origin');
 
   if (req.method === 'OPTIONS') {
-    if (origin && !isOriginAllowed(origin)) {
+    if (origin && !isOriginAllowed(origin, fnName)) {
       return new Response('Forbidden origin', { status: 403, headers: { Vary: 'Origin' } });
     }
-    return new Response('ok', { headers: buildCorsHeaders(origin) });
+    return new Response('ok', { headers: buildCorsHeaders(origin, fnName) });
   }
 
   if (req.method !== 'POST') {
-    return jsonResponse({ error: 'Method not allowed' }, 405, origin);
+    return jsonResponse({ error: 'Method not allowed' }, 405, origin, fnName);
   }
 
-  if (origin && !isOriginAllowed(origin)) {
-    return jsonResponse({ error: 'Origin not allowed' }, 403, origin);
+  if (origin && !isOriginAllowed(origin, fnName)) {
+    return jsonResponse({ error: 'Origin not allowed' }, 403, origin, fnName);
+  }
+
+  return null;
+}
+
+type TravelerRole = 'admin' | 'editor' | 'viewer';
+
+interface AuthenticatedTraveler {
+  id: number;
+  display_name: string;
+  role: TravelerRole;
+  email: string | null;
+  auth_user_id: string | null;
+}
+
+type AuthResult =
+  | { ok: true; supabaseAdmin: SupabaseClient; caller: User; traveler: AuthenticatedTraveler }
+  | { ok: false; response: Response };
+
+function extractBearerToken(authHeader: string | null): string | null {
+  if (!authHeader) return null;
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  if (!match) return null;
+  const token = match[1]?.trim() ?? '';
+  return token.length > 0 ? token : null;
+}
+
+async function authenticateTraveler(
+  req: Request,
+  origin: string | null,
+  options: { fnName: string; requireAdmin?: boolean }
+): Promise<AuthResult> {
+  const { fnName, requireAdmin = false } = options;
+
+  const token = extractBearerToken(req.headers.get('Authorization'));
+  if (!token) {
+    return {
+      ok: false,
+      response: jsonResponse({ error: 'Missing Authorization header' }, 401, origin, fnName)
+    };
+  }
+
+  const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+  if (!supabaseUrl || !serviceRoleKey) {
+    console.error(`${fnName}: missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY`);
+    return {
+      ok: false,
+      response: jsonResponse({ error: 'Server configuration error' }, 500, origin, fnName)
+    };
+  }
+
+  const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { autoRefreshToken: false, persistSession: false }
+  });
+
+  const {
+    data: { user: caller },
+    error: callerErr
+  } = await supabaseAdmin.auth.getUser(token);
+
+  if (callerErr || !caller || !caller.email) {
+    return {
+      ok: false,
+      response: jsonResponse({ error: 'Invalid or expired session' }, 401, origin, fnName)
+    };
+  }
+
+  if (!caller.email_confirmed_at) {
+    return {
+      ok: false,
+      response: jsonResponse({ error: 'Email confirmation required' }, 403, origin, fnName)
+    };
+  }
+
+  const normalizedCallerEmail = caller.email.trim().toLowerCase();
+
+  let { data: callerRow, error: travelerErr } = await supabaseAdmin
+    .from('travelers')
+    .select('id, display_name, role, email, auth_user_id')
+    .eq('auth_user_id', caller.id)
+    .maybeSingle();
+
+  if (!callerRow && !travelerErr) {
+    const byEmail = await supabaseAdmin
+      .from('travelers')
+      .select('id, display_name, role, email, auth_user_id')
+      .is('auth_user_id', null)
+      .eq('email', normalizedCallerEmail)
+      .maybeSingle();
+    callerRow = byEmail.data;
+    travelerErr = byEmail.error;
+  }
+
+  if (travelerErr) {
+    console.error(`${fnName}: traveler lookup failed`, travelerErr);
+    return {
+      ok: false,
+      response: jsonResponse({ error: 'Could not verify traveler access' }, 500, origin, fnName)
+    };
+  }
+
+  if (!callerRow) {
+    return {
+      ok: false,
+      response: jsonResponse({ error: 'Forbidden: traveler account required' }, 403, origin, fnName)
+    };
+  }
+
+  const role: TravelerRole =
+    callerRow.role === 'admin' || callerRow.role === 'editor' ? callerRow.role : 'viewer';
+
+  if (requireAdmin && role !== 'admin') {
+    return {
+      ok: false,
+      response: jsonResponse({ error: 'Forbidden: admin role required' }, 403, origin, fnName)
+    };
+  }
+
+  return {
+    ok: true,
+    supabaseAdmin,
+    caller,
+    traveler: {
+      id: Number(callerRow.id),
+      display_name: String(callerRow.display_name ?? 'Traveler'),
+      role,
+      email: typeof callerRow.email === 'string' ? callerRow.email : null,
+      auth_user_id: typeof callerRow.auth_user_id === 'string' ? callerRow.auth_user_id : null
+    }
+  };
+}
+
+async function readJsonWithLimit<T>(
+  req: Request,
+  maxBytes: number,
+  origin: string | null,
+  fnName: string
+): Promise<{ ok: true; data: T } | { ok: false; response: Response }> {
+  const contentLengthHeader = req.headers.get('Content-Length');
+  if (contentLengthHeader) {
+    const declaredBytes = Number(contentLengthHeader);
+    if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
+      return {
+        ok: false,
+        response: jsonResponse({ error: 'Request payload is too large' }, 413, origin, fnName)
+      };
+    }
+  }
+
+  if (!req.body) {
+    return {
+      ok: false,
+      response: jsonResponse({ error: 'Invalid JSON request body' }, 400, origin, fnName)
+    };
+  }
+
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return {
+          ok: false,
+          response: jsonResponse({ error: 'Request payload is too large' }, 413, origin, fnName)
+        };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return {
+      ok: false,
+      response: jsonResponse({ error: 'Could not read request body' }, 400, origin, fnName)
+    };
+  }
+
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
   }
 
   try {
-    const authHeader = req.headers.get('Authorization');
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return jsonResponse({ error: 'Missing Authorization header' }, 401, origin);
+    const text = new TextDecoder().decode(combined);
+    const parsed = JSON.parse(text) as T;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {
+        ok: false,
+        response: jsonResponse({ error: 'Invalid JSON request body' }, 400, origin, fnName)
+      };
     }
+    return { ok: true, data: parsed };
+  } catch {
+    return {
+      ok: false,
+      response: jsonResponse({ error: 'Invalid JSON request body' }, 400, origin, fnName)
+    };
+  }
+}
 
-    const token = authHeader.slice('Bearer '.length).trim();
-    if (!token) {
-      return jsonResponse({ error: 'Missing bearer token' }, 401, origin);
-    }
+interface MemoryRateEvent {
+  ts: number;
+  cost: number;
+}
 
-    const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
-    if (!supabaseUrl || !serviceRoleKey) {
-      console.error('admin-set-password: missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY');
-      return jsonResponse({ error: 'Server configuration error' }, 500, origin);
-    }
+const memoryRateBuckets = new Map<string, MemoryRateEvent[]>();
 
-    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
-      auth: { autoRefreshToken: false, persistSession: false }
+function checkMemoryRateLimit(
+  bucketKey: string,
+  windowSeconds: number,
+  maxCost: number,
+  cost: number
+): { allowed: boolean; retryAfterSeconds: number } {
+  const now = Date.now();
+  const windowMs = windowSeconds * 1000;
+  const cutoff = now - windowMs;
+  const recent = (memoryRateBuckets.get(bucketKey) ?? []).filter((e) => e.ts > cutoff);
+  const used = recent.reduce((sum, e) => sum + e.cost, 0);
+
+  if (used + cost > maxCost) {
+    const oldest = recent[0]?.ts ?? now;
+    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+    memoryRateBuckets.set(bucketKey, recent);
+    return { allowed: false, retryAfterSeconds };
+  }
+
+  recent.push({ ts: now, cost });
+  memoryRateBuckets.set(bucketKey, recent);
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+async function checkWeightedRateLimit(
+  supabaseAdmin: SupabaseClient,
+  params: { bucketKey: string; windowSeconds: number; maxCost: number; cost?: number }
+): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
+  const cost = Math.max(1, Math.floor(params.cost ?? 1));
+
+  try {
+    const { data, error } = await supabaseAdmin.rpc('check_edge_rate_limit', {
+      p_bucket_key: params.bucketKey,
+      p_window_seconds: params.windowSeconds,
+      p_max_cost: params.maxCost,
+      p_cost: cost
     });
 
-    // 1. Verify caller's JWT & confirmed email
-    const {
-      data: { user: caller },
-      error: callerErr
-    } = await supabaseAdmin.auth.getUser(token);
-
-    if (callerErr || !caller || !caller.email) {
-      return jsonResponse({ error: 'Invalid or expired session' }, 401, origin);
+    if (!error && Array.isArray(data) && data.length > 0) {
+      const row = data[0] as { allowed?: unknown; retry_after_seconds?: unknown };
+      if (typeof row.allowed === 'boolean') {
+        return {
+          allowed: row.allowed,
+          retryAfterSeconds:
+            typeof row.retry_after_seconds === 'number' && Number.isFinite(row.retry_after_seconds)
+              ? Math.max(0, Math.floor(row.retry_after_seconds))
+              : 0
+        };
+      }
     }
-    if (!caller.email_confirmed_at) {
-      return jsonResponse({ error: 'Email confirmation required' }, 403, origin);
-    }
+  } catch {
+    // Fall back to isolate-local sliding window if Migration 020 is not applied yet.
+  }
 
-    const normalizedCallerEmail = caller.email.trim().toLowerCase();
+  return checkMemoryRateLimit(params.bucketKey, params.windowSeconds, params.maxCost, cost);
+}
 
-    // 2. Confirm caller has role = 'admin' in public.travelers (exact match, no ILIKE wildcards)
-    let { data: callerRow, error: roleErr } = await supabaseAdmin
-      .from('travelers')
-      .select('id, role, email, auth_user_id')
-      .eq('auth_user_id', caller.id)
-      .maybeSingle();
+// --- Function Configuration & Handler ---
 
-    if (!callerRow && !roleErr) {
-      const byEmail = await supabaseAdmin
-        .from('travelers')
-        .select('id, role, email, auth_user_id')
-        .is('auth_user_id', null)
-        .eq('email', normalizedCallerEmail)
-        .maybeSingle();
-      callerRow = byEmail.data;
-      roleErr = byEmail.error;
-    }
+const FN_NAME = 'admin-set-password';
+const MAX_BODY_BYTES = 4_096;
+const RATE_LIMIT_WINDOW_SECONDS = 5 * 60;
+const RATE_LIMIT_MAX_REQUESTS = 20;
+const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
 
-    if (roleErr) {
-      console.error('admin-set-password: role lookup failed', roleErr);
-      return jsonResponse({ error: 'Could not verify permissions' }, 500, origin);
-    }
-    if (!callerRow || callerRow.role !== 'admin') {
-      return jsonResponse({ error: 'Forbidden: admin role required' }, 403, origin);
-    }
+Deno.serve(async (req) => {
+  const preflight = handlePreflightAndMethod(req, FN_NAME);
+  if (preflight) return preflight;
 
-    const limit = checkRateLimit(Number(callerRow.id));
+  const origin = req.headers.get('Origin');
+
+  try {
+    // 1. Verify caller's JWT, confirmed email, and admin role
+    const auth = await authenticateTraveler(req, origin, {
+      fnName: FN_NAME,
+      requireAdmin: true
+    });
+    if (!auth.ok) return auth.response;
+    const { supabaseAdmin, traveler: callerTraveler } = auth;
+
+    // 2. Enforce durable sliding-window rate limit
+    const limit = await checkWeightedRateLimit(supabaseAdmin, {
+      bucketKey: `${FN_NAME}:${callerTraveler.id}`,
+      windowSeconds: RATE_LIMIT_WINDOW_SECONDS,
+      maxCost: RATE_LIMIT_MAX_REQUESTS,
+      cost: 1
+    });
     if (!limit.allowed) {
       return jsonResponse(
-        { error: `Too many password updates. Try again in ${limit.retryAfterSeconds}s.` },
+        {
+          error: `Too many password updates. Try again in ${limit.retryAfterSeconds}s.`,
+          retryAfterSeconds: limit.retryAfterSeconds
+        },
         429,
-        origin
+        origin,
+        FN_NAME,
+        { 'Retry-After': String(limit.retryAfterSeconds) }
       );
     }
 
-    // 3. Parse & validate request payload
-    let body: { travelerId?: unknown; password?: unknown };
-    try {
-      body = (await req.json()) as { travelerId?: unknown; password?: unknown };
-    } catch {
-      return jsonResponse({ error: 'Invalid JSON request body' }, 400, origin);
-    }
+    // 3. Parse & validate request payload (bounded before JSON.parse)
+    const parsedBody = await readJsonWithLimit<{ travelerId?: unknown; password?: unknown }>(
+      req,
+      MAX_BODY_BYTES,
+      origin,
+      FN_NAME
+    );
+    if (!parsedBody.ok) return parsedBody.response;
 
-    const { travelerId, password } = body;
+    const { travelerId, password } = parsedBody.data;
     if (typeof travelerId !== 'number' || !Number.isInteger(travelerId) || travelerId <= 0) {
-      return jsonResponse({ error: 'Valid travelerId is required' }, 400, origin);
+      return jsonResponse({ error: 'Valid travelerId is required' }, 400, origin, FN_NAME);
     }
     if (typeof password !== 'string') {
-      return jsonResponse({ error: 'Password is required' }, 400, origin);
+      return jsonResponse({ error: 'Password is required' }, 400, origin, FN_NAME);
     }
     if (password !== password.trim()) {
-      return jsonResponse({ error: 'Password cannot start or end with spaces' }, 400, origin);
+      return jsonResponse(
+        { error: 'Password cannot start or end with spaces' },
+        400,
+        origin,
+        FN_NAME
+      );
+    }
+    if (CONTROL_CHAR_RE.test(password)) {
+      return jsonResponse(
+        { error: 'Password cannot contain control characters or line breaks' },
+        400,
+        origin,
+        FN_NAME
+      );
     }
     if (password.length < 8 || password.length > 128) {
-      return jsonResponse({ error: 'Password must be between 8 and 128 characters' }, 400, origin);
+      return jsonResponse(
+        { error: 'Password must be between 8 and 128 characters' },
+        400,
+        origin,
+        FN_NAME
+      );
     }
     const cleanPassword = password;
 
@@ -201,14 +459,19 @@ Deno.serve(async (req) => {
       .maybeSingle();
 
     if (targetErr) {
-      console.error('admin-set-password: target lookup failed', targetErr);
-      return jsonResponse({ error: 'Could not load traveler' }, 500, origin);
+      console.error(`${FN_NAME}: target lookup failed`, targetErr);
+      return jsonResponse({ error: 'Could not load traveler' }, 500, origin, FN_NAME);
     }
     if (!target) {
-      return jsonResponse({ error: 'Traveler not found' }, 404, origin);
+      return jsonResponse({ error: 'Traveler not found' }, 404, origin, FN_NAME);
     }
     if (!target.email) {
-      return jsonResponse({ error: `${target.display_name} has no email address configured` }, 400, origin);
+      return jsonResponse(
+        { error: `${target.display_name} has no email address configured` },
+        400,
+        origin,
+        FN_NAME
+      );
     }
 
     const normalizedEmail = target.email.trim().toLowerCase();
@@ -230,6 +493,37 @@ Deno.serve(async (req) => {
           break;
         }
         if (listData.users.length < perPage) break;
+      }
+    }
+
+    // 6. Prevent cross-account password overwrite before mutating Auth
+    if (existingUserId) {
+      const { data: conflictingTraveler, error: conflictErr } = await supabaseAdmin
+        .from('travelers')
+        .select('id, display_name')
+        .eq('auth_user_id', existingUserId)
+        .neq('id', target.id)
+        .maybeSingle();
+
+      if (conflictErr) {
+        console.error(`${FN_NAME}: conflict check failed`, conflictErr);
+        return jsonResponse({ error: 'Could not verify traveler link' }, 500, origin, FN_NAME);
+      }
+
+      if (conflictingTraveler) {
+        console.warn(`${FN_NAME}: blocked cross-account auth_user_id collision`, {
+          actorTravelerId: callerTraveler.id,
+          targetTravelerId: target.id,
+          conflictingTravelerId: conflictingTraveler.id
+        });
+        return jsonResponse(
+          {
+            error: `This email belongs to an Auth account already linked to ${conflictingTraveler.display_name}.`
+          },
+          409,
+          origin,
+          FN_NAME
+        );
       }
     }
 
@@ -255,16 +549,28 @@ Deno.serve(async (req) => {
       finalUserId = created.user.id;
     }
 
-    // 6. Link auth_user_id and normalized email on public.travelers
+    // 7. Link auth_user_id and normalized email on public.travelers
     const { error: linkErr } = await supabaseAdmin
       .from('travelers')
       .update({ auth_user_id: finalUserId, email: normalizedEmail })
       .eq('id', target.id);
 
     if (linkErr) {
-      console.error('admin-set-password: failed to link auth_user_id', linkErr);
-      return jsonResponse({ error: 'Password updated, but failed to link traveler record' }, 500, origin);
+      console.error(`${FN_NAME}: failed to link auth_user_id`, linkErr);
+      return jsonResponse(
+        { error: 'Password updated, but failed to link traveler record' },
+        500,
+        origin,
+        FN_NAME
+      );
     }
+
+    console.info(`${FN_NAME}: audit`, {
+      actorTravelerId: callerTraveler.id,
+      targetTravelerId: target.id,
+      action,
+      timestamp: new Date().toISOString()
+    });
 
     return jsonResponse(
       {
@@ -274,10 +580,11 @@ Deno.serve(async (req) => {
         email: normalizedEmail
       },
       200,
-      origin
+      origin,
+      FN_NAME
     );
   } catch (err) {
-    console.error('admin-set-password: unexpected error', err);
-    return jsonResponse({ error: 'Internal server error' }, 500, origin);
+    console.error(`${FN_NAME}: unexpected error`, err);
+    return jsonResponse({ error: 'Internal server error' }, 500, origin, FN_NAME);
   }
 });

@@ -1,6 +1,11 @@
 import { useState } from 'react';
 import { Check, Eye, EyeOff, KeyRound, ShieldAlert } from 'lucide-react';
 import type { Traveler, TravelerRole } from '../data/types';
+import {
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+  validatePasswordValue
+} from '../lib/passwordValidation';
 import { supabase } from '../lib/supabase';
 
 interface AdminPasswordPanelProps {
@@ -67,17 +72,11 @@ export function AdminPasswordPanel({
 
   async function handleSetPassword(traveler: Traveler) {
     const pw = passwords[traveler.id] ?? '';
-    if (pw !== pw.trim()) {
+    const validationErr = validatePasswordValue(pw, 'Password');
+    if (validationErr) {
       setFeedback((prev) => ({
         ...prev,
-        [traveler.id]: { ok: false, msg: 'Password cannot start or end with spaces.' }
-      }));
-      return;
-    }
-    if (pw.length < 8) {
-      setFeedback((prev) => ({
-        ...prev,
-        [traveler.id]: { ok: false, msg: 'Password must be at least 8 characters.' }
+        [traveler.id]: { ok: false, msg: validationErr }
       }));
       return;
     }
@@ -234,16 +233,17 @@ export function AdminPasswordPanel({
                     <input
                       type={showPasswords ? 'text' : 'password'}
                       autoComplete="new-password"
+                      maxLength={MAX_PASSWORD_LENGTH}
                       aria-label={`New password for ${t.display_name}`}
                       value={passwords[t.id] ?? ''}
                       onChange={(e) => setPasswords((prev) => ({ ...prev, [t.id]: e.target.value }))}
-                      placeholder="New password (min 8 chars)"
+                      placeholder={`New password (min ${MIN_PASSWORD_LENGTH} chars)`}
                       className="w-full pl-8 pr-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-300 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600"
                     />
                   </div>
                   <button
                     type="button"
-                    disabled={isSavingPw || (passwords[t.id] ?? '').length < 8}
+                    disabled={isSavingPw || (passwords[t.id] ?? '').length < MIN_PASSWORD_LENGTH}
                     onClick={() => handleSetPassword(t)}
                     className="px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 transition disabled:bg-slate-200 disabled:text-slate-600 disabled:cursor-not-allowed"
                   >
@@ -254,6 +254,7 @@ export function AdminPasswordPanel({
 
               {status && (
                 <p
+                  role={status.ok ? 'status' : 'alert'}
                   className={`text-xs flex items-center gap-1 ${
                     status.ok ? 'text-emerald-700 font-medium' : 'text-red-600'
                   }`}

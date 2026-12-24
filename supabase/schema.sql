@@ -122,7 +122,10 @@ create table if not exists public.flights (
   notes text,
   sort_order integer not null default 0,
   created_by bigint references public.travelers (id) on delete set null,
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  constraint flights_seats_is_array_check check (
+    jsonb_typeof(seats) = 'array'
+  )
 );
 
 create index if not exists flights_flight_date_idx on public.flights (flight_date);
@@ -267,16 +270,16 @@ as $$
       or (
         t.auth_user_id is null
         and t.email is not null
-        and lower(t.email) = lower(coalesce((select auth.jwt() ->> 'email'), ''))
         and exists (
           select 1
           from auth.users u
           where u.id = (select auth.uid())
             and u.email_confirmed_at is not null
+            and lower(u.email) = lower(t.email)
         )
       )
     )
-  order by (t.auth_user_id = (select auth.uid())) desc
+  order by (t.auth_user_id = (select auth.uid())) desc nulls last
   limit 1;
 $$;
 
@@ -320,30 +323,17 @@ as $$
   );
 $$;
 
-create or replace function private.current_traveler_role()
-returns text
-language sql
-stable
-security definer
-set search_path = ''
-as $$
-  select t.role
-  from public.travelers t
-  where t.id = private.current_traveler_id()
-  limit 1;
-$$;
+drop function if exists private.current_traveler_role();
 
 revoke execute on function private.current_traveler_id() from public, anon;
 revoke execute on function private.is_trip_member() from public, anon;
 revoke execute on function private.is_trip_editor() from public, anon;
 revoke execute on function private.is_trip_admin() from public, anon;
-revoke execute on function private.current_traveler_role() from public, anon;
 
 grant execute on function private.current_traveler_id() to authenticated;
 grant execute on function private.is_trip_member() to authenticated;
 grant execute on function private.is_trip_editor() to authenticated;
 grant execute on function private.is_trip_admin() to authenticated;
-grant execute on function private.current_traveler_role() to authenticated;
 
 -- 5. Least-privilege table grants (no anon access at all)
 revoke all on public.travelers, public.cities, public.stays, public.itinerary_items, public.flights, public.docs_and_lists, public.check_ins, public.travel_days from anon;
@@ -595,7 +585,64 @@ create policy "travel_days_delete_editors" on public.travel_days
   for delete to authenticated
   using ((select private.is_trip_editor()));
 
--- 8. Atomic RPCs for checklist toggling & RSVPs (safe for all trip members including viewers)
+-- 8. Guards & Atomic RPCs for checklist toggling & RSVPs (safe for all trip members including viewers)
+create or replace function private.guard_docs_checked_by()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if new.checked_by is distinct from old.checked_by then
+    if (select auth.uid()) is null
+      or coalesce(current_setting('app.in_toggle_doc_check', true), '') = 'true'
+      or private.is_trip_admin()
+      or (old.kind = 'shopping' and old.created_by = private.current_traveler_id())
+    then
+      return new;
+    end if;
+
+    raise exception 'Use toggle_doc_check() to update checklist status' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function private.guard_docs_checked_by() from public, anon;
+
+drop trigger if exists docs_and_lists_guard_checked_by on public.docs_and_lists;
+create trigger docs_and_lists_guard_checked_by
+  before update on public.docs_and_lists
+  for each row execute function private.guard_docs_checked_by();
+
+create or replace function private.guard_itinerary_rsvp_ids()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if new.rsvp_ids is distinct from old.rsvp_ids then
+    if (select auth.uid()) is null
+      or coalesce(current_setting('app.in_toggle_itinerary_rsvp', true), '') = 'true'
+      or private.is_trip_admin()
+    then
+      return new;
+    end if;
+
+    raise exception 'Use toggle_itinerary_rsvp() to update RSVPs' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function private.guard_itinerary_rsvp_ids() from public, anon;
+
+drop trigger if exists itinerary_items_guard_rsvp_ids on public.itinerary_items;
+create trigger itinerary_items_guard_rsvp_ids
+  before update on public.itinerary_items
+  for each row execute function private.guard_itinerary_rsvp_ids();
+
 create or replace function public.toggle_doc_check(
   p_doc_id bigint,
   p_target_traveler_id bigint default null
@@ -618,7 +665,6 @@ begin
   end if;
 
   v_is_admin := private.is_trip_admin();
-  v_target_id := coalesce(p_target_traveler_id, v_caller_id);
 
   select *
   into v_doc
@@ -630,8 +676,13 @@ begin
     raise exception 'Document not found' using errcode = 'P0002';
   end if;
 
-  if v_doc.kind = 'shopping' and v_doc.created_by is distinct from v_caller_id and not v_is_admin then
-    raise exception 'Only the list owner or an admin can update this shopping item' using errcode = '42501';
+  if v_doc.kind = 'shopping' then
+    if v_doc.created_by is distinct from v_caller_id and not v_is_admin then
+      raise exception 'Only the list owner or an admin can update this shopping item' using errcode = '42501';
+    end if;
+    v_target_id := coalesce(p_target_traveler_id, v_doc.created_by, v_caller_id);
+  else
+    v_target_id := coalesce(p_target_traveler_id, v_caller_id);
   end if;
 
   if v_doc.kind = 'ticket' and v_doc.track_per_person = false then
@@ -660,12 +711,25 @@ begin
       raise exception 'You can only toggle your own status' using errcode = '42501';
     end if;
 
+    if not exists (select 1 from public.travelers t where t.id = v_target_id) then
+      raise exception 'Traveler not found' using errcode = 'P0002';
+    end if;
+
+    if v_doc.kind <> 'shopping'
+      and coalesce(array_length(v_doc.traveler_ids, 1), 0) > 0
+      and not (v_target_id = any(v_doc.traveler_ids))
+      and not v_is_admin then
+      raise exception 'This item does not apply to your traveler account' using errcode = '42501';
+    end if;
+
     if v_target_id = any(coalesce(v_doc.checked_by, '{}'::bigint[])) then
       v_next_checked := array_remove(coalesce(v_doc.checked_by, '{}'::bigint[]), v_target_id);
     else
       v_next_checked := array_append(coalesce(v_doc.checked_by, '{}'::bigint[]), v_target_id);
     end if;
   end if;
+
+  perform set_config('app.in_toggle_doc_check', 'true', true);
 
   update public.docs_and_lists
   set checked_by = v_next_checked
@@ -711,6 +775,8 @@ begin
     v_next_rsvps := array_append(coalesce(v_item.rsvp_ids, '{}'::bigint[]), v_caller_id);
   end if;
 
+  perform set_config('app.in_toggle_itinerary_rsvp', 'true', true);
+
   update public.itinerary_items
   set rsvp_ids = v_next_rsvps
   where id = p_item_id
@@ -722,5 +788,79 @@ $$;
 
 revoke all on function public.toggle_itinerary_rsvp(bigint) from public, anon;
 grant execute on function public.toggle_itinerary_rsvp(bigint) to authenticated;
+
+-- 9. Durable Edge Function rate limiting (service_role only)
+create table if not exists private.edge_rate_limit_events (
+  id bigint generated always as identity primary key,
+  bucket_key text not null,
+  cost integer not null default 1 check (cost > 0),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists edge_rate_limit_events_bucket_created_idx
+  on private.edge_rate_limit_events (bucket_key, created_at desc);
+
+revoke all on table private.edge_rate_limit_events from public, anon, authenticated;
+
+create or replace function public.check_edge_rate_limit(
+  p_bucket_key text,
+  p_window_seconds integer,
+  p_max_cost integer,
+  p_cost integer default 1
+)
+returns table (allowed boolean, retry_after_seconds integer)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_now timestamptz := now();
+  v_window interval;
+  v_cutoff timestamptz;
+  v_used integer;
+  v_oldest timestamptz;
+  v_cost integer := greatest(1, coalesce(p_cost, 1));
+  v_retry integer;
+begin
+  if p_bucket_key is null or length(trim(p_bucket_key)) = 0 then
+    raise exception 'bucket_key is required';
+  end if;
+  if p_window_seconds is null or p_window_seconds <= 0 or p_max_cost is null or p_max_cost <= 0 then
+    raise exception 'window_seconds and max_cost must be positive';
+  end if;
+
+  v_window := make_interval(secs => p_window_seconds);
+  v_cutoff := v_now - v_window;
+
+  perform pg_advisory_xact_lock(hashtext(p_bucket_key));
+
+  delete from private.edge_rate_limit_events
+  where (bucket_key = p_bucket_key and created_at <= v_cutoff)
+     or created_at < (v_now - interval '1 hour');
+
+  select coalesce(sum(cost), 0), min(created_at)
+  into v_used, v_oldest
+  from private.edge_rate_limit_events
+  where bucket_key = p_bucket_key
+    and created_at > v_cutoff;
+
+  if v_used + v_cost > p_max_cost then
+    v_retry := greatest(
+      1,
+      ceil(extract(epoch from (coalesce(v_oldest, v_now) + v_window - v_now)))::integer
+    );
+    return query select false, v_retry;
+    return;
+  end if;
+
+  insert into private.edge_rate_limit_events (bucket_key, cost, created_at)
+  values (p_bucket_key, v_cost, v_now);
+
+  return query select true, 0;
+end;
+$$;
+
+revoke all on function public.check_edge_rate_limit(text, integer, integer, integer) from public, anon, authenticated;
+grant execute on function public.check_edge_rate_limit(text, integer, integer, integer) to service_role;
 
 notify pgrst, 'reload schema';

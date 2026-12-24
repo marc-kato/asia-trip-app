@@ -326,10 +326,7 @@ function sanitizeVerificationMeta(raw: unknown): AssistantVerificationMeta | und
   };
 }
 
-async function getAccessToken(providedToken?: string | null): Promise<string | null> {
-  if (providedToken && providedToken.trim()) {
-    return providedToken.trim();
-  }
+async function getAccessToken(): Promise<string | null> {
   if (!isSupabaseConfigured || !supabase) return null;
   try {
     const result = await Promise.race([
@@ -346,7 +343,6 @@ export async function sendAssistantMessage(params: {
   message: string;
   history: AssistantHistoryTurn[];
   context: Record<string, unknown>;
-  accessToken?: string | null;
   signal?: AbortSignal;
 }): Promise<AssistantApiResponse> {
   if (!navigator.onLine) {
@@ -358,7 +354,7 @@ export async function sendAssistantMessage(params: {
     };
   }
 
-  const token = await getAccessToken(params.accessToken);
+  const token = await getAccessToken();
   if (!token || !supabaseUrl || !supabaseKey) {
     return {
       configured: false,
@@ -504,7 +500,6 @@ function sanitizeTranscriptText(raw: string): string {
 export async function transcribeVoiceClip(params: {
   clip: CapturedVoiceClip;
   cityNames?: string[];
-  accessToken?: string | null;
   signal?: AbortSignal;
 }): Promise<VoiceTranscriptionResult> {
   if (!navigator.onLine) {
@@ -514,7 +509,7 @@ export async function transcribeVoiceClip(params: {
     };
   }
 
-  const token = await getAccessToken(params.accessToken);
+  const token = await getAccessToken();
   if (!token || !supabaseUrl || !supabaseKey) {
     return {
       transcript: '',

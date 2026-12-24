@@ -48,6 +48,13 @@ function makeTempId(): number {
   return -(Date.now() * 1000 + tempIdSeq);
 }
 
+function dbUpdateRequiredMessage(actionLabel: string, technicalHint: string): string {
+  if (import.meta.env.DEV) {
+    console.warn(`[tripService] Database schema update needed (${technicalHint})`);
+  }
+  return `Unable to ${actionLabel} right now. Ask your trip admin to apply the latest trip database update.`;
+}
+
 function isMissingRpcError(error: { code?: string; message?: string } | null | undefined): boolean {
   if (!error) return false;
   const msg = error.message ?? '';
@@ -82,12 +89,26 @@ function isPermanentDbError(error: { code?: string; message?: string } | null | 
   return false;
 }
 
-let flushInFlight: Promise<{ flushed: number; remaining: number }> | null = null;
+export interface FlushResult {
+  flushed: number;
+  remaining: number;
+  droppedCount: number;
+}
 
-async function runFlushPendingMutations(): Promise<{ flushed: number; remaining: number }> {
+export interface FetchTripResult {
+  data: TripData | null;
+  fromCache: boolean;
+  pendingCount: number;
+  droppedCount: number;
+  error?: string;
+}
+
+let flushInFlight: Promise<FlushResult> | null = null;
+
+async function runFlushPendingMutations(): Promise<FlushResult> {
   if (!supabase || !navigator.onLine) {
     const queued = await loadPendingMutations();
-    return { flushed: 0, remaining: queued.length };
+    return { flushed: 0, remaining: queued.length, droppedCount: 0 };
   }
 
   // Wait until an authenticated session is active so unauthenticated writes never trigger RLS 42501 drops
@@ -96,11 +117,12 @@ async function runFlushPendingMutations(): Promise<{ flushed: number; remaining:
   } = await supabase.auth.getSession();
   if (!session) {
     const queued = await loadPendingMutations();
-    return { flushed: 0, remaining: queued.length };
+    return { flushed: 0, remaining: queued.length, droppedCount: 0 };
   }
 
   const mutations = await loadPendingMutations();
   let flushed = 0;
+  let droppedCount = 0;
 
   for (const m of mutations) {
     try {
@@ -189,6 +211,7 @@ async function runFlushPendingMutations(): Promise<{ flushed: number; remaining:
           // Drop permanently rejected mutations (e.g. RLS denial / deleted row) so they never block the queue
           console.warn(`Dropping rejected offline mutation (${m.table} ${m.action}):`, err.message);
           await removeMutation(m.id);
+          droppedCount += 1;
           continue;
         }
         // Transient network/server error: stop here so ordering is preserved
@@ -204,10 +227,10 @@ async function runFlushPendingMutations(): Promise<{ flushed: number; remaining:
   }
 
   const remaining = (await loadPendingMutations()).length;
-  return { flushed, remaining };
+  return { flushed, remaining, droppedCount };
 }
 
-export function flushPendingMutations(): Promise<{ flushed: number; remaining: number }> {
+export function flushPendingMutations(): Promise<FlushResult> {
   if (flushInFlight) return flushInFlight;
   flushInFlight = runFlushPendingMutations().finally(() => {
     flushInFlight = null;
@@ -215,64 +238,94 @@ export function flushPendingMutations(): Promise<{ flushed: number; remaining: n
   return flushInFlight;
 }
 
-export async function fetchTripData(useRemote: boolean): Promise<{ data: TripData; fromCache: boolean; pendingCount: number }> {
-  const pending = await loadPendingMutations();
+export async function fetchTripData(
+  useRemote: boolean,
+  ownerUserId?: string | null
+): Promise<FetchTripResult> {
+  let droppedCount = 0;
+  let pendingCount = (await loadPendingMutations()).length;
 
   if (useRemote && supabase && navigator.onLine) {
-    if (pending.length > 0) {
-      await flushPendingMutations();
+    if (pendingCount > 0) {
+      const flushRes = await flushPendingMutations();
+      pendingCount = flushRes.remaining;
+      droppedCount = flushRes.droppedCount;
     }
 
-    const [travelersRes, citiesRes, staysRes, itemsRes, flightsRes, docsRes, checkInsRes, travelDaysRes] = await Promise.all([
-      supabase.from('travelers').select('*').order('id'),
-      supabase.from('cities').select('*').order('start_date').order('sort_order'),
-      supabase.from('stays').select('*').order('check_in'),
-      supabase.from('itinerary_items').select('*').order('item_date', { ascending: true, nullsFirst: false }).order('sort_order').order('id'),
-      supabase.from('flights').select('*').order('flight_date').order('sort_order').order('id'),
-      supabase.from('docs_and_lists').select('*').order('sort_order').order('id'),
-      supabase.from('check_ins').select('*').order('updated_at', { ascending: false }),
-      supabase.from('travel_days').select('*').order('day_date')
-    ]);
+    // Do not overwrite the local snapshot with remote data while offline edits remain un-flushed,
+    // otherwise offline-created items and edits would vanish from the UI until the next flush.
+    if (pendingCount === 0) {
+      const [travelersRes, citiesRes, staysRes, itemsRes, flightsRes, docsRes, checkInsRes, travelDaysRes] =
+        await Promise.all([
+          supabase.from('travelers').select('*').order('id'),
+          supabase.from('cities').select('*').order('start_date').order('sort_order'),
+          supabase.from('stays').select('*').order('check_in'),
+          supabase
+            .from('itinerary_items')
+            .select('*')
+            .order('item_date', { ascending: true, nullsFirst: false })
+            .order('sort_order')
+            .order('id'),
+          supabase.from('flights').select('*').order('flight_date').order('sort_order').order('id'),
+          supabase.from('docs_and_lists').select('*').order('sort_order').order('id'),
+          supabase.from('check_ins').select('*').order('updated_at', { ascending: false }),
+          supabase.from('travel_days').select('*').order('day_date')
+        ]);
 
-    const firstError =
-      travelersRes.error ||
-      citiesRes.error ||
-      staysRes.error ||
-      itemsRes.error ||
-      flightsRes.error ||
-      docsRes.error;
+      const firstError =
+        travelersRes.error ||
+        citiesRes.error ||
+        staysRes.error ||
+        itemsRes.error ||
+        flightsRes.error ||
+        docsRes.error;
 
-    if (!firstError) {
-      const data: TripData = {
-        travelers: travelersRes.data ?? [],
-        cities: citiesRes.data ?? [],
-        stays: staysRes.data ?? [],
-        itineraryItems: itemsRes.data ?? [],
-        flights: flightsRes.data ?? [],
-        docs: docsRes.data ?? [],
-        // Gracefully default to [] if optional migrations haven't been run yet
-        checkIns: checkInsRes.error ? [] : (checkInsRes.data ?? []),
-        travelDays: travelDaysRes.error ? [] : (travelDaysRes.data ?? []),
-        lastSyncedAt: new Date().toISOString()
-      };
-      await saveCachedTrip(data);
-      const remaining = (await loadPendingMutations()).length;
-      return { data, fromCache: false, pendingCount: remaining };
+      if (!firstError) {
+        const data: TripData = {
+          travelers: travelersRes.data ?? [],
+          cities: citiesRes.data ?? [],
+          stays: staysRes.data ?? [],
+          itineraryItems: itemsRes.data ?? [],
+          flights: flightsRes.data ?? [],
+          docs: docsRes.data ?? [],
+          // Gracefully default to [] if optional migrations haven't been run yet
+          checkIns: checkInsRes.error ? [] : (checkInsRes.data ?? []),
+          travelDays: travelDaysRes.error ? [] : (travelDaysRes.data ?? []),
+          lastSyncedAt: new Date().toISOString()
+        };
+        const remainingNow = (await loadPendingMutations()).length;
+        if (remainingNow === 0) {
+          await saveCachedTrip(data, ownerUserId);
+          return { data, fromCache: false, pendingCount: 0, droppedCount };
+        }
+        pendingCount = remainingNow;
+      }
     }
   }
 
-  const cached = await loadCachedTrip();
+  const cached = await loadCachedTrip(ownerUserId);
   if (cached) {
     return {
       data: { ...cached, checkIns: cached.checkIns ?? [], travelDays: cached.travelDays ?? [] },
       fromCache: true,
-      pendingCount: pending.length
+      pendingCount,
+      droppedCount
+    };
+  }
+
+  // Never pollute a signed-in user's offline IndexedDB cache with synthetic preview demo data
+  if (useRemote) {
+    return {
+      data: null,
+      fromCache: true,
+      pendingCount,
+      droppedCount,
+      error: 'Could not sync your trip right now. Check your internet connection and try again.'
     };
   }
 
   const fallback = createFallbackTripData();
-  await saveCachedTrip(fallback);
-  return { data: fallback, fromCache: true, pendingCount: pending.length };
+  return { data: fallback, fromCache: true, pendingCount: 0, droppedCount: 0 };
 }
 
 function isMissingLocationsColumnError(error: { code?: string; message?: string } | null | undefined): boolean {
@@ -317,7 +370,7 @@ export async function addItineraryItem(
         return {
           nextData: currentData,
           queued: false,
-          error: 'Run supabase/migrations/017_itinerary_locations.sql in Supabase SQL Editor first to save multiple locations on a plan.'
+          error: dbUpdateRequiredMessage('save multiple locations on a plan', '017_itinerary_locations')
         };
       }
     }
@@ -335,7 +388,7 @@ export async function addItineraryItem(
       return {
         nextData: currentData,
         queued: false,
-        error: 'Run supabase/migrations/011_optional_item_city.sql in Supabase SQL Editor first to save Travel / Transit plans without a city.'
+        error: dbUpdateRequiredMessage('save Travel / Transit plans without a city', '011_optional_item_city')
       };
     }
     if (
@@ -346,7 +399,7 @@ export async function addItineraryItem(
       return {
         nextData: currentData,
         queued: false,
-        error: 'Run supabase/migrations/014_train_transit_mode.sql in Supabase SQL Editor first to save transport icons.'
+        error: dbUpdateRequiredMessage('save transport icons', '014_train_transit_mode')
       };
     }
     if (error && isPermanentDbError(error)) {
@@ -404,7 +457,7 @@ export async function updateItineraryItem(
         return {
           nextData: currentData,
           queued: false,
-          error: 'Run supabase/migrations/017_itinerary_locations.sql in Supabase SQL Editor first to save multiple locations on a plan.'
+          error: dbUpdateRequiredMessage('save multiple locations on a plan', '017_itinerary_locations')
         };
       }
     }
@@ -422,7 +475,7 @@ export async function updateItineraryItem(
       return {
         nextData: currentData,
         queued: false,
-        error: 'Run supabase/migrations/011_optional_item_city.sql in Supabase SQL Editor first to save Travel / Transit plans without a city.'
+        error: dbUpdateRequiredMessage('save Travel / Transit plans without a city', '011_optional_item_city')
       };
     }
     if (
@@ -433,7 +486,7 @@ export async function updateItineraryItem(
       return {
         nextData: currentData,
         queued: false,
-        error: 'Run supabase/migrations/014_train_transit_mode.sql in Supabase SQL Editor first to save transport icons.'
+        error: dbUpdateRequiredMessage('save transport icons', '014_train_transit_mode')
       };
     }
     if (error && isPermanentDbError(error)) {
@@ -604,7 +657,7 @@ export async function batchUpdateDayEntrySortOrder(
       return {
         nextData: currentData,
         queued: false,
-        error: 'Run supabase/migrations/015_travel_days_ordering.sql in Supabase SQL Editor first to save custom order for travel day cards.'
+        error: dbUpdateRequiredMessage('save custom order for travel day cards', '015_travel_days_ordering')
       };
     }
 
@@ -1252,10 +1305,10 @@ export async function saveTicketDoc(
           queued: false,
           error:
             error.message.includes('remind_date') || error.message.includes('remind_time')
-              ? 'Run supabase/migrations/019_doc_reminders.sql in Supabase SQL Editor first to save reminder dates and times.'
+              ? dbUpdateRequiredMessage('save reminder dates and times', '019_doc_reminders')
               : error.message.includes('responsible_ids')
-                ? 'Run supabase/migrations/013_docs_responsible_ids.sql in Supabase SQL Editor first to use Shared Task responsibility.'
-                : `Could not update booking (${error.message}). Make sure SQL migrations 008, 009, 013 & 019 were run in Supabase.`
+                ? dbUpdateRequiredMessage('use Shared Task responsibility', '013_docs_responsible_ids')
+                : 'Could not update booking. Please check your permissions and try again.'
         };
       }
     }
@@ -1329,10 +1382,10 @@ export async function saveTicketDoc(
         queued: false,
         error:
           error.message.includes('remind_date') || error.message.includes('remind_time')
-            ? 'Run supabase/migrations/019_doc_reminders.sql in Supabase SQL Editor first to save reminder dates and times.'
+            ? dbUpdateRequiredMessage('save reminder dates and times', '019_doc_reminders')
             : error.message.includes('responsible_ids')
-              ? 'Run supabase/migrations/013_docs_responsible_ids.sql in Supabase SQL Editor first to use Shared Task responsibility.'
-              : `Could not add booking (${error.message}). Make sure SQL migrations 008, 009, 013 & 019 were run in Supabase.`
+              ? dbUpdateRequiredMessage('use Shared Task responsibility', '013_docs_responsible_ids')
+              : 'Could not add booking. Please check your permissions and try again.'
       };
     }
   }
@@ -1429,7 +1482,7 @@ export async function toggleItineraryRsvp(
           nextData: currentData,
           queued: false,
           error: error.message.includes('rsvp_ids')
-            ? 'Run supabase/migrations/004_itinerary_rsvps.sql in Supabase SQL Editor first to save RSVPs.'
+            ? dbUpdateRequiredMessage('save RSVPs', '004_itinerary_rsvps')
             : `Could not save RSVP: ${error.message}`
         };
       }
@@ -1609,7 +1662,7 @@ export async function addCity(
         nextData: currentData,
         newCity: null,
         error: msg.includes('scope') || msg.includes('traveler_ids')
-          ? 'Run supabase/migrations/006_city_scope.sql in Supabase SQL Editor first.'
+          ? dbUpdateRequiredMessage('save city traveler scope', '006_city_scope')
           : msg
       };
     }
@@ -1657,7 +1710,7 @@ export async function updateCity(
         nextData: currentData,
         updatedCity: null,
         error: msg.includes('scope') || msg.includes('traveler_ids')
-          ? 'Run supabase/migrations/006_city_scope.sql in Supabase SQL Editor first.'
+          ? dbUpdateRequiredMessage('update city traveler scope', '006_city_scope')
           : msg
       };
     }
@@ -1707,7 +1760,7 @@ export async function deleteCity(
     if (!data || data.length === 0) {
       return {
         nextData: currentData,
-        error: 'Unable to remove this city. Only admins can remove cities until migration 011 is run in Supabase.'
+        error: 'You do not have permission to remove this city.'
       };
     }
   }
@@ -1747,7 +1800,7 @@ export async function upsertCheckIn(
       return {
         nextData: currentData,
         error: msg.includes('check_ins')
-          ? 'Run supabase/migrations/007_check_ins.sql in Supabase SQL Editor first.'
+          ? dbUpdateRequiredMessage('share a check-in', '007_check_ins')
           : msg
       };
     }
@@ -1879,7 +1932,7 @@ export async function saveTravelDay(
         return {
           nextData: currentData,
           savedDay: null,
-          error: 'Run supabase/migrations/015_travel_days_ordering.sql in Supabase SQL Editor first to save a time or custom order on travel day cards.'
+          error: dbUpdateRequiredMessage('save a time or custom order on travel day cards', '015_travel_days_ordering')
         };
       }
       const { time_label: _t, sort_order: _s, ...legacyInput } = input;
@@ -1901,7 +1954,7 @@ export async function saveTravelDay(
         return {
           nextData: currentData,
           savedDay: null,
-          error: 'Run supabase/migrations/014_train_transit_mode.sql in Supabase SQL Editor first to save the Train icon.'
+          error: dbUpdateRequiredMessage('save the Train icon', '014_train_transit_mode')
         };
       }
       if (
@@ -1913,7 +1966,7 @@ export async function saveTravelDay(
         return {
           nextData: currentData,
           savedDay: null,
-          error: 'Run supabase/migrations/012_travel_days.sql in Supabase SQL Editor first.'
+          error: dbUpdateRequiredMessage('save custom travel days', '012_travel_days')
         };
       }
       return { nextData: currentData, savedDay: null, error: msg };

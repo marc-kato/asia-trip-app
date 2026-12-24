@@ -72,6 +72,13 @@ const inflightDetails = new Map<string, Promise<GooglePlaceDetails | null>>();
 const taxiCache = new Map<string, TaxiLocalInfo | null>();
 let detailsDisabledUntil = 0;
 
+export function clearPlaceDetailsCache(): void {
+  detailsCache.clear();
+  inflightDetails.clear();
+  taxiCache.clear();
+  detailsDisabledUntil = 0;
+}
+
 async function getAccessToken(): Promise<string | null> {
   if (!isSupabaseConfigured || !supabase || !supabaseUrl || !supabaseKey) return null;
   try {
@@ -266,10 +273,10 @@ export async function fetchPlaceDetailsBatch(
     const apiUrl = supabaseUrl;
     const apiKey = supabaseKey;
     if (token && apiUrl && apiKey) {
-      // Chunk into batches of 20 (matching Edge Function cap)
+      // Chunk into batches of 10 (matching Edge Function cap)
       const chunks: string[][] = [];
-      for (let i = 0; i < missing.length; i += 20) {
-        chunks.push(missing.slice(i, i + 20));
+      for (let i = 0; i < missing.length; i += 10) {
+        chunks.push(missing.slice(i, i + 10));
       }
 
       const chunkPromise = Promise.all(

@@ -6,6 +6,20 @@ export interface PasswordChangeInput {
 
 export const MIN_PASSWORD_LENGTH = 8;
 export const MAX_PASSWORD_LENGTH = 128;
+const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
+
+export function validatePasswordValue(password: string, label = 'Password'): string | null {
+  if (password !== password.trim()) {
+    return `${label} cannot start or end with spaces.`;
+  }
+  if (CONTROL_CHAR_RE.test(password)) {
+    return `${label} cannot contain control characters or line breaks.`;
+  }
+  if (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
+    return `${label} must be between ${MIN_PASSWORD_LENGTH} and ${MAX_PASSWORD_LENGTH} characters.`;
+  }
+  return null;
+}
 
 export function validatePasswordChange({
   currentPassword,
@@ -15,11 +29,9 @@ export function validatePasswordChange({
   if (!currentPassword) {
     return 'Enter your current password.';
   }
-  if (newPassword !== newPassword.trim()) {
-    return 'New password cannot start or end with spaces.';
-  }
-  if (newPassword.length < MIN_PASSWORD_LENGTH || newPassword.length > MAX_PASSWORD_LENGTH) {
-    return `New password must be between ${MIN_PASSWORD_LENGTH} and ${MAX_PASSWORD_LENGTH} characters.`;
+  const valueErr = validatePasswordValue(newPassword, 'New password');
+  if (valueErr) {
+    return valueErr;
   }
   if (newPassword === currentPassword) {
     return 'New password must be different from your current password.';

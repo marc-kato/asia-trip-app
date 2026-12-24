@@ -50,6 +50,42 @@ export interface AssistantExecutorDeps {
   onNotify?: (msg: string) => void;
 }
 
+const VALID_ITEM_CATEGORIES = new Set<ItemCategory>([
+  'transit',
+  'food',
+  'bars',
+  'sight',
+  'special',
+  'activity'
+]);
+const VALID_TRANSIT_MODES = new Set<TransitMode>(['plane', 'car', 'train', 'boat']);
+const VALID_ITEM_STATUSES = new Set<ItemStatus>(['confirmed', 'tentative', 'idea']);
+const VALID_ITEM_SCOPES = new Set<ItemScope>(['all', 'individual']);
+
+export function parseItemCategory(val: unknown): ItemCategory | null {
+  return typeof val === 'string' && VALID_ITEM_CATEGORIES.has(val as ItemCategory)
+    ? (val as ItemCategory)
+    : null;
+}
+
+export function parseTransitMode(val: unknown): TransitMode | null {
+  return typeof val === 'string' && VALID_TRANSIT_MODES.has(val as TransitMode)
+    ? (val as TransitMode)
+    : null;
+}
+
+export function parseItemStatus(val: unknown): ItemStatus | null {
+  return typeof val === 'string' && VALID_ITEM_STATUSES.has(val as ItemStatus)
+    ? (val as ItemStatus)
+    : null;
+}
+
+export function parseItemScope(val: unknown): ItemScope | null {
+  return typeof val === 'string' && VALID_ITEM_SCOPES.has(val as ItemScope)
+    ? (val as ItemScope)
+    : null;
+}
+
 function placeResultToLocation(place: PlaceResult, note?: string): ItineraryLocation {
   return {
     name: place.name,
@@ -405,15 +441,11 @@ export async function executeAssistantAction(
         (cityId !== null ? latest.cities.find((c) => c.id === cityId) : null) ?? deps.activeCity;
       const itemDate = typeof args.item_date === 'string' ? args.item_date : null;
       const timeLabel = typeof args.time_label === 'string' ? args.time_label.trim() || null : null;
-      const category = (
-        typeof args.category === 'string' ? args.category : 'activity'
-      ) as ItemCategory;
+      const category = parseItemCategory(args.category) ?? 'activity';
       const transitMode =
-        category === 'transit' && typeof args.transit_mode === 'string'
-          ? (args.transit_mode as TransitMode)
-          : null;
-      const status = (typeof args.status === 'string' ? args.status : 'tentative') as ItemStatus;
-      const scope = (typeof args.scope === 'string' ? args.scope : 'all') as ItemScope;
+        category === 'transit' ? parseTransitMode(args.transit_mode) : null;
+      const status = parseItemStatus(args.status) ?? 'tentative';
+      const scope = parseItemScope(args.scope) ?? 'all';
       const travelerIds =
         scope === 'individual' && Array.isArray(args.traveler_ids) && args.traveler_ids.length > 0
           ? args.traveler_ids.filter((id): id is number => typeof id === 'number')
@@ -528,20 +560,24 @@ export async function executeAssistantAction(
       if (args.time_label === null || typeof args.time_label === 'string') {
         patch.time_label = args.time_label;
       }
-      if (typeof args.category === 'string') {
-        patch.category = args.category as ItemCategory;
-        if (args.category !== 'transit') {
+      const parsedCategory = parseItemCategory(args.category);
+      if (parsedCategory) {
+        patch.category = parsedCategory;
+        if (parsedCategory !== 'transit') {
           patch.transit_mode = null;
         }
       }
-      if (typeof args.transit_mode === 'string') {
+      const parsedTransitMode = parseTransitMode(args.transit_mode);
+      if (parsedTransitMode) {
         const effectiveCategory = patch.category ?? existing.category;
         if (effectiveCategory === 'transit') {
-          patch.transit_mode = args.transit_mode as TransitMode;
+          patch.transit_mode = parsedTransitMode;
         }
       }
-      if (typeof args.status === 'string') patch.status = args.status as ItemStatus;
-      if (typeof args.scope === 'string') patch.scope = args.scope as ItemScope;
+      const parsedStatus = parseItemStatus(args.status);
+      if (parsedStatus) patch.status = parsedStatus;
+      const parsedScope = parseItemScope(args.scope);
+      if (parsedScope) patch.scope = parsedScope;
       if (Array.isArray(args.traveler_ids)) {
         patch.traveler_ids = args.traveler_ids.filter((id): id is number => typeof id === 'number');
       }
@@ -742,7 +778,7 @@ export async function executeAssistantAction(
       if (!dayDate || !title) return { error: 'Travel day requires a date and title.' };
 
       const editingId = typeof args.travel_day_id === 'number' ? args.travel_day_id : null;
-      const scope = (typeof args.scope === 'string' ? args.scope : 'all') as ItemScope;
+      const scope = parseItemScope(args.scope) ?? 'all';
       const travelerIds =
         scope === 'individual' && Array.isArray(args.traveler_ids) && args.traveler_ids.length > 0
           ? args.traveler_ids.filter((id): id is number => typeof id === 'number')
@@ -755,7 +791,7 @@ export async function executeAssistantAction(
         time_label: typeof args.time_label === 'string' ? args.time_label.trim() || null : null,
         title,
         notes: typeof args.notes === 'string' ? args.notes.trim() || null : null,
-        icon: typeof args.icon === 'string' ? (args.icon as TransitMode) : null,
+        icon: parseTransitMode(args.icon),
         scope,
         traveler_ids: travelerIds,
         created_by: deps.currentTraveler.id

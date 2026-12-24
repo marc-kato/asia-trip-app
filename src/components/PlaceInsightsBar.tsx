@@ -90,6 +90,8 @@ export function PlaceInsightsBar({
     ? evaluated.dayLabel.toLowerCase()
     : null;
 
+  const safePhotoUri = safeHttpUrl(details?.photoUri);
+
   return (
     <div
       className={
@@ -101,10 +103,10 @@ export function PlaceInsightsBar({
       }
     >
       <div className="flex items-start gap-2.5">
-        {showPhoto && details?.photoUri && (
+        {showPhoto && safePhotoUri && (
           <img
-            src={details.photoUri}
-            alt={details.displayName || fallbackTitle}
+            src={safePhotoUri}
+            alt={details?.displayName || fallbackTitle}
             loading="lazy"
             referrerPolicy="no-referrer"
             onError={() => setPhotoFailed(true)}

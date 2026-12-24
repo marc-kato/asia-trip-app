@@ -4,11 +4,13 @@ import { createFallbackTripData } from '../data/fallbackSeed';
 import {
   clearOfflineData,
   enqueueMutation,
+  getOfflineOwner,
   loadCachedTrip,
   loadPendingMutations,
   removeMutation,
   removeQueuedInsert,
   saveCachedTrip,
+  setOfflineOwner,
   updateQueuedInsertPayload
 } from './offlineStore';
 
@@ -30,7 +32,29 @@ describe('offlineStore (IndexedDB snapshot & mutation queue)', () => {
     expect(await loadCachedTrip()).toBeNull();
   });
 
-  it('orders queued mutations chronologically by createdAt', async () => {
+  it('scopes cached snapshots to owner userId and purges prior user data on account switch', async () => {
+    const trip = createFallbackTripData();
+    await saveCachedTrip(trip, 'user-a');
+    await enqueueMutation({
+      id: 'm-user-a',
+      table: 'itinerary_items',
+      action: 'delete',
+      rowId: 10,
+      createdAt: '2027-01-06T10:00:00.000Z'
+    });
+
+    expect(await getOfflineOwner()).toBe('user-a');
+    expect(await loadCachedTrip('user-a')).not.toBeNull();
+    expect(await loadCachedTrip('user-b')).toBeNull();
+
+    const cleared = await setOfflineOwner('user-b');
+    expect(cleared).toBe(true);
+    expect(await getOfflineOwner()).toBe('user-b');
+    expect(await loadCachedTrip('user-b')).toBeNull();
+    expect(await loadPendingMutations()).toHaveLength(0);
+  });
+
+  it('orders queued mutations chronologically by createdAt and deterministically by seq on ties', async () => {
     await enqueueMutation({
       id: 'm2',
       table: 'itinerary_items',
@@ -50,6 +74,27 @@ describe('offlineStore (IndexedDB snapshot & mutation queue)', () => {
 
     const pending = await loadPendingMutations();
     expect(pending.map((m) => m.id)).toEqual(['m1', 'm2']);
+
+    await clearOfflineData();
+    const sameTs = '2027-01-06T12:00:00.000Z';
+    await enqueueMutation({
+      id: 'z-first',
+      table: 'itinerary_items',
+      action: 'update',
+      rowId: 1,
+      payload: { sort_order: 1 },
+      createdAt: sameTs
+    });
+    await enqueueMutation({
+      id: 'a-second',
+      table: 'itinerary_items',
+      action: 'update',
+      rowId: 2,
+      payload: { sort_order: 2 },
+      createdAt: sameTs
+    });
+    const tied = await loadPendingMutations();
+    expect(tied.map((m) => m.id)).toEqual(['z-first', 'a-second']);
   });
 
   it('merges edits into a queued offline insert and removes offline-deleted inserts', async () => {

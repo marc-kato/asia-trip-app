@@ -37,6 +37,7 @@ import {
   VolumeX,
   X
 } from 'lucide-react';
+import { safeHttpUrl } from '../lib/url';
 import type { TripData } from '../data/fallbackSeed';
 import type { City, Traveler } from '../data/types';
 import {
@@ -91,7 +92,6 @@ interface TripAssistantModalProps {
   todayIso: string;
   isOnline: boolean;
   previewMode: boolean;
-  accessToken?: string | null;
   messages: AssistantChatMessage[];
   setMessages: Dispatch<SetStateAction<AssistantChatMessage[]>>;
   onExecuteAction: (
@@ -149,7 +149,6 @@ export function TripAssistantModal({
   todayIso,
   isOnline,
   previewMode,
-  accessToken,
   messages,
   setMessages,
   onExecuteAction,
@@ -462,7 +461,6 @@ export function TripAssistantModal({
       const res = await transcribeVoiceClip({
         clip,
         cityNames: tripData.cities.map((c) => c.name),
-        accessToken,
         signal: controller.signal
       });
       if (!mountedRef.current) return;
@@ -529,7 +527,6 @@ export function TripAssistantModal({
         message: cleanText,
         history,
         context,
-        accessToken,
         signal: controller.signal
       });
 
@@ -1211,38 +1208,46 @@ export function TripAssistantModal({
                           <span className="text-[10px] font-semibold text-slate-400 mr-0.5">
                             Sources:
                           </span>
-                          {msg.verification.sources.map((src) => (
-                            <a
-                              key={src.uri}
-                              href={src.uri}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 max-w-[180px] px-2 py-0.5 rounded-full bg-slate-50 border border-slate-200 text-[10px] font-medium text-slate-700 hover:border-teal-400 hover:text-teal-800 transition"
-                              title={src.title}
-                            >
-                              <span className="truncate">{src.title}</span>
-                              <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-70" />
-                            </a>
-                          ))}
+                          {msg.verification.sources.map((src) => {
+                            const safeHref = safeHttpUrl(src.uri);
+                            if (!safeHref) return null;
+                            return (
+                              <a
+                                key={safeHref}
+                                href={safeHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 max-w-[180px] px-2 py-0.5 rounded-full bg-slate-50 border border-slate-200 text-[10px] font-medium text-slate-700 hover:border-teal-400 hover:text-teal-800 transition"
+                                title={src.title}
+                              >
+                                <span className="truncate">{src.title}</span>
+                                <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-70" />
+                              </a>
+                            );
+                          })}
                         </div>
                       )}
 
                       {msg.verification.searchSuggestions &&
                         msg.verification.searchSuggestions.length > 0 && (
                           <div className="flex flex-wrap items-center gap-1">
-                            {msg.verification.searchSuggestions.map((chip) => (
-                              <a
-                                key={`${chip.label}-${chip.uri}`}
-                                href={chip.uri}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 max-w-[210px] px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[10px] font-medium text-slate-600 hover:border-sky-400 hover:text-sky-800 transition"
-                                title={`Search Google: ${chip.label}`}
-                              >
-                                <Search className="w-2.5 h-2.5 shrink-0 text-sky-600" />
-                                <span className="truncate">{chip.label}</span>
-                              </a>
-                            ))}
+                            {msg.verification.searchSuggestions.map((chip) => {
+                              const safeHref = safeHttpUrl(chip.uri);
+                              if (!safeHref) return null;
+                              return (
+                                <a
+                                  key={`${chip.label}-${safeHref}`}
+                                  href={safeHref}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 max-w-[210px] px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[10px] font-medium text-slate-600 hover:border-sky-400 hover:text-sky-800 transition"
+                                  title={`Search Google: ${chip.label}`}
+                                >
+                                  <Search className="w-2.5 h-2.5 shrink-0 text-sky-600" />
+                                  <span className="truncate">{chip.label}</span>
+                                </a>
+                              );
+                            })}
                           </div>
                         )}
                     </div>

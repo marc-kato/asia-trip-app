@@ -3,8 +3,28 @@ import {
   formatPasswordError,
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
-  validatePasswordChange
+  validatePasswordChange,
+  validatePasswordValue
 } from './passwordValidation';
+
+describe('validatePasswordValue', () => {
+  it('accepts valid passwords and rejects control characters, spaces, and bad lengths', () => {
+    expect(validatePasswordValue('good-pass-2027')).toBeNull();
+    expect(validatePasswordValue('line1\nline2')).toBe(
+      'Password cannot contain control characters or line breaks.'
+    );
+    expect(validatePasswordValue('null\0charpass')).toBe(
+      'Password cannot contain control characters or line breaks.'
+    );
+    expect(validatePasswordValue(' leading123')).toBe('Password cannot start or end with spaces.');
+    expect(validatePasswordValue('short')).toBe(
+      `Password must be between ${MIN_PASSWORD_LENGTH} and ${MAX_PASSWORD_LENGTH} characters.`
+    );
+    expect(validatePasswordValue('x'.repeat(MAX_PASSWORD_LENGTH + 1))).toBe(
+      `Password must be between ${MIN_PASSWORD_LENGTH} and ${MAX_PASSWORD_LENGTH} characters.`
+    );
+  });
+});
 
 describe('validatePasswordChange', () => {
   it('accepts a valid password change', () => {

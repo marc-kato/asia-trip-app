@@ -55,6 +55,12 @@ const MAX_CACHE_ENTRIES = 100;
 // If the Edge Function isn't deployed or secret isn't set yet, skip retrying it briefly
 let googleSkipUntil = 0;
 
+export function clearPlaceSearchCache(): void {
+  searchCache.clear();
+  resolvedPlaceIdCache.clear();
+  googleSkipUntil = 0;
+}
+
 function getCacheKey(query: string, city: City | null): string {
   return `${city?.id ?? 'any'}::${query.trim().toLowerCase()}`;
 }
