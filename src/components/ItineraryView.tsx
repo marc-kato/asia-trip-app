@@ -61,8 +61,6 @@ interface ItineraryViewProps {
   onReorderItems: (updates: Array<{ id: number; sort_order: number }>) => Promise<void>;
 }
 
-type ViewMode = 'mine' | 'individual' | 'everyone';
-
 function formatDateHeading(isoDate: string): string {
   const parts = isoDate.split('-').map(Number);
   if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDate;
@@ -104,7 +102,6 @@ export function ItineraryView({
   onMoveLocation,
   onReorderItems
 }: ItineraryViewProps) {
-  const [viewMode, setViewMode] = useState<ViewMode>('mine');
   const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
   const [includeGroupForPerson, setIncludeGroupForPerson] = useState<boolean>(true);
   const [statusFilter, setStatusFilter] = useState<'all' | 'anytime' | ItemStatus>('all');
@@ -148,11 +145,7 @@ export function ItineraryView({
       return matchesTraveler(item, selectedPerson.id);
     }
 
-    if (viewMode === 'everyone') return true;
-    if (viewMode === 'individual') {
-      return item.scope === 'individual';
-    }
-    // 'mine': All group plans + plans assigned to current traveler
+    // 'Me': All group plans + plans assigned to current traveler
     return item.scope === 'all' || matchesTraveler(item, currentTravelerId);
   }
 
@@ -172,20 +165,20 @@ export function ItineraryView({
     lastHandledNonceRef.current = focusedPlanRequest.nonce;
 
     // Widen filters if the target plan would otherwise be hidden
-    if (selectedPersonId !== null) {
-      setSelectedPersonId(null);
-    }
     if (statusFilter === 'anytime') {
       if (targetItem.item_date !== null) setStatusFilter('all');
     } else if (statusFilter !== 'all' && targetItem.status !== statusFilter) {
       setStatusFilter('all');
     }
-    if (targetItem.scope === 'individual') {
-      if (!matchesTraveler(targetItem, currentTravelerId)) {
-        setViewMode('everyone');
-      }
-    } else if (viewMode === 'individual') {
-      setViewMode('mine');
+    if (targetItem.scope === 'individual' && !matchesTraveler(targetItem, currentTravelerId)) {
+      const targetTravelerId =
+        targetItem.traveler_ids.find((id) => travelerById.has(id)) ??
+        (targetItem.created_by !== null && travelerById.has(targetItem.created_by)
+          ? targetItem.created_by
+          : null);
+      setSelectedPersonId(targetTravelerId);
+    } else if (selectedPersonId !== null) {
+      setSelectedPersonId(null);
     }
 
     setPendingScrollPlanId(targetItem.id);
@@ -389,51 +382,20 @@ export function ItineraryView({
         </div>
       )}
 
-      {/* View Mode Pills + Traveler Picker Button */}
+      {/* Me Pill + Traveler Picker Button */}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 text-xs font-medium">
             <button
               type="button"
-              onClick={() => {
-                setViewMode('mine');
-                setSelectedPersonId(null);
-              }}
-              className={`px-2.5 py-1.5 rounded-lg transition ${
-                viewMode === 'mine' && selectedPerson === null
+              onClick={() => setSelectedPersonId(null)}
+              className={`px-3 py-1.5 rounded-lg transition ${
+                selectedPerson === null
                   ? 'bg-white text-teal-800 shadow-xs'
                   : 'text-slate-600'
               }`}
             >
-              My Schedule
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setViewMode('individual');
-                setSelectedPersonId(null);
-              }}
-              className={`px-2.5 py-1.5 rounded-lg transition ${
-                viewMode === 'individual' && selectedPerson === null
-                  ? 'bg-white text-teal-800 shadow-xs'
-                  : 'text-slate-600'
-              }`}
-            >
-              Individual
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setViewMode('everyone');
-                setSelectedPersonId(null);
-              }}
-              className={`px-2.5 py-1.5 rounded-lg transition ${
-                viewMode === 'everyone' && selectedPerson === null
-                  ? 'bg-white text-teal-800 shadow-xs'
-                  : 'text-slate-600'
-              }`}
-            >
-              Everyone
+              Me
             </button>
           </div>
 
@@ -543,15 +505,12 @@ export function ItineraryView({
           <p className="text-sm font-semibold text-slate-700">
             {selectedPerson
               ? `No plans in ${city.name} for ${selectedPerson.display_name}`
-              : viewMode === 'individual'
-                ? `No individual plans in ${city.name} yet`
-                : 'No plans match this filter'}
+              : 'No plans match this filter'}
           </p>
-          {(viewMode !== 'mine' || selectedPerson !== null || statusFilter !== 'all') && (
+          {(selectedPerson !== null || statusFilter !== 'all') && (
             <button
               type="button"
               onClick={() => {
-                setViewMode('mine');
                 setSelectedPersonId(null);
                 setStatusFilter('all');
               }}
