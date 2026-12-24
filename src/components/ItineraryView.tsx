@@ -122,6 +122,7 @@ export function ItineraryView({
 
   const travelerById = new Map(travelers.map((t) => [t.id, t]));
   const cityById = new Map(cities.map((c) => [c.id, c]));
+  const currentTraveler = travelerById.get(currentTravelerId) ?? null;
   const selectedPerson = selectedPersonId !== null ? travelerById.get(selectedPersonId) ?? null : null;
 
   function matchesTraveler(item: ItineraryItem, travelerId: number): boolean {
@@ -395,7 +396,7 @@ export function ItineraryView({
                   : 'text-slate-600'
               }`}
             >
-              Me
+              Me{currentTraveler ? ` (${currentTraveler.display_name})` : ''}
             </button>
           </div>
 

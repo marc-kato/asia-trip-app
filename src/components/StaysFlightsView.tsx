@@ -985,7 +985,7 @@ export function StaysFlightsView({
           ))}
         </div>
 
-        {/* Scope Toggle: Mine | Everyone + Pill-Based Traveler Picker */}
+        {/* Scope Toggle: Me | Everyone + Pill-Based Traveler Picker */}
         <div className="space-y-2 pt-2 border-t border-slate-200/70">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 text-xs font-semibold">
@@ -1001,7 +1001,7 @@ export function StaysFlightsView({
                     : 'text-slate-600'
                 }`}
               >
-                Mine{currentTraveler ? ` (${currentTraveler.display_name})` : ''}
+                Me{currentTraveler ? ` (${currentTraveler.display_name})` : ''}
               </button>
               <button
                 type="button"
