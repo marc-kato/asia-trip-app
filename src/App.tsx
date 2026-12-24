@@ -68,6 +68,7 @@ import type { City, DocItem, Flight, ItineraryItem, Stay, TransitMode, TravelDay
 import { AuthGate } from './components/AuthGate';
 import { ItineraryView } from './components/ItineraryView';
 import type { StaysSectionTab } from './components/StaysFlightsView';
+import type { DocsSectionTab } from './components/DocsView';
 import type { OpenTravelDayRequest } from './components/TripOverviewView';
 import { UpdateBanner } from './components/UpdateBanner';
 import { useAppUpdate } from './lib/useAppUpdate';
@@ -172,6 +173,10 @@ export default function App() {
   } | null>(null);
   const [staysSectionRequest, setStaysSectionRequest] = useState<{
     section: StaysSectionTab;
+    nonce: number;
+  } | null>(null);
+  const [docsSectionRequest, setDocsSectionRequest] = useState<{
+    section: DocsSectionTab;
     nonce: number;
   } | null>(null);
 
@@ -935,6 +940,13 @@ export default function App() {
     }
 
     if (result.kind === 'doc') {
+      const section: DocsSectionTab =
+        result.doc?.kind === 'shopping'
+          ? 'shopping'
+          : result.doc?.kind === 'ticket'
+            ? 'tickets'
+            : 'visa';
+      setDocsSectionRequest({ section, nonce: Date.now() });
       setActiveTab('docs');
       return;
     }
@@ -1039,7 +1051,11 @@ export default function App() {
           >
             <button
               type="button"
-              onClick={() => setActiveTab('docs')}
+              onClick={() => {
+                const section: DocsSectionTab = topReminder.doc.kind === 'ticket' ? 'tickets' : 'visa';
+                setDocsSectionRequest({ section, nonce: Date.now() });
+                setActiveTab('docs');
+              }}
               className="flex items-center gap-2 min-w-0 flex-1 text-left"
             >
               <span
@@ -1492,6 +1508,7 @@ export default function App() {
               travelers={tripData.travelers}
               currentTraveler={currentTraveler}
               todayIso={todayIso}
+              sectionRequest={docsSectionRequest}
               onNotify={showSuccessNotice}
               onToggleDoc={handleToggleDoc}
               onSaveTicket={handleSaveTicket}
