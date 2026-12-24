@@ -434,34 +434,45 @@ export function AssistantActionEditor({
         </div>
       </div>
 
-      {/* Live city/date/pin mismatch warnings */}
+      {/* Live closed-venue / city / date / pin warnings */}
       {!isTravelDay && liveCityWarnings.length > 0 && (
         <div className="space-y-1.5">
-          {liveCityWarnings.map((warning) => (
-            <div
-              key={warning.id}
-              className="rounded-xl bg-amber-50 border border-amber-200 px-2.5 py-2 text-[11px] text-amber-900 space-y-1.5"
-            >
-              <div className="flex items-start gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
-                <span className="leading-snug">{warning.message}</span>
-              </div>
-              {warning.suggestions.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pl-5">
-                  {warning.suggestions.map((suggestion) => (
-                    <button
-                      key={suggestion.label}
-                      type="button"
-                      onClick={() => handleWarningSuggestion(suggestion)}
-                      className="px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-[10px] font-semibold text-amber-900 hover:bg-amber-100 transition"
-                    >
-                      {suggestion.label}
-                    </button>
-                  ))}
+          {liveCityWarnings.map((warning) => {
+            const isError = warning.severity === 'error';
+            return (
+              <div
+                key={warning.id}
+                className={`rounded-xl border px-2.5 py-2 text-[11px] space-y-1.5 ${
+                  isError
+                    ? 'bg-red-50 border-red-200 text-red-900'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}
+              >
+                <div className="flex items-start gap-1.5">
+                  <AlertTriangle
+                    className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                      isError ? 'text-red-600' : 'text-amber-600'
+                    }`}
+                  />
+                  <span className="leading-snug">{warning.message}</span>
                 </div>
-              )}
-            </div>
-          ))}
+                {warning.suggestions.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pl-5">
+                    {warning.suggestions.map((suggestion) => (
+                      <button
+                        key={suggestion.label}
+                        type="button"
+                        onClick={() => handleWarningSuggestion(suggestion)}
+                        className="px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-[10px] font-semibold text-amber-900 hover:bg-amber-100 transition"
+                      >
+                        {suggestion.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 

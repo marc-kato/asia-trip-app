@@ -6,15 +6,21 @@
 //   GEMINI_API_KEY = Google AI Studio Gemini API key
 //
 // Optional secrets:
-//   GEMINI_MODEL          = Gemini model ID (defaults to "gemini-3.5-flash-lite")
-//   GEMINI_THINKING_LEVEL = "LOW" | "MEDIUM" | "HIGH" (defaults to "LOW" for snappy chat)
-//   ALLOWED_ORIGINS       = comma-separated list of allowed web origins
-//                           (e.g. "https://asia-trip-app.your-domain.workers.dev,http://localhost:5173")
+//   GOOGLE_PLACES_API_KEY          = Google Places API (New) key (already shared with place-search)
+//                                    Enables live server-side `search_places` venue verification so
+//                                    closed places are detected/excluded before recommending.
+//   GEMINI_GOOGLE_SEARCH_GROUNDING = "true" | "false" (defaults to "true"; automatically falls back
+//                                    to function-only mode if the API key is on Free Tier or lacks
+//                                    grounding access/quota)
+//   GEMINI_MODEL                   = Gemini model ID (defaults to "gemini-3.5-flash-lite")
+//   GEMINI_THINKING_LEVEL          = "LOW" | "MEDIUM" | "HIGH" (defaults to "LOW" for snappy chat)
+//   ALLOWED_ORIGINS                = comma-separated list of allowed web origins
+//                                    (e.g. "https://asia-trip-app.your-domain.workers.dev,http://localhost:5173")
 //
 // Security & Cost Controls:
 // 1. Verifies the caller's JWT via Supabase Auth (`getUser`), checks `email_confirmed_at`,
 //    and confirms the caller belongs to public.travelers (using the DB role, never client input).
-// 2. Keeps GEMINI_API_KEY strictly server-side (never exposed in client JS).
+// 2. Keeps GEMINI_API_KEY and GOOGLE_PLACES_API_KEY strictly server-side (never exposed in client JS).
 // 3. Enforces per-traveler sliding-window rate limits and payload/audio size caps.
 // 4. Exposes only role-appropriate function declarations and validates every returned tool call.
 
@@ -29,8 +35,28 @@ const FALLBACK_GEMINI_MODELS = [
   'gemini-3.8-flash'
 ];
 const VALID_THINKING_LEVELS = new Set(['LOW', 'MEDIUM', 'HIGH']);
-const GEMINI_ATTEMPT_TIMEOUT_MS = 12_000;
-const GEMINI_TOTAL_BUDGET_MS = 26_000;
+const GEMINI_ATTEMPT_TIMEOUT_MS = 15_000;
+const GEMINI_TOTAL_BUDGET_MS = 38_000;
+const PLACES_FETCH_TIMEOUT_MS = 6_000;
+const MAX_SERVER_TOOL_ROUNDS = 2;
+const MAX_PLACES_CALLS_PER_ROUND = 3;
+const GROUNDING_COOLDOWN_MS = 10 * 60 * 1000;
+
+let googleSearchDisabledUntilMs = 0;
+
+const GOOGLE_PLACES_SEARCH_FIELD_MASK = [
+  'places.id',
+  'places.displayName',
+  'places.formattedAddress',
+  'places.location',
+  'places.primaryType',
+  'places.businessStatus',
+  'places.rating',
+  'places.userRatingCount',
+  'places.priceLevel',
+  'places.googleMapsUri',
+  'places.websiteUri'
+].join(',');
 
 const MAX_MESSAGE_CHARS = 2000;
 const MAX_HISTORY_TURNS = 12;
@@ -73,11 +99,52 @@ interface AssistantAction {
   args: Record<string, unknown>;
 }
 
+interface GroundingSource {
+  title: string;
+  uri: string;
+}
+
+interface SearchSuggestionLink {
+  label: string;
+  uri: string;
+}
+
+interface AssistantVerificationMeta {
+  usedPlacesSearch: boolean;
+  usedGoogleSearch: boolean;
+  googleSearchFallback?: boolean;
+  sources?: GroundingSource[];
+  searchSuggestions?: SearchSuggestionLink[];
+}
+
 interface GeminiPart {
   text?: string;
   thought?: boolean;
+  thoughtSignature?: string;
   inlineData?: { mimeType: string; data: string };
-  functionCall?: { name?: string; args?: Record<string, unknown> };
+  functionCall?: { id?: string; name?: string; args?: Record<string, unknown> };
+  functionResponse?: { id?: string; name: string; response: Record<string, unknown> };
+  [key: string]: unknown;
+}
+
+interface GeminiContent {
+  role: 'user' | 'model';
+  parts: GeminiPart[];
+}
+
+interface GeminiGroundingChunk {
+  web?: { uri?: string; title?: string; domain?: string };
+}
+
+interface GeminiSearchEntryPoint {
+  renderedContent?: string;
+  sdkBlob?: string;
+}
+
+interface GeminiGroundingMetadata {
+  webSearchQueries?: string[];
+  groundingChunks?: GeminiGroundingChunk[];
+  searchEntryPoint?: GeminiSearchEntryPoint;
 }
 
 interface GeminiUsageMetadata {
@@ -90,8 +157,9 @@ interface GeminiUsageMetadata {
 
 interface GeminiResponse {
   candidates?: Array<{
-    content?: { parts?: GeminiPart[] };
+    content?: { role?: string; parts?: GeminiPart[] };
     finishReason?: string;
+    groundingMetadata?: GeminiGroundingMetadata;
   }>;
   usageMetadata?: GeminiUsageMetadata;
   error?: { message?: string; status?: string; code?: number };
@@ -257,8 +325,344 @@ function cleanSafeUrl(val: unknown): string | undefined {
   return undefined;
 }
 
-function buildFunctionDeclarations(canEditShared: boolean) {
+interface CityCoordHint {
+  name: string;
+  lat: number;
+  lng: number;
+}
+
+function extractCityCoordHints(context: unknown): Map<string, CityCoordHint> {
+  const map = new Map<string, CityCoordHint>();
+  if (!context || typeof context !== 'object') return map;
+  const cities = (context as { cities?: unknown }).cities;
+  if (!Array.isArray(cities)) return map;
+  for (const c of cities) {
+    if (!c || typeof c !== 'object') continue;
+    const obj = c as Record<string, unknown>;
+    const name = cleanOptionalString(obj.name, 100);
+    const lat = typeof obj.lat === 'number' && Number.isFinite(obj.lat) ? obj.lat : null;
+    const lng = typeof obj.lng === 'number' && Number.isFinite(obj.lng) ? obj.lng : null;
+    if (name && lat !== null && lng !== null && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+      map.set(name.toLowerCase(), { name, lat, lng });
+    }
+  }
+  return map;
+}
+
+function formatGooglePriceLevel(priceLevel?: string): string | undefined {
+  switch (priceLevel) {
+    case 'PRICE_LEVEL_FREE':
+      return 'Free';
+    case 'PRICE_LEVEL_INEXPENSIVE':
+      return '$';
+    case 'PRICE_LEVEL_MODERATE':
+      return '$$';
+    case 'PRICE_LEVEL_EXPENSIVE':
+      return '$$$';
+    case 'PRICE_LEVEL_VERY_EXPENSIVE':
+      return '$$$$';
+    default:
+      return undefined;
+  }
+}
+
+interface RawGooglePlaceSearchItem {
+  id?: string;
+  displayName?: { text?: string };
+  formattedAddress?: string;
+  location?: { latitude?: number; longitude?: number };
+  primaryType?: string;
+  businessStatus?: string;
+  rating?: number;
+  userRatingCount?: number;
+  priceLevel?: string;
+  googleMapsUri?: string;
+  websiteUri?: string;
+}
+
+async function executeGooglePlacesSearch(
+  googlePlacesApiKey: string,
+  rawArgs: Record<string, unknown>,
+  cityCoords: Map<string, CityCoordHint>
+): Promise<Record<string, unknown>> {
+  const rawQuery = cleanOptionalString(rawArgs.query, 160);
+  if (!rawQuery) {
+    return { ok: false, error: 'Missing query parameter.' };
+  }
+
+  const cityName = cleanOptionalString(rawArgs.city_name, 80);
+  const includeClosed = rawArgs.include_closed === true;
+
+  const textQuery =
+    cityName && !rawQuery.toLowerCase().includes(cityName.toLowerCase())
+      ? `${rawQuery} ${cityName}`
+      : rawQuery;
+
+  let biasHint: CityCoordHint | undefined;
+  if (cityName) {
+    const lowerCity = cityName.toLowerCase();
+    biasHint = cityCoords.get(lowerCity);
+    if (!biasHint) {
+      for (const [k, v] of cityCoords.entries()) {
+        if (k.includes(lowerCity) || lowerCity.includes(k)) {
+          biasHint = v;
+          break;
+        }
+      }
+    }
+  } else {
+    const lowerQuery = rawQuery.toLowerCase();
+    for (const [k, v] of cityCoords.entries()) {
+      if (lowerQuery.includes(k)) {
+        biasHint = v;
+        break;
+      }
+    }
+  }
+
+  const requestBody: Record<string, unknown> = {
+    textQuery,
+    languageCode: 'en',
+    pageSize: 10
+  };
+  if (biasHint) {
+    requestBody.locationBias = {
+      circle: {
+        center: { latitude: biasHint.lat, longitude: biasHint.lng },
+        radius: 25000.0
+      }
+    };
+  }
+
+  try {
+    const res = await fetch('https://places.googleapis.com/v1/places:searchText', {
+      method: 'POST',
+      signal: AbortSignal.timeout(PLACES_FETCH_TIMEOUT_MS),
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': googlePlacesApiKey,
+        'X-Goog-FieldMask': GOOGLE_PLACES_SEARCH_FIELD_MASK
+      },
+      body: JSON.stringify(requestBody)
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      console.warn('trip-assistant: Google Places search_places failed', {
+        status: res.status,
+        error: errText.slice(0, 160)
+      });
+      return {
+        ok: false,
+        query: textQuery,
+        error: `Google Places lookup temporarily unavailable (HTTP ${res.status}).`
+      };
+    }
+
+    const json = (await res.json()) as { places?: RawGooglePlaceSearchItem[] };
+    const places = Array.isArray(json.places) ? json.places : [];
+
+    const openPlaces: Array<Record<string, unknown>> = [];
+    const closedPlaces: Array<Record<string, unknown>> = [];
+
+    for (const p of places) {
+      const name = p.displayName?.text?.trim();
+      if (!name) continue;
+      const status = typeof p.businessStatus === 'string' ? p.businessStatus : 'UNKNOWN';
+      const entry: Record<string, unknown> = {
+        name,
+        businessStatus: status,
+        ...(p.formattedAddress ? { address: p.formattedAddress.trim() } : {}),
+        ...(typeof p.rating === 'number' && Number.isFinite(p.rating)
+          ? { rating: Number(p.rating.toFixed(1)) }
+          : {}),
+        ...(typeof p.userRatingCount === 'number' && Number.isFinite(p.userRatingCount)
+          ? { reviewCount: p.userRatingCount }
+          : {}),
+        ...(formatGooglePriceLevel(p.priceLevel)
+          ? { priceLevel: formatGooglePriceLevel(p.priceLevel) }
+          : {}),
+        ...(p.primaryType ? { type: p.primaryType.replace(/_/g, ' ') } : {}),
+        ...(cleanSafeUrl(p.googleMapsUri) ? { googleMapsUri: cleanSafeUrl(p.googleMapsUri) } : {})
+      };
+
+      if (status === 'CLOSED_PERMANENTLY' || status === 'CLOSED_TEMPORARILY') {
+        closedPlaces.push(entry);
+      } else {
+        openPlaces.push(entry);
+      }
+    }
+
+    if (includeClosed) {
+      return {
+        ok: true,
+        query: textQuery,
+        openPlaces: openPlaces.slice(0, 8),
+        closedPlaces: closedPlaces.slice(0, 6),
+        guidance:
+          'Check businessStatus carefully. Never recommend any place in closedPlaces as open; if the user asked about one of them, clearly state that it is marked closed on Google Maps.'
+      };
+    }
+
+    return {
+      ok: true,
+      query: textQuery,
+      openPlaces: openPlaces.slice(0, 8),
+      ...(closedPlaces.length > 0
+        ? {
+            excludedClosedPlaces: closedPlaces.slice(0, 6).map((p) => ({
+              name: p.name,
+              businessStatus: p.businessStatus
+            }))
+          }
+        : {}),
+      guidance:
+        'Recommend ONLY venues from openPlaces using their exact name. Do NOT recommend anything in excludedClosedPlaces.'
+    };
+  } catch (err) {
+    console.warn('trip-assistant: Google Places search_places exception', err);
+    return {
+      ok: false,
+      query: textQuery,
+      error: 'Google Places lookup timed out or failed.'
+    };
+  }
+}
+
+function decodeHtmlEntities(raw: string): string {
+  return raw
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d+);/g, (_, num) => {
+      const code = Number(num);
+      return Number.isFinite(code) && code > 0 && code < 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .trim();
+}
+
+function extractGroundingInto(
+  meta: GeminiGroundingMetadata | undefined,
+  sourcesOut: GroundingSource[],
+  seenSourceUris: Set<string>,
+  suggestionsOut: SearchSuggestionLink[],
+  seenSuggestionKeys: Set<string>
+): boolean {
+  if (!meta) return false;
+  let foundAny = false;
+
+  if (Array.isArray(meta.groundingChunks)) {
+    for (const chunk of meta.groundingChunks) {
+      const uri = cleanSafeUrl(chunk?.web?.uri);
+      if (!uri || seenSourceUris.has(uri)) continue;
+      foundAny = true;
+      seenSourceUris.add(uri);
+      let title = cleanOptionalString(chunk?.web?.title ?? chunk?.web?.domain, 90);
+      if (!title) {
+        try {
+          title = new URL(uri).hostname.replace(/^www\./, '');
+        } catch {
+          title = 'Source';
+        }
+      }
+      if (sourcesOut.length < 6) {
+        sourcesOut.push({ title, uri });
+      }
+    }
+  }
+
+  // Safely parse search suggestion links from searchEntryPoint (never forward raw HTML)
+  const renderedHtml = meta.searchEntryPoint?.renderedContent;
+  if (typeof renderedHtml === 'string' && renderedHtml.includes('<a')) {
+    const anchorRe = /<a\b[^>]*\bhref=(?:"([^"]+)"|'([^']+)')[^>]*>([\s\S]*?)<\/a>/gi;
+    let m: RegExpExecArray | null;
+    while ((m = anchorRe.exec(renderedHtml)) !== null) {
+      if (suggestionsOut.length >= 4) break;
+      const href = cleanSafeUrl(decodeHtmlEntities(m[1] || m[2] || ''));
+      const label = decodeHtmlEntities((m[3] || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')).slice(0, 80);
+      if (!href || !label) continue;
+      const key = label.toLowerCase();
+      if (seenSuggestionKeys.has(key)) continue;
+      seenSuggestionKeys.add(key);
+      suggestionsOut.push({ label, uri: href });
+      foundAny = true;
+    }
+  }
+
+  // Fallback to webSearchQueries -> standard Google Search links if no entry-point chips parsed
+  if (Array.isArray(meta.webSearchQueries) && meta.webSearchQueries.length > 0) {
+    foundAny = true;
+    if (suggestionsOut.length === 0) {
+      for (const q of meta.webSearchQueries) {
+        if (suggestionsOut.length >= 4) break;
+        const cleanQ = cleanOptionalString(q, 80);
+        if (!cleanQ) continue;
+        const key = cleanQ.toLowerCase();
+        if (seenSuggestionKeys.has(key)) continue;
+        seenSuggestionKeys.add(key);
+        suggestionsOut.push({
+          label: cleanQ,
+          uri: `https://www.google.com/search?q=${encodeURIComponent(cleanQ)}`
+        });
+      }
+    }
+  }
+
+  return foundAny;
+}
+
+function isGoogleSearchConfigEnabled(): boolean {
+  const raw = (Deno.env.get('GEMINI_GOOGLE_SEARCH_GROUNDING') ?? 'true').trim().toLowerCase();
+  return raw !== 'false' && raw !== '0' && raw !== 'off' && raw !== 'no';
+}
+
+function supportsGoogleSearchToolCombo(modelName: string): boolean {
+  return /^gemini-(?:[34]|helium|neon|carbon|hydrogen|argon)/i.test(modelName);
+}
+
+function isLikelyGroundingPlanOrFeatureError(status: number, errMsg: string): boolean {
+  if (status === 400 || status === 402 || status === 403) return true;
+  if (status === 429) {
+    return /search|ground|free\s*tier|quota|limit|billing|plan/i.test(errMsg);
+  }
+  return false;
+}
+
+function buildFunctionDeclarations(canEditShared: boolean, hasPlacesSearch: boolean) {
   const declarations: Array<Record<string, unknown>> = [
+    ...(hasPlacesSearch
+      ? [
+          {
+            name: 'search_places',
+            description:
+              'Search live Google Maps / Places data for venues (bars, restaurants, cafes, landmarks, shops) to verify they are currently OPERATIONAL (not closed), and get live ratings, price levels, and exact venue names. Always call this before recommending places or when checking if a specific venue is open.',
+            parameters: {
+              type: 'object',
+              properties: {
+                query: {
+                  type: 'string',
+                  description:
+                    'Place search query (e.g. "cocktail bars", "whisky bar", "Macallan Whisky Bar", "best dim sum").'
+                },
+                city_name: {
+                  type: 'string',
+                  description:
+                    'City name to focus the search around (e.g. "Macau", "Hong Kong", "Bangkok", "Luang Prabang").'
+                },
+                include_closed: {
+                  type: 'boolean',
+                  description:
+                    'Set true ONLY when verifying a specific venue name the user asked about so closed matches are reported. Leave false (default) when searching for open recommendations.'
+                }
+              },
+              required: ['query']
+            }
+          }
+        ]
+      : []),
     {
       name: 'toggle_rsvp',
       description:
@@ -635,9 +1039,26 @@ function buildFunctionDeclarations(canEditShared: boolean) {
 
 function buildSystemInstruction(
   caller: { id: number; display_name: string; role: TravelerRole },
-  contextJson: string
+  contextJson: string,
+  options: { hasPlacesSearch: boolean; hasGoogleSearch: boolean }
 ): string {
   const canEdit = caller.role === 'admin' || caller.role === 'editor';
+  const verificationGuidelines: string[] = [];
+
+  if (options.hasPlacesSearch) {
+    verificationGuidelines.push(
+      '- Live venue verification (`search_places`): Whenever the user asks for venue recommendations (bars, restaurants, cafes, clubs, shops, landmarks) OR asks about a specific place, call `search_places` FIRST to check live Google Maps status, ratings, and exact names. Use `include_closed: true` only when checking a specific venue the user named; otherwise leave `include_closed` false so closed spots are filtered out.',
+      '- NEVER recommend a venue marked `CLOSED_PERMANENTLY` or `CLOSED_TEMPORARILY` as an open option. If the user asks about a specific venue that turns out to be closed, tell them clearly it is marked closed on Google Maps and suggest verified open alternatives from `search_places`.',
+      '- When proposing `add_plan` or `update_plan` after calling `search_places`, use the exact venue `name` returned by `search_places` so the map pin matches cleanly. Do not call `add_plan` and `search_places` in the same turn — verify with `search_places` first.'
+    );
+  }
+
+  if (options.hasGoogleSearch) {
+    verificationGuidelines.push(
+      '- Live web search (Google Search): Use live search for up-to-date travel info (ferries, trains, visa/entry rules, holidays, weather, dress codes, recent openings/closures, or curated food/bar guides). When recommending specific bars or restaurants found via web search, cross-check them with `search_places` if available so you never suggest a closed venue.'
+    );
+  }
+
   return [
     'You are the built-in AI Trip Assistant for the Asia 2027 group travel app.',
     `Current signed-in traveler: ${caller.display_name} (traveler_id=${caller.id}, role=${caller.role}).`,
@@ -647,7 +1068,8 @@ function buildSystemInstruction(
     '',
     'Guidelines:',
     '- Answer concisely and clearly for a mobile phone screen. Use short bullet points when listing multiple plans, flights, or checklist items.',
-    '- Ground all answers in the Trip Data JSON below. Never fabricate flights, confirmation details, or integer IDs.',
+    '- Ground all trip-specific answers in the Trip Data JSON below. Never fabricate flights, confirmation details, or integer IDs.',
+    ...verificationGuidelines,
     '- When the user asks to perform an action (add/update/delete a plan, RSVP, mark a visa/ticket/shopping item done, add a packing item, check in, or open a tab/city), call the appropriate function tool(s) using exact IDs from the Trip Data JSON.',
     '- A single itinerary plan can hold MULTIPLE locations (each with its own map pin and optional short note). When a new plan mentions venues/landmarks, pass them in `locations` (or `location_name` for a single venue) using clean searchable place names so Google Places can pin each one.',
     '- When the user asks to add one or more places/stops to an EXISTING plan (for example "add Uniqlo, Tian Tan Giant Buddha (260 steps), and Wong Tai Sin Temple to Other Things to Explore"), make ONE `update_plan` call with `add_locations` containing ALL requested places. Put parenthetical details like "260 steps" in each location\'s `note` field and keep `name` clean for map search. Do NOT use `location_name` to append locations, and do NOT split into separate calls.',
@@ -1302,237 +1724,259 @@ Deno.serve(async (req) => {
     const rawThinking = (Deno.env.get('GEMINI_THINKING_LEVEL') ?? 'LOW').trim().toUpperCase();
     const thinkingLevel = VALID_THINKING_LEVELS.has(rawThinking) ? rawThinking : 'LOW';
     const candidateModels = Array.from(new Set([geminiModel, ...FALLBACK_GEMINI_MODELS]));
+    const googlePlacesApiKey = (Deno.env.get('GOOGLE_PLACES_API_KEY') ?? '').trim();
+    const hasPlacesSearch = !isTranscribeMode && Boolean(googlePlacesApiKey);
+    const cityCoords = !isTranscribeMode ? extractCityCoordHints(body.context) : new Map<string, CityCoordHint>();
+    const googleSearchAllowedNow =
+      !isTranscribeMode && isGoogleSearchConfigEnabled() && Date.now() >= googleSearchDisabledUntilMs;
 
-    let basePayload: Record<string, unknown>;
+    const startedAt = Date.now();
 
+    const callGeminiTurn = async (params: {
+      systemInstructionText: string;
+      contents: GeminiContent[];
+      models: string[];
+      functionDeclarations?: Array<Record<string, unknown>>;
+      allowGoogleSearch: boolean;
+      maxOutputTokens: number;
+      turnThinkingLevel: string;
+    }): Promise<
+      | {
+          ok: true;
+          json: GeminiResponse;
+          model: string;
+          usedGoogleSearchTool: boolean;
+          fellBackFromGoogleSearch: boolean;
+        }
+      | {
+          ok: false;
+          status: number;
+          errMsg: string;
+          timedOut: boolean;
+        }
+    > => {
+      let lastStatus = 503;
+      let lastErrMsg = '';
+      let lastTimedOut = false;
+
+      for (const modelName of params.models) {
+        const elapsed = Date.now() - startedAt;
+        const remainingBudget = GEMINI_TOTAL_BUDGET_MS - elapsed;
+        if (remainingBudget < 2_500) break;
+
+        const generationConfig: Record<string, unknown> = {
+          maxOutputTokens: params.maxOutputTokens
+        };
+        if (/^gemini-[34]/i.test(modelName)) {
+          generationConfig.thinkingConfig = { thinkingLevel: params.turnThinkingLevel };
+        }
+
+        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+          modelName
+        )}:generateContent`;
+
+        const trySearchFirst =
+          params.allowGoogleSearch && supportsGoogleSearchToolCombo(modelName);
+        const searchModes = trySearchFirst ? [true, false] : [false];
+        let fellBackFromGoogleSearch = false;
+        let fatalModelError = false;
+
+        for (const withGoogleSearch of searchModes) {
+          const innerElapsed = Date.now() - startedAt;
+          const innerRemaining = GEMINI_TOTAL_BUDGET_MS - innerElapsed;
+          if (innerRemaining < 2_000) break;
+
+          const attemptTimeout = Math.min(GEMINI_ATTEMPT_TIMEOUT_MS, innerRemaining);
+          const payload: Record<string, unknown> = {
+            systemInstruction: { parts: [{ text: params.systemInstructionText }] },
+            contents: params.contents,
+            generationConfig
+          };
+
+          if (params.functionDeclarations && params.functionDeclarations.length > 0) {
+            if (withGoogleSearch) {
+              payload.tools = [
+                { googleSearch: {} },
+                { functionDeclarations: params.functionDeclarations }
+              ];
+              payload.toolConfig = {
+                functionCallingConfig: {
+                  mode: 'VALIDATED'
+                }
+              };
+            } else {
+              payload.tools = [{ functionDeclarations: params.functionDeclarations }];
+              payload.toolConfig = {
+                functionCallingConfig: {
+                  mode: 'AUTO'
+                }
+              };
+            }
+          }
+
+          const geminiAbort = new AbortController();
+          const geminiTimeoutId = setTimeout(() => geminiAbort.abort(), attemptTimeout);
+
+          try {
+            const res = await fetch(geminiUrl, {
+              method: 'POST',
+              signal: geminiAbort.signal,
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': geminiApiKey
+              },
+              body: JSON.stringify(payload)
+            });
+            clearTimeout(geminiTimeoutId);
+
+            const parsed = (await res.json().catch(() => ({}))) as GeminiResponse;
+
+            if (res.ok) {
+              return {
+                ok: true,
+                json: parsed,
+                model: modelName,
+                usedGoogleSearchTool: withGoogleSearch,
+                fellBackFromGoogleSearch
+              };
+            }
+
+            const rawErrMsg = (parsed.error?.message ?? '').replace(/\s+/g, ' ').trim();
+            lastStatus = res.status;
+            lastErrMsg = rawErrMsg;
+            lastTimedOut = false;
+
+            if (withGoogleSearch) {
+              console.warn('trip-assistant: Google Search grounding attempt failed; falling back', {
+                model: modelName,
+                status: res.status,
+                error: rawErrMsg.slice(0, 160)
+              });
+              if (isLikelyGroundingPlanOrFeatureError(res.status, rawErrMsg)) {
+                googleSearchDisabledUntilMs = Date.now() + GROUNDING_COOLDOWN_MS;
+              }
+              fellBackFromGoogleSearch = true;
+              // Retry the same model immediately without Google Search grounding
+              continue;
+            }
+
+            console.warn('trip-assistant: Gemini model attempt failed', {
+              model: modelName,
+              status: res.status,
+              error: rawErrMsg.slice(0, 160)
+            });
+
+            // Immediately stop on auth, billing, or bad-request errors (fallback models won't fix these)
+            if (
+              res.status === 400 ||
+              res.status === 401 ||
+              res.status === 402 ||
+              res.status === 403
+            ) {
+              fatalModelError = true;
+              break;
+            }
+            // Retry next fallback model on 503 (overloaded), 504, 429 (quota/RPM), or 404 (model unavailable)
+            break;
+          } catch (fetchErr) {
+            clearTimeout(geminiTimeoutId);
+            const isTimeout =
+              (fetchErr instanceof DOMException && fetchErr.name === 'AbortError') ||
+              (fetchErr instanceof Error && fetchErr.name === 'AbortError');
+            lastStatus = isTimeout ? 504 : 502;
+            lastTimedOut = isTimeout;
+            lastErrMsg = isTimeout ? 'Request timed out' : 'Network error';
+            console.warn('trip-assistant: Gemini attempt exception', {
+              model: modelName,
+              withGoogleSearch,
+              isTimeout
+            });
+            if (withGoogleSearch) {
+              fellBackFromGoogleSearch = true;
+              continue;
+            }
+            break;
+          }
+        }
+
+        if (fatalModelError) break;
+      }
+
+      return {
+        ok: false,
+        status: lastStatus,
+        errMsg: lastErrMsg,
+        timedOut: lastTimedOut
+      };
+    };
+
+    const buildGeminiErrorResponse = (err: { status: number; errMsg: string; timedOut: boolean }) => {
+      const shortReason = err.errMsg ? ` (${err.errMsg.slice(0, 140)})` : '';
+      const userMessage =
+        err.status === 402
+          ? 'Gemini API billing balance or monthly spend cap was reached. Check your Google AI Studio Billing & Spend settings.'
+          : err.status === 429
+            ? 'Gemini rate limit reached across available models right now. Please wait a few seconds and try again.'
+            : err.status === 401 || err.status === 403
+              ? `Gemini API key was rejected${shortReason}. Check GEMINI_API_KEY in Supabase secrets.`
+              : err.status === 404
+                ? `Gemini model "${geminiModel}" was not found${shortReason}. Check GEMINI_MODEL in Supabase secrets.`
+                : err.status === 503
+                  ? 'Gemini is temporarily overloaded right now. Please try again in a few seconds.'
+                  : err.timedOut
+                    ? 'Gemini took too long to respond across fallback models. Please try again in a moment.'
+                    : `Gemini returned an error (HTTP ${err.status})${shortReason}.`;
+      return jsonResponse({ error: userMessage }, err.timedOut ? 504 : 502, origin);
+    };
+
+    // Transcribe-only mode (fast path, no tools or grounding)
     if (isTranscribeMode && audioPart) {
       const hintLine =
         cityNameHints.length > 0
           ? `Helpful trip place names for spelling accuracy (only if spoken): ${cityNameHints.join(', ')}.`
           : '';
-      basePayload = {
-        systemInstruction: {
-          parts: [
-            {
-              text: [
-                'You are a speech-to-text transcriber for a travel planner app.',
-                'Transcribe the spoken audio verbatim into plain text with natural capitalization and punctuation.',
-                'Output ONLY the exact spoken words — never answer the request, never add commentary, labels, or surrounding quotes.',
-                'If the audio contains no intelligible speech, output exactly [EMPTY].',
-                hintLine
-              ]
-                .filter(Boolean)
-                .join('\n')
-            }
-          ]
-        },
+      const transcribeSystem = [
+        'You are a speech-to-text transcriber for a travel planner app.',
+        'Transcribe the spoken audio verbatim into plain text with natural capitalization and punctuation.',
+        'Output ONLY the exact spoken words — never answer the request, never add commentary, labels, or surrounding quotes.',
+        'If the audio contains no intelligible speech, output exactly [EMPTY].',
+        hintLine
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const transcribeRes = await callGeminiTurn({
+        systemInstructionText: transcribeSystem,
         contents: [
           {
             role: 'user',
             parts: [audioPart, { text: 'Transcribe this audio verbatim.' }]
           }
-        ]
-      };
-    } else {
-      // 6. Build Gemini conversation turns (enforce alternating user/model turns)
-      const contents: Array<{ role: 'user' | 'model'; parts: GeminiPart[] }> = [];
-
-      if (Array.isArray(body.history)) {
-        const trimmedHistory = body.history.slice(-MAX_HISTORY_TURNS);
-        for (const turn of trimmedHistory) {
-          if (!turn || typeof turn !== 'object') continue;
-          const role = (turn as { role?: unknown }).role;
-          const text = cleanOptionalString((turn as { text?: unknown }).text, MAX_HISTORY_TEXT_CHARS);
-          if ((role === 'user' || role === 'model') && text) {
-            if (contents.length === 0 && role === 'model') continue;
-            const prev = contents[contents.length - 1];
-            if (prev && prev.role === role) {
-              prev.parts.push({ text });
-            } else {
-              contents.push({ role, parts: [{ text }] });
-            }
-          }
-        }
-        // Drop any trailing user turn from history before appending the new user turn
-        while (contents.length > 0 && contents[contents.length - 1].role === 'user') {
-          contents.pop();
-        }
-      }
-
-      const userParts: GeminiPart[] = [];
-      if (audioPart) {
-        userParts.push(audioPart);
-        userParts.push({
-          text:
-            messageText ||
-            'Listen to this voice request from the traveler and answer or call the appropriate trip tool(s).'
-        });
-      } else {
-        userParts.push({ text: messageText });
-      }
-      contents.push({ role: 'user', parts: userParts });
-
-      const canEditShared = traveler.role === 'admin' || traveler.role === 'editor';
-      const functionDeclarations = buildFunctionDeclarations(canEditShared);
-
-      basePayload = {
-        systemInstruction: {
-          parts: [{ text: buildSystemInstruction(traveler, contextJson) }]
-        },
-        contents,
-        tools: [{ functionDeclarations }],
-        toolConfig: {
-          functionCallingConfig: {
-            mode: 'AUTO'
-          }
-        }
-      };
-    }
-
-    const startedAt = Date.now();
-    let resolvedModel = geminiModel;
-    let geminiJson: GeminiResponse | null = null;
-    let lastStatus = 503;
-    let lastErrMsg = '';
-    let lastTimedOut = false;
-
-    for (const modelName of candidateModels) {
-      const elapsed = Date.now() - startedAt;
-      const remainingBudget = GEMINI_TOTAL_BUDGET_MS - elapsed;
-      if (remainingBudget < 2_500) break;
-
-      const attemptTimeout = Math.min(GEMINI_ATTEMPT_TIMEOUT_MS, remainingBudget);
-      const generationConfig: Record<string, unknown> = {
-        maxOutputTokens: isTranscribeMode ? 512 : 2048
-      };
-      if (/^gemini-[34]/i.test(modelName)) {
-        generationConfig.thinkingConfig = { thinkingLevel: isTranscribeMode ? 'LOW' : thinkingLevel };
-      }
-
-      const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        modelName
-      )}:generateContent`;
-
-      const geminiAbort = new AbortController();
-      const geminiTimeoutId = setTimeout(() => geminiAbort.abort(), attemptTimeout);
-
-      try {
-        const res = await fetch(geminiUrl, {
-          method: 'POST',
-          signal: geminiAbort.signal,
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': geminiApiKey
-          },
-          body: JSON.stringify({ ...basePayload, generationConfig })
-        });
-        clearTimeout(geminiTimeoutId);
-
-        const parsed = (await res.json().catch(() => ({}))) as GeminiResponse;
-
-        if (res.ok) {
-          resolvedModel = modelName;
-          geminiJson = parsed;
-          break;
-        }
-
-        const rawErrMsg = (parsed.error?.message ?? '').replace(/\s+/g, ' ').trim();
-        lastStatus = res.status;
-        lastErrMsg = rawErrMsg;
-        lastTimedOut = false;
-        console.warn('trip-assistant: Gemini model attempt failed', {
-          model: modelName,
-          status: res.status,
-          error: rawErrMsg.slice(0, 160)
-        });
-
-        // Immediately fail on auth, billing, or bad-request errors (fallback models won't fix these)
-        if (
-          res.status === 400 ||
-          res.status === 401 ||
-          res.status === 402 ||
-          res.status === 403
-        ) {
-          break;
-        }
-        // Retry next fallback model on 503 (overloaded), 504, 429 (quota/RPM), or 404 (model unavailable)
-      } catch (fetchErr) {
-        clearTimeout(geminiTimeoutId);
-        const isTimeout =
-          (fetchErr instanceof DOMException && fetchErr.name === 'AbortError') ||
-          (fetchErr instanceof Error && fetchErr.name === 'AbortError');
-        lastStatus = isTimeout ? 504 : 502;
-        lastTimedOut = isTimeout;
-        lastErrMsg = isTimeout ? 'Request timed out' : 'Network error';
-        console.warn('trip-assistant: Gemini attempt exception', {
-          model: modelName,
-          isTimeout
-        });
-      }
-    }
-
-    if (!geminiJson) {
-      const shortReason = lastErrMsg ? ` (${lastErrMsg.slice(0, 140)})` : '';
-      const userMessage =
-        lastStatus === 402
-          ? 'Gemini API billing balance or monthly spend cap was reached. Check your Google AI Studio Billing & Spend settings.'
-          : lastStatus === 429
-            ? 'Gemini rate limit reached across available models right now. Please wait a few seconds and try again.'
-            : lastStatus === 401 || lastStatus === 403
-              ? `Gemini API key was rejected${shortReason}. Check GEMINI_API_KEY in Supabase secrets.`
-              : lastStatus === 404
-                ? `Gemini model "${geminiModel}" was not found${shortReason}. Check GEMINI_MODEL in Supabase secrets.`
-                : lastStatus === 503
-                  ? 'Gemini is temporarily overloaded right now. Please try again in a few seconds.'
-                  : lastTimedOut
-                    ? 'Gemini took too long to respond across fallback models. Please try again in a moment.'
-                    : `Gemini returned an error (HTTP ${lastStatus})${shortReason}.`;
-      return jsonResponse({ error: userMessage }, lastTimedOut ? 504 : 502, origin);
-    }
-
-    if (geminiJson.usageMetadata) {
-      const u = geminiJson.usageMetadata;
-      console.info('trip-assistant: Gemini usage', {
-        model: resolvedModel,
-        travelerId: traveler.id,
-        promptTokens: u.promptTokenCount ?? 0,
-        cachedTokens: u.cachedContentTokenCount ?? 0,
-        outputTokens: u.candidatesTokenCount ?? 0,
-        thoughtTokens: u.thoughtsTokenCount ?? 0,
-        totalTokens: u.totalTokenCount ?? 0,
-        elapsedMs: Date.now() - startedAt
+        ],
+        models: candidateModels,
+        allowGoogleSearch: false,
+        maxOutputTokens: 512,
+        turnThinkingLevel: 'LOW'
       });
-    }
 
-    const parts = geminiJson.candidates?.[0]?.content?.parts ?? [];
-    const textChunks: string[] = [];
-    const rawActions: AssistantAction[] = [];
-
-    for (const part of parts) {
-      if (part.thought) continue;
-      if (typeof part.text === 'string' && part.text.trim()) {
-        textChunks.push(part.text.trim());
+      if (!transcribeRes.ok) {
+        return buildGeminiErrorResponse(transcribeRes);
       }
-      if (part.functionCall && typeof part.functionCall.name === 'string') {
-        const sanitized = validateAndSanitizeAction(
-          rawActions.length,
-          part.functionCall.name,
-          part.functionCall.args ?? {},
-          traveler
-        );
-        if (sanitized) {
-          rawActions.push(sanitized);
+
+      const parts = transcribeRes.json.candidates?.[0]?.content?.parts ?? [];
+      const textChunks: string[] = [];
+      for (const part of parts) {
+        if (part.thought) continue;
+        if (typeof part.text === 'string' && part.text.trim()) {
+          textChunks.push(part.text.trim());
         }
       }
-    }
-
-    if (isTranscribeMode) {
       const rawTranscript = textChunks.join(' ').replace(/\s+/g, ' ').trim();
       const cleanedTranscript = /^\[?empty\]?$/i.test(rawTranscript) ? '' : rawTranscript;
       return jsonResponse(
         {
           configured: true,
-          model: resolvedModel,
+          model: transcribeRes.model,
           transcript: cleanedTranscript,
           reply: cleanedTranscript,
           actions: []
@@ -1540,6 +1984,227 @@ Deno.serve(async (req) => {
         200,
         origin
       );
+    }
+
+    // 6. Build Gemini conversation turns (enforce alternating user/model turns)
+    const contents: GeminiContent[] = [];
+
+    if (Array.isArray(body.history)) {
+      const trimmedHistory = body.history.slice(-MAX_HISTORY_TURNS);
+      for (const turn of trimmedHistory) {
+        if (!turn || typeof turn !== 'object') continue;
+        const role = (turn as { role?: unknown }).role;
+        const text = cleanOptionalString((turn as { text?: unknown }).text, MAX_HISTORY_TEXT_CHARS);
+        if ((role === 'user' || role === 'model') && text) {
+          if (contents.length === 0 && role === 'model') continue;
+          const prev = contents[contents.length - 1];
+          if (prev && prev.role === role) {
+            prev.parts.push({ text });
+          } else {
+            contents.push({ role, parts: [{ text }] });
+          }
+        }
+      }
+      // Drop any trailing user turn from history before appending the new user turn
+      while (contents.length > 0 && contents[contents.length - 1].role === 'user') {
+        contents.pop();
+      }
+    }
+
+    const userParts: GeminiPart[] = [];
+    if (audioPart) {
+      userParts.push(audioPart);
+      userParts.push({
+        text:
+          messageText ||
+          'Listen to this voice request from the traveler and answer or call the appropriate trip tool(s).'
+      });
+    } else {
+      userParts.push({ text: messageText });
+    }
+    contents.push({ role: 'user', parts: userParts });
+
+    const canEditShared = traveler.role === 'admin' || traveler.role === 'editor';
+    const allDeclarations = buildFunctionDeclarations(canEditShared, hasPlacesSearch);
+    const clientOnlyDeclarations = hasPlacesSearch
+      ? allDeclarations.filter((d) => d.name !== 'search_places')
+      : allDeclarations;
+    const systemInstructionText = buildSystemInstruction(traveler, contextJson, {
+      hasPlacesSearch,
+      hasGoogleSearch: googleSearchAllowedNow
+    });
+
+    const workingContents: GeminiContent[] = [...contents];
+    let activeModels = candidateModels;
+    let allowGoogleSearchThisReq = googleSearchAllowedNow;
+    let resolvedModel = geminiModel;
+    let usedPlacesSearch = false;
+    let usedGoogleSearch = false;
+    let googleSearchFallback = false;
+
+    const groundingSources: GroundingSource[] = [];
+    const seenSourceUris = new Set<string>();
+    const searchSuggestions: SearchSuggestionLink[] = [];
+    const seenSuggestionKeys = new Set<string>();
+    const textChunks: string[] = [];
+    const rawActions: AssistantAction[] = [];
+
+    for (let round = 0; round <= MAX_SERVER_TOOL_ROUNDS; round++) {
+      const isFinalRound = round === MAX_SERVER_TOOL_ROUNDS;
+      const declarationsForRound =
+        hasPlacesSearch && !isFinalRound ? allDeclarations : clientOnlyDeclarations;
+
+      const turnRes = await callGeminiTurn({
+        systemInstructionText,
+        contents: workingContents,
+        models: activeModels,
+        functionDeclarations: declarationsForRound,
+        allowGoogleSearch: allowGoogleSearchThisReq,
+        maxOutputTokens: 2048,
+        turnThinkingLevel: thinkingLevel
+      });
+
+      if (!turnRes.ok) {
+        if (round === 0) {
+          return buildGeminiErrorResponse(turnRes);
+        }
+        console.warn('trip-assistant: follow-up round failed after search_places', {
+          round,
+          status: turnRes.status,
+          error: turnRes.errMsg.slice(0, 140)
+        });
+        if (textChunks.length === 0 && rawActions.length === 0) {
+          return buildGeminiErrorResponse(turnRes);
+        }
+        break;
+      }
+
+      resolvedModel = turnRes.model;
+      // Pin the resolved model first for follow-up rounds to keep thoughtSignature compatible
+      activeModels = [resolvedModel, ...candidateModels.filter((m) => m !== resolvedModel)];
+      if (turnRes.fellBackFromGoogleSearch) {
+        allowGoogleSearchThisReq = false;
+        googleSearchFallback = true;
+      }
+
+      if (turnRes.json.usageMetadata) {
+        const u = turnRes.json.usageMetadata;
+        console.info('trip-assistant: Gemini usage', {
+          round,
+          model: resolvedModel,
+          travelerId: traveler.id,
+          usedGoogleSearchTool: turnRes.usedGoogleSearchTool,
+          promptTokens: u.promptTokenCount ?? 0,
+          cachedTokens: u.cachedContentTokenCount ?? 0,
+          outputTokens: u.candidatesTokenCount ?? 0,
+          thoughtTokens: u.thoughtsTokenCount ?? 0,
+          totalTokens: u.totalTokenCount ?? 0,
+          elapsedMs: Date.now() - startedAt
+        });
+      }
+
+      const candidate = turnRes.json.candidates?.[0];
+      if (
+        extractGroundingInto(
+          candidate?.groundingMetadata,
+          groundingSources,
+          seenSourceUris,
+          searchSuggestions,
+          seenSuggestionKeys
+        )
+      ) {
+        usedGoogleSearch = true;
+      }
+
+      const parts = candidate?.content?.parts ?? [];
+      const placesCalls = hasPlacesSearch && !isFinalRound
+        ? parts.filter((p) => p.functionCall?.name === 'search_places')
+        : [];
+
+      if (placesCalls.length === 0) {
+        for (const part of parts) {
+          if (part.thought) continue;
+          if (typeof part.text === 'string' && part.text.trim()) {
+            textChunks.push(part.text.trim());
+          }
+          if (
+            part.functionCall &&
+            typeof part.functionCall.name === 'string' &&
+            part.functionCall.name !== 'search_places'
+          ) {
+            const sanitized = validateAndSanitizeAction(
+              rawActions.length,
+              part.functionCall.name,
+              part.functionCall.args ?? {},
+              traveler
+            );
+            if (sanitized) {
+              rawActions.push(sanitized);
+            }
+          }
+        }
+        break;
+      }
+
+      // Execute server-side search_places calls in parallel and feed results back to Gemini
+      usedPlacesSearch = true;
+      const callsToRun = placesCalls.slice(0, MAX_PLACES_CALLS_PER_ROUND);
+      const placesResults = await Promise.all(
+        callsToRun.map((p) =>
+          executeGooglePlacesSearch(
+            googlePlacesApiKey,
+            p.functionCall?.args ?? {},
+            cityCoords
+          )
+        )
+      );
+
+      // Build 1-to-1 functionResponse parts for every functionCall in this model turn
+      const functionResponseParts: GeminiPart[] = [];
+      let placesResultIdx = 0;
+
+      for (const part of parts) {
+        if (!part.functionCall || typeof part.functionCall.name !== 'string') continue;
+        const callName = part.functionCall.name;
+        const callId = typeof part.functionCall.id === 'string' ? part.functionCall.id : undefined;
+
+        if (callName === 'search_places') {
+          const responsePayload =
+            placesResultIdx < placesResults.length
+              ? placesResults[placesResultIdx]
+              : { ok: false, error: 'Skipped extra search call (per-turn cap reached).' };
+          placesResultIdx += 1;
+          functionResponseParts.push({
+            functionResponse: {
+              ...(callId ? { id: callId } : {}),
+              name: callName,
+              response: responsePayload
+            }
+          });
+        } else {
+          // If Gemini emitted a client-side action in the same turn, capture it and acknowledge
+          const sanitized = validateAndSanitizeAction(
+            rawActions.length,
+            callName,
+            part.functionCall.args ?? {},
+            traveler
+          );
+          if (sanitized) {
+            rawActions.push(sanitized);
+          }
+          functionResponseParts.push({
+            functionResponse: {
+              ...(callId ? { id: callId } : {}),
+              name: callName,
+              response: { queuedForUserConfirmation: Boolean(sanitized) }
+            }
+          });
+        }
+      }
+
+      // Preserve the raw model parts (including thoughtSignature & call ids) for Gemini 3+ strict validation
+      workingContents.push({ role: 'model', parts });
+      workingContents.push({ role: 'user', parts: functionResponseParts });
     }
 
     const actions = mergeUpdatePlanActions(rawActions);
@@ -1560,12 +2225,24 @@ Deno.serve(async (req) => {
       }
     }
 
+    const verification: AssistantVerificationMeta | undefined =
+      usedPlacesSearch || usedGoogleSearch || googleSearchFallback
+        ? {
+            usedPlacesSearch,
+            usedGoogleSearch,
+            ...(googleSearchFallback ? { googleSearchFallback: true } : {}),
+            ...(groundingSources.length > 0 ? { sources: groundingSources } : {}),
+            ...(searchSuggestions.length > 0 ? { searchSuggestions } : {})
+          }
+        : undefined;
+
     return jsonResponse(
       {
         configured: true,
         model: resolvedModel,
         reply,
-        actions
+        actions,
+        ...(verification ? { verification } : {})
       },
       200,
       origin

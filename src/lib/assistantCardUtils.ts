@@ -7,6 +7,7 @@ import {
   type AssistantAction,
   type AssistantLocationInput
 } from './assistantService';
+import { formatBusinessStatusWarning } from './placeDetails';
 import type { PlaceResult } from './placeSearch';
 
 export interface ActionCityWarningSuggestion {
@@ -18,7 +19,8 @@ export interface ActionCityWarningSuggestion {
 
 export interface ActionCityWarning {
   id: string;
-  kind: 'date_city_mismatch' | 'location_city_mismatch';
+  kind: 'date_city_mismatch' | 'location_city_mismatch' | 'business_closed';
+  severity?: 'error' | 'warning';
   message: string;
   suggestions: ActionCityWarningSuggestion[];
 }
@@ -78,9 +80,10 @@ export function isEditableAssistantAction(action: AssistantAction): boolean {
 }
 
 /**
- * Checks pending plan drafts for two common "wrong city" issues:
- * 1. The chosen date falls outside the chosen city's date range (and optionally matches another trip city).
- * 2. A resolved map location pin is far from the chosen city (and optionally closer to another trip city).
+ * Checks pending plan drafts for common issues before confirming:
+ * 1. A matched venue is marked Permanently closed or Temporarily closed on Google Maps.
+ * 2. The chosen date falls outside the chosen city's date range (and optionally matches another trip city).
+ * 3. A resolved map location pin is far from the chosen city (and optionally closer to another trip city).
  */
 export function getPlanCityWarnings(params: {
   cityId: number | null;
@@ -91,15 +94,48 @@ export function getPlanCityWarnings(params: {
   cities: City[];
 }): ActionCityWarning[] {
   const { cityId, itemDate, locations, resolvedPlace, resolvedPlaces, cities } = params;
-  if (cityId === null || cities.length === 0) return [];
+  const warnings: ActionCityWarning[] = [];
+
+  // Collect deduplicated resolved places (used for both closed-venue and city-distance checks)
+  const seenPlaceIds = new Set<string>();
+  const matchedEntries: Array<{ label: string; place: PlaceResult }> = [];
+
+  for (const loc of locations) {
+    const key = loc.name.trim().toLowerCase();
+    if (!key) continue;
+    const place =
+      resolvedPlaces?.[key] ?? (locations.length === 1 ? (resolvedPlace ?? null) : null);
+    if (!place) continue;
+    const dedupeKey =
+      place.googlePlaceId ||
+      `${place.name.toLowerCase()}::${Number.isFinite(place.lat) ? place.lat.toFixed(3) : 'x'},${Number.isFinite(place.lng) ? place.lng.toFixed(3) : 'y'}`;
+    if (seenPlaceIds.has(dedupeKey)) continue;
+    seenPlaceIds.add(dedupeKey);
+    matchedEntries.push({ label: place.name || loc.name, place });
+  }
+
+  // 1. Closed-venue check (applies to both city-specific and trip-wide plans)
+  for (const { label, place } of matchedEntries) {
+    const closedLabel = formatBusinessStatusWarning(place.businessStatus);
+    if (closedLabel) {
+      warnings.push({
+        id: `business-closed-${place.googlePlaceId || label}`,
+        kind: 'business_closed',
+        severity: 'error',
+        message: `"${label}" is marked ${closedLabel.toLowerCase()} on Google Maps. Consider picking another spot before confirming.`,
+        suggestions: []
+      });
+    }
+  }
+
+  if (cityId === null || cities.length === 0) return warnings;
 
   const selectedCity = cities.find((c) => c.id === cityId);
-  if (!selectedCity) return [];
+  if (!selectedCity) return warnings;
 
-  const warnings: ActionCityWarning[] = [];
   const suggestedSwitchCityIds = new Set<number>();
 
-  // 1. Date vs. city date range
+  // 2. Date vs. city date range
   if (itemDate && ISO_DATE_RE.test(itemDate)) {
     const insideSelected =
       itemDate >= selectedCity.start_date && itemDate <= selectedCity.end_date;
@@ -115,6 +151,7 @@ export function getPlanCityWarnings(params: {
         warnings.push({
           id: `date-mismatch-${selectedCity.id}-${match.id}-${itemDate}`,
           kind: 'date_city_mismatch',
+          severity: 'warning',
           message: `${formatIsoDateShort(itemDate)} is during ${match.name} (${formatCityDateRange(match)}), not ${selectedCity.name} (${formatCityDateRange(selectedCity)}).`,
           suggestions: [
             {
@@ -130,6 +167,7 @@ export function getPlanCityWarnings(params: {
         warnings.push({
           id: `date-mismatch-multi-${selectedCity.id}-${itemDate}`,
           kind: 'date_city_mismatch',
+          severity: 'warning',
           message: `${formatIsoDateShort(itemDate)} falls during ${names}, not ${selectedCity.name} (${formatCityDateRange(selectedCity)}).`,
           suggestions: matchingCities.slice(0, 2).map((c) => ({
             type: 'switch_city' as const,
@@ -141,6 +179,7 @@ export function getPlanCityWarnings(params: {
         warnings.push({
           id: `date-outside-${selectedCity.id}-${itemDate}`,
           kind: 'date_city_mismatch',
+          severity: 'warning',
           message: `${formatIsoDateShort(itemDate)} is outside ${selectedCity.name}’s dates (${formatCityDateRange(selectedCity)}).`,
           suggestions: [
             {
@@ -154,25 +193,9 @@ export function getPlanCityWarnings(params: {
     }
   }
 
-  // 2. Resolved location pin vs. city center
-  const seenPlaceIds = new Set<string>();
-  const matchedEntries: Array<{ label: string; place: PlaceResult }> = [];
-
-  for (const loc of locations) {
-    const key = loc.name.trim().toLowerCase();
-    if (!key) continue;
-    const place =
-      resolvedPlaces?.[key] ?? (locations.length === 1 ? (resolvedPlace ?? null) : null);
-    if (!place || !Number.isFinite(place.lat) || !Number.isFinite(place.lng)) continue;
-    const dedupeKey =
-      place.googlePlaceId ||
-      `${place.name.toLowerCase()}::${place.lat.toFixed(3)},${place.lng.toFixed(3)}`;
-    if (seenPlaceIds.has(dedupeKey)) continue;
-    seenPlaceIds.add(dedupeKey);
-    matchedEntries.push({ label: place.name || loc.name, place });
-  }
-
+  // 3. Resolved location pin vs. city center
   for (const { label, place } of matchedEntries) {
+    if (!Number.isFinite(place.lat) || !Number.isFinite(place.lng)) continue;
     const distToSelected = haversineDistanceKm(
       place.lat,
       place.lng,
@@ -200,6 +223,7 @@ export function getPlanCityWarnings(params: {
       warnings.push({
         id: `pin-mismatch-${selectedCity.id}-${target.id}-${label}`,
         kind: 'location_city_mismatch',
+        severity: 'warning',
         message: `"${label}" appears to be near ${target.name} (~${Math.round(nearestOther.km)} km away), not ${selectedCity.name}.`,
         suggestions: suggestedSwitchCityIds.has(target.id)
           ? []
@@ -216,6 +240,7 @@ export function getPlanCityWarnings(params: {
       warnings.push({
         id: `pin-far-${selectedCity.id}-${label}`,
         kind: 'location_city_mismatch',
+        severity: 'warning',
         message: `"${label}" matched ~${Math.round(distToSelected)} km from ${selectedCity.name}. Double-check the city or place name.`,
         suggestions: []
       });

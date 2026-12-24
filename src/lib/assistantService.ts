@@ -98,6 +98,24 @@ export function getActionLocationInputs(action: AssistantAction): AssistantLocat
   return [];
 }
 
+export interface GroundingSource {
+  title: string;
+  uri: string;
+}
+
+export interface SearchSuggestionLink {
+  label: string;
+  uri: string;
+}
+
+export interface AssistantVerificationMeta {
+  usedPlacesSearch: boolean;
+  usedGoogleSearch: boolean;
+  googleSearchFallback?: boolean;
+  sources?: GroundingSource[];
+  searchSuggestions?: SearchSuggestionLink[];
+}
+
 export interface AssistantHistoryTurn {
   role: 'user' | 'model';
   text: string;
@@ -109,6 +127,7 @@ export interface AssistantChatMessage {
   text: string;
   createdAt: string;
   actions?: ActionCardState[];
+  verification?: AssistantVerificationMeta;
   error?: boolean;
   setupHint?: boolean;
 }
@@ -118,6 +137,7 @@ export interface AssistantApiResponse {
   model?: string;
   reply: string;
   actions: AssistantAction[];
+  verification?: AssistantVerificationMeta;
   error?: string;
   notDeployed?: boolean;
 }
@@ -158,6 +178,8 @@ export function buildCompactTripContext(
       country: c.country,
       start_date: c.start_date,
       end_date: c.end_date,
+      lat: c.center_lat,
+      lng: c.center_lng,
       scope: c.scope ?? 'all',
       ...(c.scope === 'individual' ? { traveler_ids: c.traveler_ids ?? [] } : {})
     })),
@@ -238,8 +260,71 @@ export function buildCompactTripContext(
   };
 }
 
-const ASSISTANT_REQUEST_TIMEOUT_MS = 32_000;
+const ASSISTANT_REQUEST_TIMEOUT_MS = 42_000;
 const SESSION_LOOKUP_TIMEOUT_MS = 5_000;
+
+function safeHttpUri(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Ignore invalid URLs
+  }
+  return null;
+}
+
+function sanitizeVerificationMeta(raw: unknown): AssistantVerificationMeta | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const usedPlacesSearch = obj.usedPlacesSearch === true;
+  const usedGoogleSearch = obj.usedGoogleSearch === true;
+  const googleSearchFallback = obj.googleSearchFallback === true;
+
+  const sources: GroundingSource[] = [];
+  if (Array.isArray(obj.sources)) {
+    for (const s of obj.sources) {
+      if (!s || typeof s !== 'object') continue;
+      const entry = s as Record<string, unknown>;
+      const uri = safeHttpUri(entry.uri);
+      const rawTitle = entry.title;
+      const title = typeof rawTitle === 'string' ? rawTitle.trim().slice(0, 90) : '';
+      if (uri && title) {
+        sources.push({ title, uri });
+      }
+    }
+  }
+
+  const searchSuggestions: SearchSuggestionLink[] = [];
+  if (Array.isArray(obj.searchSuggestions)) {
+    for (const s of obj.searchSuggestions) {
+      if (!s || typeof s !== 'object') continue;
+      const entry = s as Record<string, unknown>;
+      const uri = safeHttpUri(entry.uri);
+      const rawLabel = entry.label;
+      const label = typeof rawLabel === 'string' ? rawLabel.trim().slice(0, 80) : '';
+      if (uri && label) {
+        searchSuggestions.push({ label, uri });
+      }
+    }
+  }
+
+  if (!usedPlacesSearch && !usedGoogleSearch && !googleSearchFallback && sources.length === 0) {
+    return undefined;
+  }
+
+  return {
+    usedPlacesSearch,
+    usedGoogleSearch,
+    ...(googleSearchFallback ? { googleSearchFallback: true } : {}),
+    ...(sources.length > 0 ? { sources } : {}),
+    ...(searchSuggestions.length > 0 ? { searchSuggestions } : {})
+  };
+}
 
 async function getAccessToken(providedToken?: string | null): Promise<string | null> {
   if (providedToken && providedToken.trim()) {
@@ -332,6 +417,7 @@ export async function sendAssistantMessage(params: {
       model?: string;
       reply?: string;
       actions?: AssistantAction[];
+      verification?: unknown;
       error?: string;
     };
 
@@ -355,11 +441,14 @@ export async function sendAssistantMessage(params: {
       };
     }
 
+    const verification = sanitizeVerificationMeta(json.verification);
+
     return {
       configured: true,
       model: json.model,
       reply: typeof json.reply === 'string' && json.reply.trim() ? json.reply.trim() : 'Done!',
-      actions: Array.isArray(json.actions) ? json.actions : []
+      actions: Array.isArray(json.actions) ? json.actions : [],
+      ...(verification ? { verification } : {})
     };
   } catch (err) {
     if (timedOut) {

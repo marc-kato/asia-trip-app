@@ -18,12 +18,15 @@ import {
   Clock,
   CloudOff,
   Compass,
+  ExternalLink,
+  Globe,
   Loader2,
   MapPin,
   Mic,
   Pencil,
   PlusCircle,
   RotateCcw,
+  Search,
   Send,
   ShoppingBag,
   Sparkles,
@@ -55,6 +58,7 @@ import {
   type AssistantChatMessage,
   type AssistantHistoryTurn
 } from '../lib/assistantService';
+import { formatBusinessStatusWarning } from '../lib/placeDetails';
 import type { PlaceResult } from '../lib/placeSearch';
 import {
   isSpeechSynthesisSupported,
@@ -541,6 +545,7 @@ export function TripAssistantModal({
         text: res.reply,
         createdAt: new Date().toISOString(),
         actions: actionCards.length > 0 ? actionCards : undefined,
+        verification: res.verification,
         error: Boolean(res.error) && res.configured,
         setupHint: !res.configured
       };
@@ -748,17 +753,32 @@ export function TripAssistantModal({
             const key = loc.name.trim().toLowerCase();
             const matched =
               resolvedPlaces?.[key] ?? (locs.length === 1 ? (resolvedPlace ?? null) : null);
+            const closedLabel = formatBusinessStatusWarning(matched?.businessStatus);
             return (
               <div key={`${key}-${idx}`} className="flex items-start gap-1 text-slate-700">
-                <MapPin className="w-3.5 h-3.5 shrink-0 mt-0.5 text-teal-700" />
+                <MapPin
+                  className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                    closedLabel ? 'text-red-600' : 'text-teal-700'
+                  }`}
+                />
                 <span className="min-w-0">
                   <span className="font-medium">{matched?.name || loc.name}</span>
                   {loc.note && (
                     <span className="ml-1 text-slate-500">({loc.note})</span>
                   )}
+                  {closedLabel && (
+                    <span className="ml-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 text-[10px] font-semibold align-middle">
+                      <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                      {closedLabel}
+                    </span>
+                  )}
                   {matched && (
-                    <span className="block text-[10px] text-emerald-700">
-                      Matched on map
+                    <span
+                      className={`block text-[10px] ${
+                        closedLabel ? 'text-red-700' : 'text-emerald-700'
+                      }`}
+                    >
+                      {closedLabel ? 'Google Maps status' : 'Matched on map'}
                       {matched.rating ? ` · ★ ${matched.rating.toFixed(1)}` : ''}
                       {matched.address ? ` · ${matched.address}` : ''}
                     </span>
@@ -1159,7 +1179,74 @@ export function TripAssistantModal({
                         : 'bg-white border border-slate-200 text-slate-800 rounded-bl-md shadow-2xs'
                 }`}
               >
-                {msg.text}
+                <div>{msg.text}</div>
+
+                {msg.role === 'assistant' &&
+                  !msg.error &&
+                  !msg.setupHint &&
+                  msg.verification &&
+                  (msg.verification.usedPlacesSearch ||
+                    msg.verification.usedGoogleSearch ||
+                    (msg.verification.sources && msg.verification.sources.length > 0) ||
+                    (msg.verification.searchSuggestions &&
+                      msg.verification.searchSuggestions.length > 0)) && (
+                    <div className="mt-2 pt-2 border-t border-slate-100 space-y-1.5 whitespace-normal">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {msg.verification.usedPlacesSearch && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-semibold text-emerald-800">
+                            <MapPin className="w-2.5 h-2.5 shrink-0" />
+                            Verified via Google Places
+                          </span>
+                        )}
+                        {msg.verification.usedGoogleSearch && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[10px] font-semibold text-sky-800">
+                            <Globe className="w-2.5 h-2.5 shrink-0" />
+                            Google Search
+                          </span>
+                        )}
+                      </div>
+
+                      {msg.verification.sources && msg.verification.sources.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="text-[10px] font-semibold text-slate-400 mr-0.5">
+                            Sources:
+                          </span>
+                          {msg.verification.sources.map((src) => (
+                            <a
+                              key={src.uri}
+                              href={src.uri}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 max-w-[180px] px-2 py-0.5 rounded-full bg-slate-50 border border-slate-200 text-[10px] font-medium text-slate-700 hover:border-teal-400 hover:text-teal-800 transition"
+                              title={src.title}
+                            >
+                              <span className="truncate">{src.title}</span>
+                              <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-70" />
+                            </a>
+                          ))}
+                        </div>
+                      )}
+
+                      {msg.verification.searchSuggestions &&
+                        msg.verification.searchSuggestions.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {msg.verification.searchSuggestions.map((chip) => (
+                              <a
+                                key={`${chip.label}-${chip.uri}`}
+                                href={chip.uri}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 max-w-[210px] px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[10px] font-medium text-slate-600 hover:border-sky-400 hover:text-sky-800 transition"
+                                title={`Search Google: ${chip.label}`}
+                              >
+                                <Search className="w-2.5 h-2.5 shrink-0 text-sky-600" />
+                                <span className="truncate">{chip.label}</span>
+                              </a>
+                            ))}
+                          </div>
+                        )}
+                    </div>
+                  )}
               </div>
 
               {msg.actions && msg.actions.length > 0 && (
@@ -1271,37 +1358,48 @@ export function TripAssistantModal({
 
                             {previewWarnings.length > 0 && (
                               <div className="space-y-1.5">
-                                {previewWarnings.map((warning) => (
-                                  <div
-                                    key={warning.id}
-                                    className="rounded-xl bg-amber-50 border border-amber-200 px-2.5 py-2 text-[11px] text-amber-900 space-y-1.5"
-                                  >
-                                    <div className="flex items-start gap-1.5">
-                                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
-                                      <span className="leading-snug">{warning.message}</span>
-                                    </div>
-                                    {warning.suggestions.length > 0 && (
-                                      <div className="flex flex-wrap gap-1.5 pl-5">
-                                        {warning.suggestions.map((suggestion) => (
-                                          <button
-                                            key={suggestion.label}
-                                            type="button"
-                                            onClick={() =>
-                                              handlePreviewWarningSuggestion(
-                                                msg.id,
-                                                card,
-                                                suggestion
-                                              )
-                                            }
-                                            className="px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-[10px] font-semibold text-amber-900 hover:bg-amber-100 transition"
-                                          >
-                                            {suggestion.label}
-                                          </button>
-                                        ))}
+                                {previewWarnings.map((warning) => {
+                                  const isError = warning.severity === 'error';
+                                  return (
+                                    <div
+                                      key={warning.id}
+                                      className={`rounded-xl border px-2.5 py-2 text-[11px] space-y-1.5 ${
+                                        isError
+                                          ? 'bg-red-50 border-red-200 text-red-900'
+                                          : 'bg-amber-50 border-amber-200 text-amber-900'
+                                      }`}
+                                    >
+                                      <div className="flex items-start gap-1.5">
+                                        <AlertTriangle
+                                          className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                                            isError ? 'text-red-600' : 'text-amber-600'
+                                          }`}
+                                        />
+                                        <span className="leading-snug">{warning.message}</span>
                                       </div>
-                                    )}
-                                  </div>
-                                ))}
+                                      {warning.suggestions.length > 0 && (
+                                        <div className="flex flex-wrap gap-1.5 pl-5">
+                                          {warning.suggestions.map((suggestion) => (
+                                            <button
+                                              key={suggestion.label}
+                                              type="button"
+                                              onClick={() =>
+                                                handlePreviewWarningSuggestion(
+                                                  msg.id,
+                                                  card,
+                                                  suggestion
+                                                )
+                                              }
+                                              className="px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-[10px] font-semibold text-amber-900 hover:bg-amber-100 transition"
+                                            >
+                                              {suggestion.label}
+                                            </button>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
                               </div>
                             )}
 
