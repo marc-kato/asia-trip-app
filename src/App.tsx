@@ -19,7 +19,8 @@ import {
   X
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
-import { clearOfflineData, loadPendingMutations, setOfflineOwner } from './lib/offlineStore';
+import { clearOfflineData, loadPendingMutations, saveCachedTrip, setOfflineOwner } from './lib/offlineStore';
+import { mergeTripDataMutation } from './lib/tripMerge';
 import { clearPlaceDetailsCache } from './lib/placeDetails';
 import { clearPlaceSearchCache, type PlaceResult } from './lib/placeSearch';
 import { applyTheme, getSavedTheme, type ThemeId } from './lib/theme';
@@ -251,6 +252,20 @@ export default function App() {
     tripDataRef.current = next;
     setTripData(next);
   }, []);
+
+  const commitMutation = useCallback(
+    (base: TripData, mutated: TripData): TripData => {
+      const current = tripDataRef.current;
+      const merged = mergeTripDataMutation(base, mutated, current);
+      tripDataRef.current = merged;
+      setTripData(merged);
+      if (current && current !== base) {
+        void saveCachedTrip(merged, effectiveOwnerUserId);
+      }
+      return merged;
+    },
+    [effectiveOwnerUserId]
+  );
 
   const showErrorNotice = useCallback((msg: string) => {
     setToastError(msg);
@@ -646,13 +661,13 @@ export default function App() {
     if (editId !== null) {
       const { nextData, error } = await updateItineraryItem(editId, input, latest, useRemote);
       if (error) return error;
-      commitTripData(nextData);
+      commitMutation(latest, nextData);
       void syncPendingCount();
       return null;
     }
     const { nextData, error } = await addItineraryItem(input, latest, useRemote);
     if (error) return error;
-    commitTripData(nextData);
+    commitMutation(latest, nextData);
     void syncPendingCount();
     return null;
   }
@@ -666,7 +681,7 @@ export default function App() {
       showErrorNotice(error);
       return false;
     }
-    commitTripData(nextData);
+    commitMutation(latest, nextData);
     void syncPendingCount();
     return true;
   }
@@ -686,7 +701,7 @@ export default function App() {
 
     const { nextData, error } = await moveItineraryLocation(req, latest, useRemote);
     if (nextData !== latest) {
-      commitTripData(nextData);
+      commitMutation(latest, nextData);
       void syncPendingCount();
     }
     if (error) return error;
@@ -707,7 +722,7 @@ export default function App() {
       showErrorNotice(error);
       return;
     }
-    commitTripData(nextData);
+    commitMutation(latest, nextData);
     void syncPendingCount();
   }
 
@@ -719,7 +734,7 @@ export default function App() {
       showErrorNotice(error);
       return;
     }
-    commitTripData(nextData);
+    commitMutation(latest, nextData);
     void syncPendingCount();
   }
 
@@ -728,7 +743,7 @@ export default function App() {
     if (!latest) return 'Trip data not loaded.';
     const { nextData, error } = await saveStay(input, editId, latest, useRemote);
     if (error) return error;
-    commitTripData(nextData);
+    commitMutation(latest, nextData);
     void syncPendingCount();
     return null;
   }
@@ -742,7 +757,7 @@ export default function App() {
       showErrorNotice(error);
       return false;
     }
-    commitTripData(nextData);
+    commitMutation(latest, nextData);
     void syncPendingCount();
     return true;
   }
@@ -752,7 +767,7 @@ export default function App() {
     if (!latest) return 'Trip data not loaded.';
     const { nextData, error } = await saveFlight(input, editId, latest, useRemote);
     if (error) return error;
-    commitTripData(nextData);
+    commitMutation(latest, nextData);
     void syncPendingCount();
     return null;
   }
@@ -766,7 +781,7 @@ export default function App() {
       showErrorNotice(error);
       return false;
     }
-    commitTripData(nextData);
+    commitMutation(latest, nextData);
     void syncPendingCount();
     return true;
   }
@@ -779,7 +794,7 @@ export default function App() {
       showErrorNotice(error);
       return;
     }
-    commitTripData(nextData);
+    commitMutation(latest, nextData);
     void syncPendingCount();
   }
 
@@ -791,7 +806,7 @@ export default function App() {
       showErrorNotice(error);
       return;
     }
-    commitTripData(nextData);
+    commitMutation(latest, nextData);
     void syncPendingCount();
   }
 
@@ -803,7 +818,7 @@ export default function App() {
       showErrorNotice(error);
       return;
     }
-    commitTripData(nextData);
+    commitMutation(latest, nextData);
     void syncPendingCount();
   }
 
@@ -815,7 +830,7 @@ export default function App() {
       showErrorNotice(error);
       return;
     }
-    commitTripData(nextData);
+    commitMutation(latest, nextData);
     void syncPendingCount();
   }
 
@@ -830,7 +845,7 @@ export default function App() {
       useRemote
     );
     if (error) return error;
-    commitTripData(nextData);
+    commitMutation(latest, nextData);
     void syncPendingCount();
     return null;
   }
@@ -844,7 +859,7 @@ export default function App() {
       showErrorNotice(error);
       return;
     }
-    commitTripData(nextData);
+    commitMutation(latest, nextData);
     void syncPendingCount();
   }
 
@@ -852,7 +867,9 @@ export default function App() {
     const latest = tripDataRef.current;
     if (!latest) return 'Trip data not loaded.';
     const { nextData, error } = await updateTravelerRole(travelerId, role, latest, useRemote);
-    commitTripData(nextData);
+    if (!error) {
+      commitMutation(latest, nextData);
+    }
     return error;
   }
 
@@ -862,12 +879,12 @@ export default function App() {
     if (editingCityId !== null) {
       const { nextData, error } = await updateCity(editingCityId, input, latest, useRemote);
       if (error) return error;
-      commitTripData(nextData);
+      commitMutation(latest, nextData);
       return null;
     }
     const { nextData, newCity, error } = await addCity(input, latest, useRemote);
     if (error) return error;
-    commitTripData(nextData);
+    commitMutation(latest, nextData);
     if (newCity) {
       setActiveCityId(newCity.id);
       if (activeTab === 'stays') {
@@ -884,9 +901,9 @@ export default function App() {
     if (!latest) return 'Trip data not loaded.';
     const { nextData, error } = await deleteCity(city.id, latest, useRemote);
     if (error) return error;
-    commitTripData(nextData);
-    if (activeCityId === city.id && nextData.cities.length > 0) {
-      setActiveCityId(nextData.cities[0].id);
+    const merged = commitMutation(latest, nextData);
+    if (activeCityId === city.id && merged.cities.length > 0) {
+      setActiveCityId(merged.cities[0].id);
     }
     return null;
   }
@@ -899,7 +916,7 @@ export default function App() {
     if (!latest) return 'Trip data not loaded.';
     const { nextData, error } = await saveTravelDay(input, editingId, latest, useRemote);
     if (error) return error;
-    commitTripData(nextData);
+    commitMutation(latest, nextData);
     return null;
   }
 
@@ -908,7 +925,7 @@ export default function App() {
     if (!latest) return 'Trip data not loaded.';
     const { nextData, error } = await deleteTravelDay(day.id, latest, useRemote);
     if (error) return error;
-    commitTripData(nextData);
+    commitMutation(latest, nextData);
     return null;
   }
 
@@ -925,7 +942,7 @@ export default function App() {
     if (!latest) return 'Trip data not loaded.';
     const { nextData, error } = await upsertCheckIn(input, latest, useRemote);
     if (error) return error;
-    commitTripData(nextData);
+    commitMutation(latest, nextData);
     return null;
   }
 
@@ -940,7 +957,7 @@ export default function App() {
       useRemote
     );
     if (error) return error;
-    commitTripData(nextData);
+    commitMutation(latest, nextData);
     return null;
   }
 
@@ -949,7 +966,7 @@ export default function App() {
     if (!latest || !currentTraveler) return 'Trip data not loaded.';
     const { nextData, error } = await clearCheckIn(currentTraveler.id, latest, useRemote);
     if (error) return error;
-    commitTripData(nextData);
+    commitMutation(latest, nextData);
     return null;
   }
 
@@ -967,6 +984,7 @@ export default function App() {
       {
         getLatestData: () => tripDataRef.current,
         commitTripData,
+        commitMutation,
         syncPendingCount,
         currentTraveler,
         activeCity,
@@ -1637,6 +1655,7 @@ export default function App() {
 
       {/* Bottom Tab Navigation */}
       <nav
+        aria-label="Primary navigation"
         className={`fixed bottom-0 inset-x-0 mx-auto w-full max-w-lg bg-white/95 backdrop-blur border-t border-slate-200 px-2 pt-2 grid gap-1 z-30 ${
           currentTraveler ? 'grid-cols-5' : 'grid-cols-4'
         }`}
@@ -1672,6 +1691,7 @@ export default function App() {
               type="button"
               onClick={() => setActiveTab(id)}
               aria-label={ariaLabel}
+              aria-current={active ? 'page' : undefined}
               className={`flex flex-col items-center gap-0.5 py-1 rounded-xl text-[11px] font-semibold transition ${
                 active ? 'text-teal-700 bg-teal-50/70' : 'text-slate-500 hover:text-slate-800'
               }`}

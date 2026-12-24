@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 
 interface ModalShellProps {
   onClose: () => void;
@@ -19,9 +19,25 @@ interface VisualViewportState {
   keyboardOpen: boolean;
 }
 
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])'
+].join(', ');
+
+const modalStack: symbol[] = [];
 let openModalCount = 0;
 let previousBodyOverflow = '';
 let previousHtmlOverflow = '';
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => !el.hasAttribute('aria-hidden') && el.offsetParent !== null
+  );
+}
 
 function readVisualViewport(): VisualViewportState | null {
   if (typeof window === 'undefined') return null;
@@ -50,7 +66,8 @@ function readVisualViewport(): VisualViewportState | null {
 
 /**
  * Accessible mobile-first bottom sheet / centered modal shell:
- * - Closes on Escape key or backdrop click
+ * - LIFO modal stack so pressing Escape closes only the topmost modal
+ * - Traps Tab / Shift+Tab keyboard focus inside the topmost dialog and restores focus on close
  * - Uses dark-mode-safe backdrop (bg-black/50)
  * - Tracks window.visualViewport so content and bottom submit controls stay
  *   on-screen when the window resizes or a mobile virtual keyboard opens
@@ -65,16 +82,73 @@ export function ModalShell({
   children
 }: ModalShellProps) {
   const [viewport, setViewport] = useState<VisualViewportState | null>(() => readVisualViewport());
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const modalIdRef = useRef<symbol | null>(null);
+  if (modalIdRef.current === null) {
+    modalIdRef.current = Symbol('modal');
+  }
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
+  // Register in LIFO modal stack, manage initial focus & restoration, and handle Escape + Tab focus trap
   useEffect(() => {
+    const id = modalIdRef.current!;
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    modalStack.push(id);
+
+    // Move initial focus inside dialog unless an autoFocus child already received focus
+    const panel = panelRef.current;
+    if (panel && !panel.contains(document.activeElement)) {
+      panel.focus({ preventScroll: true });
+    }
+
     const onKeyDown = (e: KeyboardEvent) => {
+      // Only the topmost open modal reacts to Escape or Tab trapping
+      if (modalStack[modalStack.length - 1] !== id) return;
+
       if (e.key === 'Escape') {
-        onClose();
+        e.preventDefault();
+        e.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+
+      if (e.key === 'Tab' && panelRef.current) {
+        const focusables = getFocusableElements(panelRef.current);
+        if (focusables.length === 0) {
+          e.preventDefault();
+          panelRef.current.focus({ preventScroll: true });
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+
+        if (e.shiftKey) {
+          if (!active || active === first || !panelRef.current.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (!active || active === last || !panelRef.current.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
+
     document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      const idx = modalStack.lastIndexOf(id);
+      if (idx !== -1) {
+        modalStack.splice(idx, 1);
+      }
+      if (previouslyFocused && previouslyFocused.isConnected) {
+        previouslyFocused.focus({ preventScroll: true });
+      }
+    };
+  }, []);
 
   // Prevent background page scrolling while any modal is open
   useEffect(() => {
@@ -185,7 +259,9 @@ export function ModalShell({
         style={containerStyle}
       >
         <div
-          className={`bg-white w-full ${maxWidthClass} rounded-t-3xl sm:rounded-3xl ${resolvedHeightClass} ${resolvedMaxHeightClass} flex flex-col overflow-hidden shadow-xl border border-slate-200/70`}
+          ref={panelRef}
+          tabIndex={-1}
+          className={`bg-white w-full ${maxWidthClass} rounded-t-3xl sm:rounded-3xl ${resolvedHeightClass} ${resolvedMaxHeightClass} flex flex-col overflow-hidden shadow-xl border border-slate-200/70 outline-none`}
           style={{
             paddingBottom: keyboardOpen ? '0px' : 'env(safe-area-inset-bottom)'
           }}

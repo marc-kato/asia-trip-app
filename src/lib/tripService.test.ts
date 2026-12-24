@@ -2,7 +2,11 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createFallbackTripData } from '../data/fallbackSeed';
 import { clearOfflineData, loadCachedTrip, saveCachedTrip } from './offlineStore';
-import { fetchTripData } from './tripService';
+import {
+  batchUpdateDayEntrySortOrder,
+  batchUpdateItinerarySortOrder,
+  fetchTripData
+} from './tripService';
 
 describe('fetchTripData offline & fallback safety', () => {
   beforeEach(async () => {
@@ -35,5 +39,72 @@ describe('fetchTripData offline & fallback safety', () => {
     expect(res.data).not.toBeNull();
     expect(res.data?.cities.length).toBeGreaterThan(0);
     expect(await loadCachedTrip()).toBeNull();
+  });
+});
+
+describe('batch sort-order updates', () => {
+  beforeEach(async () => {
+    await clearOfflineData();
+  });
+
+  it('batchUpdateItinerarySortOrder updates sort_order for targeted items and returns early on empty updates', async () => {
+    const trip = createFallbackTripData();
+    const emptyRes = await batchUpdateItinerarySortOrder([], trip, false);
+    expect(emptyRes.nextData).toBe(trip);
+    expect(emptyRes.error).toBeNull();
+
+    const [first, second] = trip.itineraryItems;
+    const res = await batchUpdateItinerarySortOrder(
+      [
+        { id: first.id, sort_order: 99 },
+        { id: second.id, sort_order: 10 }
+      ],
+      trip,
+      false
+    );
+
+    expect(res.error).toBeNull();
+    expect(res.queued).toBe(false);
+    expect(res.nextData.itineraryItems.find((it) => it.id === first.id)?.sort_order).toBe(99);
+    expect(res.nextData.itineraryItems.find((it) => it.id === second.id)?.sort_order).toBe(10);
+  });
+
+  it('batchUpdateDayEntrySortOrder updates plans, flights, and travel days together', async () => {
+    const trip = createFallbackTripData();
+    const plan = trip.itineraryItems[0];
+    const flight = trip.flights[0];
+    const withTravelDay = {
+      ...trip,
+      travelDays: [
+        {
+          id: 501,
+          day_date: '2027-03-04',
+          time_label: '10:00 AM',
+          title: 'Shinkansen to Kyoto',
+          notes: null,
+          icon: 'train' as const,
+          scope: 'all' as const,
+          traveler_ids: [],
+          sort_order: 0,
+          created_by: 1,
+          updated_at: '2027-03-01T00:00:00Z'
+        }
+      ]
+    };
+
+    const res = await batchUpdateDayEntrySortOrder(
+      [
+        { kind: 'plan', id: plan.id, sort_order: 3 },
+        { kind: 'flight', id: flight.id, sort_order: 1 },
+        { kind: 'travel_day', id: 501, sort_order: 2 }
+      ],
+      withTravelDay,
+      false
+    );
+
+    expect(res.error).toBeNull();
+    expect(res.nextData.itineraryItems.find((it) => it.id === plan.id)?.sort_order).toBe(3);
+    expect(res.nextData.flights.find((f) => f.id === flight.id)?.sort_order).toBe(1);
+    expect(res.nextData.travelDays?.find((td) => td.id === 501)?.sort_order).toBe(2);
   });
 });

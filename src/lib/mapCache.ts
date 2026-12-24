@@ -4,6 +4,7 @@ const STYLE_CACHE_NAME = 'map-style-cache';
 const TILE_CACHE_NAME = 'map-tiles-cache';
 const CACHED_CITIES_KEY = 'asia-2027-cached-cities-v1';
 const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
+export const DEFAULT_MAX_OFFLINE_TILES = 140;
 
 function lngToTileX(lng: number, z: number): number {
   return Math.floor(((lng + 180) / 360) * Math.pow(2, z));
@@ -65,11 +66,101 @@ function collectFontStacks(styleJson: StyleJson): string[] {
   return Array.from(stacks).slice(0, 4);
 }
 
+/**
+ * Builds an overview-first offline tile URL list capped at `maxTiles`:
+ * 1. City-wide overview zooms (z11 & z12) across all pin bounds so zooming out always works.
+ * 2. Mid-level zoom (z13) around city center and saved pins.
+ * 3. High-detail zoom (z14, 3x3 per pin; MapLibre overzooms smoothly to z15-18) with remaining budget.
+ */
+export function buildCityTileUrls(
+  tileTemplate: string,
+  city: Pick<City, 'center_lat' | 'center_lng'>,
+  pinCoords: Array<{ lat: number; lng: number }>,
+  maxTiles = DEFAULT_MAX_OFFLINE_TILES
+): string[] {
+  const points = [{ lat: city.center_lat, lng: city.center_lng }, ...pinCoords];
+  const tileUrls = new Set<string>();
+
+  const addTile = (z: number, x: number, y: number) => {
+    if (tileUrls.size >= maxTiles) return;
+    const maxCoord = Math.pow(2, z) - 1;
+    if (x < 0 || y < 0 || x > maxCoord || y > maxCoord) return;
+    const url = tileTemplate
+      .replace('{z}', String(z))
+      .replace('{x}', String(x))
+      .replace('{y}', String(y));
+    tileUrls.add(url);
+  };
+
+  // 1. City-wide overview zooms (11 & 12) covering the full bounding box of all pins
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  for (const p of points) {
+    if (p.lat < minLat) minLat = p.lat;
+    if (p.lat > maxLat) maxLat = p.lat;
+    if (p.lng < minLng) minLng = p.lng;
+    if (p.lng > maxLng) maxLng = p.lng;
+  }
+  const pad = 0.02;
+  for (const z of [11, 12]) {
+    const xMin = lngToTileX(minLng - pad, z);
+    const xMax = lngToTileX(maxLng + pad, z);
+    const yMin = latToTileY(maxLat + pad, z);
+    const yMax = latToTileY(minLat - pad, z);
+    for (let x = xMin; x <= xMax; x++) {
+      for (let y = yMin; y <= yMax; y++) {
+        addTile(z, x, y);
+      }
+    }
+  }
+
+  // 2. Mid-level zoom-13 tiles around city center and every saved pin (3x3)
+  for (const p of points) {
+    if (tileUrls.size >= maxTiles) break;
+    const cx = lngToTileX(p.lng, 13);
+    const cy = latToTileY(p.lat, 13);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        addTile(13, cx + dx, cy + dy);
+      }
+    }
+  }
+
+  // 3. High-detail zoom-14 tiles around every saved pin (center tile first, then 3x3 ring)
+  for (const p of points) {
+    if (tileUrls.size >= maxTiles) break;
+    addTile(14, lngToTileX(p.lng, 14), latToTileY(p.lat, 14));
+  }
+  for (const p of points) {
+    if (tileUrls.size >= maxTiles) break;
+    const cx = lngToTileX(p.lng, 14);
+    const cy = latToTileY(p.lat, 14);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        if (dx === 0 && dy === 0) continue;
+        addTile(14, cx + dx, cy + dy);
+      }
+    }
+  }
+
+  return Array.from(tileUrls);
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new DOMException('Map caching aborted', 'AbortError');
+  }
+}
+
 export async function cacheCityMapForOffline(
   city: City,
   pinCoords: Array<{ lat: number; lng: number }>,
-  onProgress?: (done: number, total: number) => void
+  onProgress?: (done: number, total: number) => void,
+  signal?: AbortSignal
 ): Promise<{ cachedCount: number; failedCount: number }> {
+  throwIfAborted(signal);
   if (!navigator.onLine) {
     throw new Error('Connect to Wi-Fi first to cache map tiles.');
   }
@@ -81,6 +172,7 @@ export async function cacheCityMapForOffline(
     caches.open(STYLE_CACHE_NAME),
     caches.open(TILE_CACHE_NAME)
   ]);
+  throwIfAborted(signal);
 
   // 1. Cache Style JSON & TileJSON in map-style-cache (matching Workbox's StaleWhileRevalidate route),
   //    and collect Sprites, basic English/Latin Font Glyphs, and vector tiles for map-tiles-cache.
@@ -89,7 +181,7 @@ export async function cacheCityMapForOffline(
   let styleCached = false;
 
   try {
-    const styleRes = await fetch(STYLE_URL);
+    const styleRes = await fetch(STYLE_URL, { signal });
     if (styleRes.ok) {
       await styleCache.put(STYLE_URL, styleRes.clone());
       styleCached = true;
@@ -117,13 +209,14 @@ export async function cacheCityMapForOffline(
 
       const sources = Object.values(styleJson.sources ?? {});
       for (const src of sources) {
+        throwIfAborted(signal);
         if (src.tiles && src.tiles.length > 0) {
           tileTemplate = src.tiles[0];
           break;
         }
         if (src.url) {
           try {
-            const tjRes = await fetch(src.url);
+            const tjRes = await fetch(src.url, { signal });
             if (tjRes.ok) {
               await styleCache.put(src.url, tjRes.clone());
               const tj = (await tjRes.json()) as TileJson;
@@ -132,88 +225,30 @@ export async function cacheCityMapForOffline(
                 break;
               }
             }
-          } catch {
+          } catch (err) {
+            if (err instanceof DOMException && err.name === 'AbortError') throw err;
             // Ignore tilejson failure
           }
         }
       }
     }
-  } catch {
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
     throw new Error('Could not reach map tile server right now.');
   }
 
+  throwIfAborted(signal);
   if (!styleCached) {
     throw new Error('Could not download map style right now.');
   }
 
-  const points = [{ lat: city.center_lat, lng: city.center_lng }, ...pinCoords];
-
   if (tileTemplate) {
-    const MAX_TILES = 140;
-    const tileUrls = new Set<string>();
-
-    const addTile = (z: number, x: number, y: number) => {
-      if (tileUrls.size >= MAX_TILES) return;
-      const url = tileTemplate!
-        .replace('{z}', String(z))
-        .replace('{x}', String(x))
-        .replace('{y}', String(y));
-      tileUrls.add(url);
-    };
-
-    // 2. High-detail zoom-14 tiles directly around EVERY saved pin (3x3 tiles = ~4.5 mi x 4.5 mi each)
-    //    MapLibre automatically overzooms zoom-14 vector tiles smoothly to street/building level (z15-18).
-    for (const p of points) {
-      const cx = lngToTileX(p.lng, 14);
-      const cy = latToTileY(p.lat, 14);
-      for (let dx = -1; dx <= 1; dx++) {
-        for (let dy = -1; dy <= 1; dy++) {
-          addTile(14, cx + dx, cy + dy);
-        }
-      }
-    }
-
-    // 3. Mid-level zoom-13 tiles around every pin (3x3) for smooth zooming out
-    for (const p of points) {
-      const cx = lngToTileX(p.lng, 13);
-      const cy = latToTileY(p.lat, 13);
-      for (let dx = -1; dx <= 1; dx++) {
-        for (let dy = -1; dy <= 1; dy++) {
-          addTile(13, cx + dx, cy + dy);
-        }
-      }
-    }
-
-    // 4. City-wide overview zooms (11 & 12) covering the full bounding box of all pins
-    let minLat = Infinity;
-    let maxLat = -Infinity;
-    let minLng = Infinity;
-    let maxLng = -Infinity;
-    for (const p of points) {
-      if (p.lat < minLat) minLat = p.lat;
-      if (p.lat > maxLat) maxLat = p.lat;
-      if (p.lng < minLng) minLng = p.lng;
-      if (p.lng > maxLng) maxLng = p.lng;
-    }
-    const pad = 0.02;
-    for (const z of [11, 12]) {
-      const xMin = lngToTileX(minLng - pad, z);
-      const xMax = lngToTileX(maxLng + pad, z);
-      const yMin = latToTileY(maxLat + pad, z);
-      const yMax = latToTileY(minLat - pad, z);
-      for (let x = xMin; x <= xMax; x++) {
-        for (let y = yMin; y <= yMax; y++) {
-          addTile(z, x, y);
-        }
-      }
-    }
-
-    for (const url of tileUrls) {
+    for (const url of buildCityTileUrls(tileTemplate, city, pinCoords, DEFAULT_MAX_OFFLINE_TILES)) {
       urlsToCache.add(url);
     }
   }
 
-  // 5. Fetch & store in small concurrent batches
+  // 2. Fetch & store in small concurrent batches
   const list = Array.from(urlsToCache);
   let done = 0;
   let cachedCount = 0;
@@ -223,15 +258,17 @@ export async function cacheCityMapForOffline(
   onProgress?.(0, list.length);
 
   for (let i = 0; i < list.length; i += BATCH_SIZE) {
+    throwIfAborted(signal);
     const batch = list.slice(i, i + BATCH_SIZE);
     await Promise.all(
       batch.map(async (url) => {
+        if (signal?.aborted) return;
         try {
           const existing = await tileCache.match(url);
           if (existing) {
             cachedCount += 1;
           } else {
-            const res = await fetch(url);
+            const res = await fetch(url, { signal });
             if (res.ok) {
               await tileCache.put(url, res);
               cachedCount += 1;
@@ -239,16 +276,20 @@ export async function cacheCityMapForOffline(
               failedCount += 1;
             }
           }
-        } catch {
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
           failedCount += 1;
         } finally {
-          done += 1;
-          onProgress?.(done, list.length);
+          if (!signal?.aborted) {
+            done += 1;
+            onProgress?.(done, list.length);
+          }
         }
       })
     );
   }
 
+  throwIfAborted(signal);
   if (cachedCount > 0) {
     markCityCached(city.id);
   }

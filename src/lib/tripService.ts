@@ -557,10 +557,22 @@ export async function batchUpdateItinerarySortOrder(
       await updateQueuedInsertPayload('itinerary_items', u.id, { sort_order: u.sort_order });
     }
 
-    const failed = results.some((r) => Boolean(r.error));
-    if (!failed) {
+    const failedRemote = remoteUpdates.filter((_, idx) => Boolean(results[idx]?.error));
+    if (failedRemote.length === 0) {
       return { nextData, queued: false, error: null };
     }
+
+    for (const u of failedRemote) {
+      await enqueueMutation({
+        id: makeId(),
+        table: 'itinerary_items',
+        action: 'update',
+        rowId: u.id,
+        payload: { sort_order: u.sort_order },
+        createdAt: nowIso
+      });
+    }
+    return { nextData, queued: true, error: null };
   }
 
   if (useRemote && supabase) {
@@ -675,10 +687,22 @@ export async function batchUpdateDayEntrySortOrder(
       await updateQueuedInsertPayload(tableForKind(u.kind), u.id, { sort_order: u.sort_order });
     }
 
-    const failed = results.some((r) => Boolean(r.error));
-    if (!failed) {
+    const failedRemote = remoteUpdates.filter((_, idx) => Boolean(results[idx]?.error));
+    if (failedRemote.length === 0) {
       return { nextData, queued: false, error: null };
     }
+
+    for (const u of failedRemote) {
+      await enqueueMutation({
+        id: makeId(),
+        table: tableForKind(u.kind),
+        action: 'update',
+        rowId: u.id,
+        payload: { sort_order: u.sort_order },
+        createdAt: nowIso
+      });
+    }
+    return { nextData, queued: true, error: null };
   }
 
   if (useRemote && supabase) {

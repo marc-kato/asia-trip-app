@@ -33,10 +33,12 @@ import {
   type NewTravelDayInput
 } from './tripService';
 import { safeHttpUrl } from './url';
+import { mergeTripDataMutation } from './tripMerge';
 
 export interface AssistantExecutorDeps {
   getLatestData: () => TripData | null;
   commitTripData: (next: TripData) => void;
+  commitMutation?: (base: TripData, mutated: TripData) => TripData;
   syncPendingCount: () => Promise<void>;
   currentTraveler: Traveler;
   activeCity: City;
@@ -48,6 +50,15 @@ export interface AssistantExecutorDeps {
     showOverview?: boolean;
   }) => void;
   onNotify?: (msg: string) => void;
+}
+
+function commitMerged(deps: AssistantExecutorDeps, base: TripData, mutated: TripData): TripData {
+  if (deps.commitMutation) {
+    return deps.commitMutation(base, mutated);
+  }
+  const merged = mergeTripDataMutation(base, mutated, deps.getLatestData());
+  deps.commitTripData(merged);
+  return merged;
 }
 
 const VALID_ITEM_CATEGORIES = new Set<ItemCategory>([
@@ -161,7 +172,7 @@ export async function executeAssistantAction(
         deps.useRemote
       );
       if (error) return { error };
-      deps.commitTripData(nextData);
+      commitMerged(deps, latest, nextData);
       void deps.syncPendingCount();
 
       const updatedItem = nextData.itineraryItems.find((it) => it.id === item.id) ?? item;
@@ -183,7 +194,7 @@ export async function executeAssistantAction(
             deps.useRemote
           );
           if (res.error) return res.error;
-          deps.commitTripData(res.nextData);
+          commitMerged(deps, cur, res.nextData);
           void deps.syncPendingCount();
           return null;
         }
@@ -216,7 +227,7 @@ export async function executeAssistantAction(
 
       const { nextData, error } = await toggleDocCheck(doc, targetTravelerId, latest, deps.useRemote);
       if (error) return { error };
-      deps.commitTripData(nextData);
+      commitMerged(deps, latest, nextData);
       void deps.syncPendingCount();
 
       return {
@@ -232,7 +243,7 @@ export async function executeAssistantAction(
           if (!curDoc) return 'Item no longer exists.';
           const res = await toggleDocCheck(curDoc, targetTravelerId, cur, deps.useRemote);
           if (res.error) return res.error;
-          deps.commitTripData(res.nextData);
+          commitMerged(deps, cur, res.nextData);
           void deps.syncPendingCount();
           return null;
         }
@@ -251,7 +262,7 @@ export async function executeAssistantAction(
         deps.useRemote
       );
       if (error) return { error };
-      deps.commitTripData(nextData);
+      commitMerged(deps, latest, nextData);
       void deps.syncPendingCount();
 
       const addedDoc = nextData.docs.find((d) => !prevIds.has(d.id));
@@ -265,7 +276,7 @@ export async function executeAssistantAction(
               if (!cur) return 'Trip data unavailable.';
               const res = await deleteShoppingItem(addedDoc.id, cur, deps.useRemote);
               if (res.error) return res.error;
-              deps.commitTripData(res.nextData);
+              commitMerged(deps, cur, res.nextData);
               void deps.syncPendingCount();
               return null;
             }
@@ -285,7 +296,7 @@ export async function executeAssistantAction(
 
       const { nextData, error } = await deleteShoppingItem(doc.id, latest, deps.useRemote);
       if (error) return { error };
-      deps.commitTripData(nextData);
+      commitMerged(deps, latest, nextData);
       void deps.syncPendingCount();
 
       return {
@@ -311,6 +322,7 @@ export async function executeAssistantAction(
       const lng = resolved.location.lng ?? targetCity.center_lng;
       const finalName = resolved.location.name || placeName;
 
+      const freshBeforeSave = deps.getLatestData() ?? latest;
       const { nextData, error } = await upsertCheckIn(
         {
           traveler_id: deps.currentTraveler.id,
@@ -321,11 +333,11 @@ export async function executeAssistantAction(
           status,
           note
         },
-        latest,
+        freshBeforeSave,
         deps.useRemote
       );
       if (error) return { error };
-      deps.commitTripData(nextData);
+      commitMerged(deps, freshBeforeSave, nextData);
 
       return {
         error: null,
@@ -352,12 +364,12 @@ export async function executeAssistantAction(
               deps.useRemote
             );
             if (res.error) return res.error;
-            deps.commitTripData(res.nextData);
+            commitMerged(deps, cur, res.nextData);
             return null;
           }
           const res = await clearCheckIn(deps.currentTraveler.id, cur, deps.useRemote);
           if (res.error) return res.error;
-          deps.commitTripData(res.nextData);
+          commitMerged(deps, cur, res.nextData);
           return null;
         }
       };
@@ -376,7 +388,7 @@ export async function executeAssistantAction(
         deps.useRemote
       );
       if (error) return { error };
-      deps.commitTripData(nextData);
+      commitMerged(deps, latest, nextData);
 
       return {
         error: null,
@@ -399,7 +411,7 @@ export async function executeAssistantAction(
             deps.useRemote
           );
           if (res.error) return res.error;
-          deps.commitTripData(res.nextData);
+          commitMerged(deps, cur, res.nextData);
           return null;
         }
       };
@@ -478,7 +490,8 @@ export async function executeAssistantAction(
 
       const locFields = buildLocationFields(locations);
 
-      const sameBucket = latest.itineraryItems.filter(
+      const freshBeforeAdd = deps.getLatestData() ?? latest;
+      const sameBucket = freshBeforeAdd.itineraryItems.filter(
         (it) => it.city_id === cityId && it.item_date === itemDate
       );
       const nextSortOrder =
@@ -505,10 +518,10 @@ export async function executeAssistantAction(
         created_by: deps.currentTraveler.id
       };
 
-      const prevIds = new Set(latest.itineraryItems.map((it) => it.id));
-      const { nextData, error } = await addItineraryItem(input, latest, deps.useRemote);
+      const prevIds = new Set(freshBeforeAdd.itineraryItems.map((it) => it.id));
+      const { nextData, error } = await addItineraryItem(input, freshBeforeAdd, deps.useRemote);
       if (error) return { error };
-      deps.commitTripData(nextData);
+      commitMerged(deps, freshBeforeAdd, nextData);
       void deps.syncPendingCount();
 
       const created = nextData.itineraryItems.find((it) => !prevIds.has(it.id));
@@ -535,7 +548,7 @@ export async function executeAssistantAction(
               if (!cur) return 'Trip data unavailable.';
               const res = await deleteItineraryItem(created.id, cur, deps.useRemote);
               if (res.error) return res.error;
-              deps.commitTripData(res.nextData);
+              commitMerged(deps, cur, res.nextData);
               void deps.syncPendingCount();
               return null;
             }
@@ -692,16 +705,19 @@ export async function executeAssistantAction(
         patch.lng = locFields.lng;
       }
 
-      const prevLocationsSnapshot = currentLocs.map((l) => ({ ...l }));
-      const prevSnapshot: ItineraryItem = { ...existing };
+      const freshBeforeUpdate = deps.getLatestData() ?? latest;
+      const freshExisting =
+        freshBeforeUpdate.itineraryItems.find((it) => it.id === existing.id) ?? existing;
+      const prevLocationsSnapshot = getItemLocations(freshExisting).map((l) => ({ ...l }));
+      const prevSnapshot: ItineraryItem = { ...freshExisting };
       const { nextData, error } = await updateItineraryItem(
         existing.id,
         patch,
-        latest,
+        freshBeforeUpdate,
         deps.useRemote
       );
       if (error) return { error };
-      deps.commitTripData(nextData);
+      commitMerged(deps, freshBeforeUpdate, nextData);
       void deps.syncPendingCount();
 
       const planTitle = patch.title ?? existing.title;
@@ -742,7 +758,7 @@ export async function executeAssistantAction(
           };
           const res = await updateItineraryItem(prevSnapshot.id, restorePatch, cur, deps.useRemote);
           if (res.error) return res.error;
-          deps.commitTripData(res.nextData);
+          commitMerged(deps, cur, res.nextData);
           void deps.syncPendingCount();
           return null;
         }
@@ -759,7 +775,7 @@ export async function executeAssistantAction(
 
       const { nextData, error } = await deleteItineraryItem(existing.id, latest, deps.useRemote);
       if (error) return { error };
-      deps.commitTripData(nextData);
+      commitMerged(deps, latest, nextData);
       void deps.syncPendingCount();
       deps.onNotify?.(`Deleted "${existing.title}".`);
 
@@ -800,7 +816,7 @@ export async function executeAssistantAction(
       const prevTravelDayIds = new Set((latest.travelDays ?? []).map((td) => td.id));
       const { nextData, error } = await saveTravelDay(input, editingId, latest, deps.useRemote);
       if (error) return { error };
-      deps.commitTripData(nextData);
+      commitMerged(deps, latest, nextData);
       deps.onNotify?.(`Saved travel day "${title}".`);
 
       const savedDay =

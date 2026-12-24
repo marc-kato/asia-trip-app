@@ -318,29 +318,42 @@ export function TripAssistantModal({
       errorMessage: undefined
     }));
 
-    const result = await onExecuteAction(
-      card.action,
-      card.resolvedPlace ?? null,
-      card.resolvedPlaces
-    );
-    if (result.error) {
+    try {
+      const result = await onExecuteAction(
+        card.action,
+        card.resolvedPlace ?? null,
+        card.resolvedPlaces
+      );
+      if (!mountedRef.current) return;
+      if (result.error) {
+        updateActionState(messageId, card.action.id, (prev) => ({
+          ...prev,
+          status: 'error',
+          errorMessage: result.error ?? 'Could not apply this action.'
+        }));
+        return;
+      }
+
+      updateActionState(messageId, card.action.id, (prev) => ({
+        ...prev,
+        status: 'applied',
+        detailText: result.detailText ?? prev.detailText,
+        undoLabel: result.undoLabel,
+        undoFn: result.undoFn,
+        savedItemId: result.savedItemId,
+        savedTravelDayId: result.savedTravelDayId
+      }));
+    } catch (err) {
+      if (!mountedRef.current) return;
       updateActionState(messageId, card.action.id, (prev) => ({
         ...prev,
         status: 'error',
-        errorMessage: result.error ?? 'Could not apply this action.'
+        errorMessage:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Could not apply this action. Please try again.'
       }));
-      return;
     }
-
-    updateActionState(messageId, card.action.id, (prev) => ({
-      ...prev,
-      status: 'applied',
-      detailText: result.detailText ?? prev.detailText,
-      undoLabel: result.undoLabel,
-      undoFn: result.undoFn,
-      savedItemId: result.savedItemId,
-      savedTravelDayId: result.savedTravelDayId
-    }));
   }
 
   function handleApplyCardEdit(
@@ -407,21 +420,33 @@ export function TripAssistantModal({
       errorMessage: undefined
     }));
 
-    const err = await card.undoFn();
-    if (err) {
+    try {
+      const err = await card.undoFn();
+      if (!mountedRef.current) return;
+      if (err) {
+        updateActionState(messageId, card.action.id, (prev) => ({
+          ...prev,
+          status: 'applied',
+          errorMessage: `Undo failed: ${err}`
+        }));
+        return;
+      }
+
+      updateActionState(messageId, card.action.id, (prev) => ({
+        ...prev,
+        status: 'undone',
+        undoFn: undefined
+      }));
+    } catch (err) {
+      if (!mountedRef.current) return;
       updateActionState(messageId, card.action.id, (prev) => ({
         ...prev,
         status: 'applied',
-        errorMessage: `Undo failed: ${err}`
+        errorMessage: `Undo failed: ${
+          err instanceof Error && err.message ? err.message : 'Unexpected error.'
+        }`
       }));
-      return;
     }
-
-    updateActionState(messageId, card.action.id, (prev) => ({
-      ...prev,
-      status: 'undone',
-      undoFn: undefined
-    }));
   }
 
   function handleCancelAction(messageId: string, actionId: string) {
@@ -529,6 +554,7 @@ export function TripAssistantModal({
         context,
         signal: controller.signal
       });
+      if (!mountedRef.current) return;
 
       const assistantMsgId = makeMsgId();
       const actionCards: ActionCardState[] = res.actions.map((action) => ({
@@ -555,6 +581,7 @@ export function TripAssistantModal({
 
       // Auto-execute tier="auto" actions sequentially, and enrich place previews for tier="confirm" plans
       for (const card of actionCards) {
+        if (!mountedRef.current) break;
         if (card.action.tier === 'auto') {
           await runActionCard(assistantMsgId, card);
         } else if (card.action.tool === 'add_plan' || card.action.tool === 'update_plan') {
@@ -563,6 +590,7 @@ export function TripAssistantModal({
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (!mountedRef.current) return;
       setMessages((prev) => [
         ...prev,
         {
@@ -574,8 +602,12 @@ export function TripAssistantModal({
         }
       ]);
     } finally {
-      setSending(false);
-      abortRef.current = null;
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
+      if (mountedRef.current) {
+        setSending(false);
+      }
     }
   }
 

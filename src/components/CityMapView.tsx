@@ -121,7 +121,10 @@ export function CityMapView({
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const mapLoadedRef = useRef(false);
-  const markersRef = useRef<maplibregl.Marker[]>([]);
+  const markersByKeyRef = useRef<
+    Map<string, { marker: maplibregl.Marker; el: HTMLButtonElement; pin: MapPinItem }>
+  >(new Map());
+  const cacheAbortRef = useRef<AbortController | null>(null);
   const gpsMarkerRef = useRef<maplibregl.Marker | null>(null);
   const customOriginMarkerRef = useRef<maplibregl.Marker | null>(null);
   const watchIdRef = useRef<number | null>(null);
@@ -158,10 +161,13 @@ export function CityMapView({
   const [route, setRoute] = useState<RouteResult | null>(null);
   const [showSteps, setShowSteps] = useState(true);
 
-  const savedOrigin: SavedMapOrigin =
-    savedOriginState.scopeKey === originScopeKey
-      ? savedOriginState.origin
-      : loadSavedMapOrigin(currentTravelerId, city.id);
+  const savedOrigin: SavedMapOrigin = useMemo(
+    () =>
+      savedOriginState.scopeKey === originScopeKey
+        ? savedOriginState.origin
+        : loadSavedMapOrigin(currentTravelerId, city.id),
+    [savedOriginState, originScopeKey, currentTravelerId, city.id]
+  );
 
   // Live In-App Navigation state
   const [navigating, setNavigating] = useState(false);
@@ -491,6 +497,7 @@ export function CityMapView({
   }
 
   function stopNavigation() {
+    navigatingRef.current = false;
     setNavigating(false);
     setArrived(false);
     setCurrentStepIdx(0);
@@ -598,8 +605,10 @@ export function CityMapView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navigating, gpsCoords, route, currentStepIdx, selectedPin?.key, voiceEnabled]);
 
-  // Reset route & navigation when switching cities
+  // Reset route, navigation, and in-flight tile caching when switching cities
   useEffect(() => {
+    cacheAbortRef.current?.abort();
+    cacheAbortRef.current = null;
     stopNavigation();
     setUseGpsOrigin(false);
     setDirectionsOpen(false);
@@ -610,14 +619,24 @@ export function CityMapView({
 
   async function handleCacheCityMap() {
     if (cachingMap) return;
+    cacheAbortRef.current?.abort();
+    const controller = new AbortController();
+    cacheAbortRef.current = controller;
+
     setCachingMap(true);
     setCacheLabel('Preparing…');
     try {
       const { cachedCount, failedCount } = await cacheCityMapForOffline(
         city,
         pins.map((p) => ({ lat: p.lat, lng: p.lng })),
-        (done, total) => setCacheLabel(`Caching ${done}/${total}…`)
+        (done, total) => {
+          if (mountedRef.current && !controller.signal.aborted) {
+            setCacheLabel(`Caching ${done}/${total}…`);
+          }
+        },
+        controller.signal
       );
+      if (!mountedRef.current || controller.signal.aborted) return;
       setCachedCityIds(loadCachedCityIds());
       setCacheLabel(
         cachedCount > 0
@@ -625,17 +644,27 @@ export function CityMapView({
           : `Could not cache ${city.name} tiles right now. Try again on Wi-Fi.`
       );
     } catch (err) {
-      setCacheLabel(err instanceof Error ? err.message : 'Map cache failed.');
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (mountedRef.current) {
+        setCacheLabel(err instanceof Error ? err.message : 'Map cache failed.');
+      }
     } finally {
-      setCachingMap(false);
+      if (cacheAbortRef.current === controller) {
+        cacheAbortRef.current = null;
+      }
+      if (mountedRef.current) {
+        setCachingMap(false);
+      }
     }
   }
 
-  // Cleanup GPS watch + wake lock on unmount
+  // Cleanup GPS watch, wake lock, and in-flight tile cache on unmount
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      cacheAbortRef.current?.abort();
+      cacheAbortRef.current = null;
       navigatingRef.current = false;
       stopNavigation();
     };
@@ -757,8 +786,11 @@ export function CityMapView({
         drawRouteOnMap(routeRef.current, travelModeRef.current, !navigatingRef.current);
       }
     });
-    map.on('error', () => {
-      // Tile fetches can fail gracefully when offline on uncached areas; keep UI functional
+    map.on('error', (evt) => {
+      // Tile fetches can fail gracefully when offline on uncached areas; log in DEV for diagnosis
+      if (import.meta.env.DEV) {
+        console.warn('[CityMapView] MapLibre error:', evt?.error ?? evt);
+      }
     });
     map.on('dragstart', () => {
       updateFollowGps(false);
@@ -766,8 +798,8 @@ export function CityMapView({
     mapRef.current = map;
 
     return () => {
-      markersRef.current.forEach((m) => m.remove());
-      markersRef.current = [];
+      markersByKeyRef.current.forEach(({ marker }) => marker.remove());
+      markersByKeyRef.current.clear();
       gpsMarkerRef.current?.remove();
       gpsMarkerRef.current = null;
       customOriginMarkerRef.current?.remove();
@@ -832,18 +864,19 @@ export function CityMapView({
       controller.signal
     )
       .then((res) => {
+        if (controller.signal.aborted || !mountedRef.current) return;
         setRoute(res);
         setCurrentStepIdx(0);
         lastSpokenStepRef.current = -1;
         drawRouteOnMap(res, travelMode, !navigatingRef.current);
       })
       .catch((err) => {
-        if ((err as Error).name !== 'AbortError') {
+        if (!controller.signal.aborted && mountedRef.current && (err as Error).name !== 'AbortError') {
           setRoute(null);
         }
       })
       .finally(() => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && mountedRef.current) {
           setRouteLoading(false);
         }
       });
@@ -852,60 +885,71 @@ export function CityMapView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [directionsOpen, selectedPin?.key, routeOriginKey, travelMode, rerouteTick]);
 
-  // Render markers whenever visiblePins or selectedPin changes
+  const applyMarkerStyle = (el: HTMLButtonElement, pin: MapPinItem, isSelected: boolean) => {
+    if (pin.kind === 'checkin') {
+      const isHere = pin.checkInStatus === 'here';
+      const bg = isHere ? '#059669' : '#d97706';
+      el.textContent = pin.initials ?? '?';
+      el.style.width = isSelected ? '34px' : '28px';
+      el.style.height = isSelected ? '34px' : '28px';
+      el.style.borderRadius = '9999px';
+      el.style.backgroundColor = bg;
+      el.style.color = '#ffffff';
+      el.style.fontSize = '11px';
+      el.style.fontWeight = '700';
+      el.style.display = 'flex';
+      el.style.alignItems = 'center';
+      el.style.justifyContent = 'center';
+      el.style.border = isHere ? '3px solid #ffffff' : '2.5px dashed #fef3c7';
+      el.style.boxShadow = isSelected
+        ? `0 0 0 5px ${isHere ? 'rgba(5,150,105,0.35)' : 'rgba(217,119,6,0.35)'}, 0 4px 10px rgba(0,0,0,0.3)`
+        : '0 2px 8px rgba(0,0,0,0.28)';
+    } else {
+      el.style.width = isSelected ? '26px' : '18px';
+      el.style.height = isSelected ? '26px' : '18px';
+      el.style.borderRadius = '9999px';
+      el.style.backgroundColor = PIN_COLORS[pin.kind];
+      el.style.border = '3px solid #ffffff';
+      el.style.boxShadow = isSelected
+        ? '0 0 0 4px rgba(15, 118, 110, 0.28), 0 4px 10px rgba(0,0,0,0.28)'
+        : '0 2px 6px rgba(0,0,0,0.25)';
+    }
+    el.style.zIndex = isSelected ? '20' : pin.kind === 'checkin' ? '10' : '1';
+    el.style.cursor = 'pointer';
+  };
+
+  // Create/update MapLibre markers only when visiblePins changes (reusing DOM nodes across taps)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    markersRef.current.forEach((m) => m.remove());
-    markersRef.current = [];
+    markersByKeyRef.current.forEach(({ marker }) => marker.remove());
+    markersByKeyRef.current.clear();
 
     for (const pin of visiblePins) {
-      const isSelected = selectedPin?.key === pin.key;
       const el = document.createElement('button');
       el.type = 'button';
       el.title = pin.name;
       el.setAttribute('aria-label', pin.name);
+      applyMarkerStyle(el, pin, selectedPin?.key === pin.key);
 
-      if (pin.kind === 'checkin') {
-        const isHere = pin.checkInStatus === 'here';
-        const bg = isHere ? '#059669' : '#d97706';
-        el.textContent = pin.initials ?? '?';
-        el.style.width = isSelected ? '34px' : '28px';
-        el.style.height = isSelected ? '34px' : '28px';
-        el.style.borderRadius = '9999px';
-        el.style.backgroundColor = bg;
-        el.style.color = '#ffffff';
-        el.style.fontSize = '11px';
-        el.style.fontWeight = '700';
-        el.style.display = 'flex';
-        el.style.alignItems = 'center';
-        el.style.justifyContent = 'center';
-        el.style.border = isHere ? '3px solid #ffffff' : '2.5px dashed #fef3c7';
-        el.style.boxShadow = isSelected
-          ? `0 0 0 5px ${isHere ? 'rgba(5,150,105,0.35)' : 'rgba(217,119,6,0.35)'}, 0 4px 10px rgba(0,0,0,0.3)`
-          : '0 2px 8px rgba(0,0,0,0.28)';
-      } else {
-        el.style.width = isSelected ? '26px' : '18px';
-        el.style.height = isSelected ? '26px' : '18px';
-        el.style.borderRadius = '9999px';
-        el.style.backgroundColor = PIN_COLORS[pin.kind];
-        el.style.border = '3px solid #ffffff';
-        el.style.boxShadow = isSelected
-          ? '0 0 0 4px rgba(15, 118, 110, 0.28), 0 4px 10px rgba(0,0,0,0.28)'
-          : '0 2px 6px rgba(0,0,0,0.25)';
-      }
-
-      el.style.cursor = 'pointer';
       el.addEventListener('click', () => {
         setSelectedKey(pin.key);
         map.flyTo({ center: [pin.lng, pin.lat], zoom: Math.max(map.getZoom(), 13.5), duration: 450 });
       });
 
       const marker = new maplibregl.Marker({ element: el }).setLngLat([pin.lng, pin.lat]).addTo(map);
-      markersRef.current.push(marker);
+      markersByKeyRef.current.set(pin.key, { marker, el, pin });
     }
-  }, [visiblePins, selectedPin?.key]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visiblePins]);
+
+  // Update active marker highlight in place on selection changes without recreating DOM elements
+  useEffect(() => {
+    markersByKeyRef.current.forEach(({ el, pin }, key) => {
+      applyMarkerStyle(el, pin, selectedPin?.key === key);
+    });
+  }, [selectedPin?.key, visiblePins]);
 
   // Render a distinct anchor marker when a custom starting area is active
   useEffect(() => {

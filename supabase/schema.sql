@@ -800,6 +800,7 @@ create table if not exists private.edge_rate_limit_events (
 create index if not exists edge_rate_limit_events_bucket_created_idx
   on private.edge_rate_limit_events (bucket_key, created_at desc);
 
+alter table private.edge_rate_limit_events enable row level security;
 revoke all on table private.edge_rate_limit_events from public, anon, authenticated;
 
 create or replace function public.check_edge_rate_limit(
