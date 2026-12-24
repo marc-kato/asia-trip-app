@@ -1,5 +1,4 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Session } from '@supabase/supabase-js';
 import {
   AlertCircle,
   Bell,
@@ -18,55 +17,13 @@ import {
   Wifi,
   X
 } from 'lucide-react';
-import { isSupabaseConfigured, supabase } from './lib/supabase';
-import { clearOfflineData, loadPendingMutations, saveCachedTrip, setOfflineOwner } from './lib/offlineStore';
-import { mergeTripDataMutation } from './lib/tripMerge';
-import { clearPlaceDetailsCache } from './lib/placeDetails';
-import { clearPlaceSearchCache, type PlaceResult } from './lib/placeSearch';
+import type { PlaceResult } from './lib/placeSearch';
 import { applyTheme, getSavedTheme, type ThemeId } from './lib/theme';
 import { formatReminderTime, getActionableDocReminders } from './lib/docReminders';
 import type { AssistantAction, AssistantChatMessage } from './lib/assistantService';
 import type { TripSearchResult } from './lib/tripSearch';
-import {
-  addCity,
-  addItineraryItem,
-  addShoppingItem,
-  batchUpdateDayEntrySortOrder,
-  batchUpdateItinerarySortOrder,
-  clearCheckIn,
-  deleteCity,
-  deleteFlight,
-  deleteItineraryItem,
-  deleteShoppingItem,
-  deleteStay,
-  deleteTravelDay,
-  fetchTripData,
-  flushPendingMutations,
-  moveItineraryLocation,
-  saveFlight,
-  saveStay,
-  saveTicketDoc,
-  saveTravelDay,
-  toggleDocCheck,
-  toggleItineraryRsvp,
-  updateCheckInStatus,
-  updateCity,
-  updateItineraryItem,
-  updateTravelerRole,
-  upsertCheckIn,
-  type MoveLocationRequest,
-  type NewCityInput,
-  type NewFlightInput,
-  type NewItineraryInput,
-  type NewStayInput,
-  type NewTravelDayInput,
-  type SaveTicketInput,
-  type UpsertCheckInInput
-} from './lib/tripService';
-import type { DayEntrySortUpdate } from './lib/itinerarySort';
-import { getItemLocations, getLocationPinKey } from './lib/itineraryLocations';
-import type { TripData } from './data/fallbackSeed';
-import type { City, DocItem, Flight, ItineraryItem, Stay, TransitMode, TravelDay, TravelerRole } from './data/types';
+import { getLocationPinKey } from './lib/itineraryLocations';
+import type { City, ItineraryItem, TransitMode, TravelDay } from './data/types';
 import { AuthGate } from './components/AuthGate';
 import { ItineraryView } from './components/ItineraryView';
 import type { StaysSectionTab } from './components/StaysFlightsView';
@@ -74,6 +31,9 @@ import type { DocsSectionTab } from './components/DocsView';
 import type { OpenTravelDayRequest } from './components/TripOverviewView';
 import { UpdateBanner } from './components/UpdateBanner';
 import { useAppUpdate } from './lib/useAppUpdate';
+import { useToastNotifications } from './hooks/useToastNotifications';
+import { getLocalTodayIso, useTripSessionAndSync } from './hooks/useTripSessionAndSync';
+import { useTripMutations } from './hooks/useTripMutations';
 
 const CityMapView = lazy(() =>
   import('./components/CityMapView').then((mod) => ({ default: mod.CityMapView }))
@@ -117,78 +77,12 @@ const SearchModal = lazy(() =>
 
 type AppTab = 'itinerary' | 'map' | 'stays' | 'docs';
 
-const LAST_USER_EMAIL_KEY = 'asia-2027-last-email';
-const SUPABASE_AUTH_STORAGE_KEY = 'asia-2027-auth';
-
-interface StoredOfflineAuth {
-  userId: string;
-  email: string;
-}
-
-function safeGetStorage(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function safeRemoveStorage(key: string): void {
-  try {
-    localStorage.removeItem(key);
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-/**
- * Reads Supabase's own persisted auth record for offline/Airplane Mode reopens.
- * Never trusts standalone editable email flags when no Supabase session record exists.
- */
-function readStoredOfflineAuth(): StoredOfflineAuth | null {
-  const raw = safeGetStorage(SUPABASE_AUTH_STORAGE_KEY);
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as {
-      access_token?: unknown;
-      user?: { id?: unknown; email?: unknown };
-    };
-    const token = typeof parsed?.access_token === 'string' ? parsed.access_token.trim() : '';
-    const userId = typeof parsed?.user?.id === 'string' ? parsed.user.id.trim() : '';
-    const email = typeof parsed?.user?.email === 'string' ? parsed.user.email.trim() : '';
-    if (!token || !userId || !email) return null;
-    return { userId, email };
-  } catch {
-    return null;
-  }
-}
-
-function getLocalTodayIso(): string {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
 export default function App() {
-  const [session, setSession] = useState<Session | null>(null);
-  const [offlineAuth, setOfflineAuth] = useState<StoredOfflineAuth | null>(() => readStoredOfflineAuth());
-  const [authChecked, setAuthChecked] = useState(!isSupabaseConfigured);
-  const [previewMode, setPreviewMode] = useState(false);
-
-  const [tripData, setTripData] = useState<TripData | null>(null);
-  const tripDataRef = useRef<TripData | null>(null);
-  const [loadedOnce, setLoadedOnce] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>('itinerary');
   const [activeCityId, setActiveCityId] = useState<number | null>(null);
   const activeCityIdRef = useRef<number | null>(null);
   const [itineraryOverview, setItineraryOverview] = useState<boolean>(false);
   const [staysOverview, setStaysOverview] = useState<boolean>(false);
-  const initialCityResolvedRef = useRef(false);
-  const refreshSeqRef = useRef(0);
-  const lastAuthUserIdRef = useRef<string | null>(offlineAuth?.userId ?? null);
   const [previewTravelerId, setPreviewTravelerId] = useState<number>(1);
   const [focusedPinKey, setFocusedPinKey] = useState<string | null>(null);
   const [focusedPlanRequest, setFocusedPlanRequest] = useState<{
@@ -203,14 +97,6 @@ export default function App() {
     section: DocsSectionTab;
     nonce: number;
   } | null>(null);
-
-  const [isOnline, setIsOnline] = useState<boolean>(() => navigator.onLine);
-  const [syncing, setSyncing] = useState(false);
-  const [pendingCount, setPendingCount] = useState(0);
-  const [toastError, setToastError] = useState<string | null>(null);
-  const toastTimerRef = useRef<number | null>(null);
-  const [toastNotice, setToastNotice] = useState<string | null>(null);
-  const noticeTimerRef = useRef<number | null>(null);
 
   const [planModalOpen, setPlanModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<ItineraryItem | null>(null);
@@ -239,78 +125,19 @@ export default function App() {
     'plan' | 'travel_day' | null
   >(null);
   const [themeId, setThemeId] = useState<ThemeId>(() => getSavedTheme());
-  const lastAutoSyncRef = useRef<number>(0);
   const appUpdate = useAppUpdate();
 
-  const sessionUserId = session?.user.id ?? null;
-  const effectiveOwnerUserId = sessionUserId ?? (!isOnline ? offlineAuth?.userId ?? null : null);
-  const hasOfflineCachedAuth = Boolean(!isOnline && offlineAuth);
-  const useRemote = Boolean(isSupabaseConfigured && !previewMode && (session || hasOfflineCachedAuth));
-  const hasLiveSession = Boolean(isSupabaseConfigured && session && !previewMode);
+  const {
+    toastError,
+    toastNotice,
+    setToastError,
+    setToastNotice,
+    showErrorNotice,
+    showSuccessNotice,
+    clearToasts
+  } = useToastNotifications();
 
-  const commitTripData = useCallback((next: TripData | null) => {
-    tripDataRef.current = next;
-    setTripData(next);
-  }, []);
-
-  const commitMutation = useCallback(
-    (base: TripData, mutated: TripData): TripData => {
-      const current = tripDataRef.current;
-      const merged = mergeTripDataMutation(base, mutated, current);
-      tripDataRef.current = merged;
-      setTripData(merged);
-      if (current && current !== base) {
-        void saveCachedTrip(merged, effectiveOwnerUserId);
-      }
-      return merged;
-    },
-    [effectiveOwnerUserId]
-  );
-
-  const showErrorNotice = useCallback((msg: string) => {
-    setToastError(msg);
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    toastTimerRef.current = window.setTimeout(() => {
-      setToastError(null);
-      toastTimerRef.current = null;
-    }, 6000);
-  }, []);
-
-  const showSuccessNotice = useCallback((msg: string) => {
-    setToastNotice(msg);
-    if (noticeTimerRef.current !== null) {
-      window.clearTimeout(noticeTimerRef.current);
-    }
-    noticeTimerRef.current = window.setTimeout(() => {
-      setToastNotice(null);
-      noticeTimerRef.current = null;
-    }, 4000);
-  }, []);
-
-  const resetLocalUserState = useCallback(async (opts?: { preserveOwnerId?: string | null }) => {
-    refreshSeqRef.current += 1;
-    await clearOfflineData();
-    if (opts?.preserveOwnerId) {
-      await setOfflineOwner(opts.preserveOwnerId);
-    }
-    clearPlaceDetailsCache();
-    clearPlaceSearchCache();
-    safeRemoveStorage(LAST_USER_EMAIL_KEY);
-    safeRemoveStorage('asia-2027-route-cache-v2');
-    safeRemoveStorage('asia-2027-map-origins-v1');
-    safeRemoveStorage('asia-2027-cached-cities-v1');
-    if (!opts?.preserveOwnerId) {
-      setOfflineAuth(null);
-      lastAuthUserIdRef.current = null;
-    }
-    commitTripData(null);
-    setLoadedOnce(false);
-    setLoadError(null);
-    setPendingCount(0);
-    setToastError(null);
-    setToastNotice(null);
+  const handleResetUiState = useCallback(() => {
     setPlanModalOpen(false);
     setEditingItem(null);
     setMovingLocationTarget(null);
@@ -324,163 +151,44 @@ export default function App() {
     setSearchOpen(false);
     setAssistantOpen(false);
     setAssistantMessages([]);
-    initialCityResolvedRef.current = false;
     setActiveCityId(null);
     setItineraryOverview(false);
     setStaysOverview(false);
-    setPreviewMode(false);
-  }, [commitTripData]);
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
-      }
-      if (noticeTimerRef.current !== null) {
-        window.clearTimeout(noticeTimerRef.current);
-      }
-    };
   }, []);
 
-  const syncPendingCount = useCallback(async () => {
-    if (!useRemote) {
-      setPendingCount(0);
-      return;
-    }
-    const list = await loadPendingMutations();
-    setPendingCount(list.length);
-  }, [useRemote]);
-
-  // Track Supabase Auth session, enforce per-user offline ownership, and purge local state on SIGNED_OUT or user switch
-  useEffect(() => {
-    if (!supabase) return;
-    // Clean up deprecated plaintext email key from earlier versions
-    safeRemoveStorage(LAST_USER_EMAIL_KEY);
-
-    supabase.auth.getSession().then(async ({ data }) => {
-      const nextSession = data.session;
-      if (nextSession?.user.id && nextSession.user.email) {
-        const prevOwner = lastAuthUserIdRef.current;
-        if (prevOwner && prevOwner !== nextSession.user.id) {
-          await resetLocalUserState({ preserveOwnerId: nextSession.user.id });
-        } else {
-          await setOfflineOwner(nextSession.user.id);
-        }
-        lastAuthUserIdRef.current = nextSession.user.id;
-        setOfflineAuth({ userId: nextSession.user.id, email: nextSession.user.email });
-      } else if (!navigator.onLine) {
-        setOfflineAuth(readStoredOfflineAuth());
-      } else {
-        setOfflineAuth(null);
-      }
-      setSession(nextSession);
-      setAuthChecked(true);
-    });
-
-    const {
-      data: { subscription }
-    } = supabase.auth.onAuthStateChange((event, nextSession) => {
-      setSession(nextSession);
-      if (nextSession?.user.id && nextSession.user.email) {
-        const nextUserId = nextSession.user.id;
-        const nextEmail = nextSession.user.email;
-        const prevUserId = lastAuthUserIdRef.current;
-        lastAuthUserIdRef.current = nextUserId;
-        setOfflineAuth({ userId: nextUserId, email: nextEmail });
-        if (prevUserId && prevUserId !== nextUserId) {
-          void resetLocalUserState({ preserveOwnerId: nextUserId });
-        } else {
-          void setOfflineOwner(nextUserId);
-        }
-      } else if (event === 'SIGNED_OUT') {
-        void resetLocalUserState();
-      }
-    });
-    return () => subscription.unsubscribe();
-  }, [resetLocalUserState]);
+  const {
+    session,
+    offlineAuth,
+    authChecked,
+    previewMode,
+    setPreviewMode,
+    tripData,
+    tripDataRef,
+    loadedOnce,
+    loadError,
+    isOnline,
+    syncing,
+    pendingCount,
+    hasOfflineCachedAuth,
+    useRemote,
+    hasLiveSession,
+    commitTripData,
+    commitMutation,
+    syncPendingCount,
+    refreshData,
+    handleSignOut
+  } = useTripSessionAndSync({
+    activeTab,
+    activeCityIdRef,
+    onSelectCityId: setActiveCityId,
+    onResetUi: handleResetUiState,
+    showErrorNotice,
+    clearToasts
+  });
 
   useEffect(() => {
     activeCityIdRef.current = activeCityId;
   }, [activeCityId]);
-
-  const refreshData = useCallback(async () => {
-    const seq = ++refreshSeqRef.current;
-    setSyncing(true);
-    try {
-      const result = await fetchTripData(hasLiveSession || hasOfflineCachedAuth, effectiveOwnerUserId);
-      if (seq !== refreshSeqRef.current) return;
-      if (result.droppedCount > 0) {
-        showErrorNotice(
-          result.droppedCount === 1
-            ? '1 offline change could not be synced (insufficient permission or item removed) and was discarded.'
-            : `${result.droppedCount} offline changes could not be synced and were discarded.`
-        );
-      }
-      if (result.data) {
-        commitTripData(result.data);
-        setLoadError(null);
-        if (result.data.cities.length > 0) {
-          const currentCityId = activeCityIdRef.current;
-          if (!initialCityResolvedRef.current) {
-            const today = getLocalTodayIso();
-            const todayCity = result.data.cities.find((c) => today >= c.start_date && today <= c.end_date);
-            if (todayCity) {
-              setActiveCityId(todayCity.id);
-            } else if (currentCityId === null || !result.data.cities.some((c) => c.id === currentCityId)) {
-              setActiveCityId(result.data.cities[0].id);
-            }
-            initialCityResolvedRef.current = true;
-          } else if (currentCityId === null || !result.data.cities.some((c) => c.id === currentCityId)) {
-            setActiveCityId(result.data.cities[0].id);
-          }
-        }
-      } else if (result.error) {
-        setLoadError(result.error);
-      }
-      setPendingCount(result.pendingCount);
-      setLoadedOnce(true);
-    } finally {
-      if (seq === refreshSeqRef.current) {
-        setSyncing(false);
-      }
-    }
-  }, [hasLiveSession, hasOfflineCachedAuth, effectiveOwnerUserId, commitTripData, showErrorNotice]);
-
-  // Initial load once authorized, offline-cached, or in preview mode (keyed on user ID, not session object ref)
-  useEffect(() => {
-    if (sessionUserId || hasOfflineCachedAuth || previewMode) {
-      refreshData();
-    }
-  }, [sessionUserId, hasOfflineCachedAuth, previewMode, refreshData]);
-
-  // Auto-refresh when returning to the app/tab so updates from other travelers appear automatically
-  useEffect(() => {
-    if (!hasLiveSession) return;
-    const maybeRefresh = () => {
-      if (document.visibilityState === 'hidden' || !navigator.onLine) return;
-      const now = Date.now();
-      if (now - lastAutoSyncRef.current > 10000) {
-        lastAutoSyncRef.current = now;
-        refreshData();
-      }
-    };
-    document.addEventListener('visibilitychange', maybeRefresh);
-    window.addEventListener('focus', maybeRefresh);
-    return () => {
-      document.removeEventListener('visibilitychange', maybeRefresh);
-      window.removeEventListener('focus', maybeRefresh);
-    };
-  }, [hasLiveSession, refreshData]);
-
-  // Also refresh when switching tabs (throttled to 10s)
-  useEffect(() => {
-    if (!hasLiveSession || !navigator.onLine) return;
-    const now = Date.now();
-    if (now - lastAutoSyncRef.current > 10000) {
-      lastAutoSyncRef.current = now;
-      refreshData();
-    }
-  }, [activeTab, hasLiveSession, refreshData]);
 
   // Reset scroll to the top when switching tabs (unless jumping to a specific plan)
   useLayoutEffect(() => {
@@ -488,32 +196,6 @@ export default function App() {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab]);
-
-  // Listen for online/offline events & auto-flush pending writes on reconnect
-  useEffect(() => {
-    const onOnline = async () => {
-      setIsOnline(true);
-      if (hasLiveSession) {
-        const flushRes = await flushPendingMutations();
-        if (flushRes.droppedCount > 0) {
-          showErrorNotice(
-            flushRes.droppedCount === 1
-              ? '1 offline change could not be synced and was discarded.'
-              : `${flushRes.droppedCount} offline changes could not be synced and were discarded.`
-          );
-        }
-        await refreshData();
-      }
-    };
-    const onOffline = () => setIsOnline(false);
-
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-    return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-    };
-  }, [hasLiveSession, refreshData, showErrorNotice]);
 
   // Quick Cmd+K / Ctrl+K shortcut to open offline search on desktop
   useEffect(() => {
@@ -532,23 +214,67 @@ export default function App() {
     void appUpdate.checkForUpdate({ force: true });
   }, [refreshData, appUpdate]);
 
-  async function handleSignOut() {
-    try {
-      if (supabase && session) {
-        await supabase.auth.signOut({ scope: navigator.onLine ? 'global' : 'local' });
+  // Resolve signed-in traveler profile (auth_user_id first, then email)
+  const activeAuthUserId = session?.user.id ?? (!isOnline ? offlineAuth?.userId ?? null : null);
+  const activeEmail = session?.user.email ?? (!isOnline ? offlineAuth?.email ?? null : null);
+  const signedInTraveler = tripData
+    ? (activeAuthUserId ? tripData.travelers.find((t) => t.auth_user_id === activeAuthUserId) : undefined) ??
+      (activeEmail
+        ? tripData.travelers.find((t) => t.email?.toLowerCase() === activeEmail.trim().toLowerCase())
+        : undefined)
+    : undefined;
+
+  const currentTraveler = tripData
+    ? previewMode
+      ? (tripData.travelers.find((t) => t.id === previewTravelerId) ?? tripData.travelers[0])
+      : signedInTraveler
+    : undefined;
+
+  const {
+    handleSavePlan,
+    handleDeletePlan,
+    handleMoveLocation,
+    handleReorderItinerary,
+    handleReorderDayEntries,
+    handleSaveStay,
+    handleDeleteStay,
+    handleSaveFlight,
+    handleDeleteFlight,
+    handleToggleRsvp,
+    handleToggleDoc,
+    handleAddShopping,
+    handleDeleteShopping,
+    handleSaveTicket,
+    handleDeleteTicket,
+    handleChangeTravelerRole,
+    handleSaveCity,
+    handleDeleteCity,
+    handleSaveTravelDay,
+    handleDeleteTravelDay,
+    handleSaveCheckIn,
+    handleMarkCheckInLeft,
+    handleClearCheckIn
+  } = useTripMutations({
+    tripDataRef,
+    useRemote,
+    currentTraveler,
+    activeCityId,
+    commitMutation,
+    syncPendingCount,
+    showErrorNotice,
+    showSuccessNotice,
+    onCityCreated: (newCity) => {
+      setActiveCityId(newCity.id);
+      if (activeTab === 'stays') {
+        setStaysOverview(false);
+      } else {
+        setItineraryOverview(false);
       }
-    } catch {
-      // Proceed with local cleanup even if network sign-out fails offline
-      try {
-        await supabase?.auth.signOut({ scope: 'local' });
-      } catch {
-        // ignore
-      }
-    } finally {
-      setSession(null);
-      await resetLocalUserState();
+    },
+    onActiveCityDeleted: (fallbackCityId) => {
+      setActiveCityId(fallbackCityId);
     }
-  }
+  });
 
   if (!authChecked) {
     return (
@@ -609,19 +335,6 @@ export default function App() {
     );
   }
 
-  // Resolve signed-in traveler profile (auth_user_id first, then email)
-  const activeAuthUserId = session?.user.id ?? (!isOnline ? offlineAuth?.userId ?? null : null);
-  const activeEmail = session?.user.email ?? (!isOnline ? offlineAuth?.email ?? null : null);
-  const signedInTraveler =
-    (activeAuthUserId ? tripData.travelers.find((t) => t.auth_user_id === activeAuthUserId) : undefined) ??
-    (activeEmail
-      ? tripData.travelers.find((t) => t.email?.toLowerCase() === activeEmail.trim().toLowerCase())
-      : undefined);
-
-  const currentTraveler = previewMode
-    ? (tripData.travelers.find((t) => t.id === previewTravelerId) ?? tripData.travelers[0])
-    : signedInTraveler;
-
   if (tripData.cities.length === 0 || !currentTraveler) {
     return (
       <main className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
@@ -655,319 +368,12 @@ export default function App() {
     (activeCityId !== null ? tripData.cities.find((c) => c.id === activeCityId) : undefined) ??
     tripData.cities[0];
 
-  async function handleSavePlan(input: NewItineraryInput, editId: number | null): Promise<string | null> {
-    const latest = tripDataRef.current;
-    if (!latest) return 'Trip data not loaded.';
-    if (editId !== null) {
-      const { nextData, error } = await updateItineraryItem(editId, input, latest, useRemote);
-      if (error) return error;
-      commitMutation(latest, nextData);
-      void syncPendingCount();
-      return null;
-    }
-    const { nextData, error } = await addItineraryItem(input, latest, useRemote);
-    if (error) return error;
-    commitMutation(latest, nextData);
-    void syncPendingCount();
-    return null;
-  }
-
-  async function handleDeletePlan(item: ItineraryItem): Promise<boolean> {
-    const latest = tripDataRef.current;
-    if (!latest) return false;
-    if (!window.confirm(`Delete "${item.title}"?`)) return false;
-    const { nextData, error } = await deleteItineraryItem(item.id, latest, useRemote);
-    if (error) {
-      showErrorNotice(error);
-      return false;
-    }
-    commitMutation(latest, nextData);
-    void syncPendingCount();
-    return true;
-  }
-
-  async function handleMoveLocation(req: MoveLocationRequest): Promise<string | null> {
-    const latest = tripDataRef.current;
-    if (!latest) return 'Trip data not loaded.';
-
-    const sourceItem = latest.itineraryItems.find((it) => it.id === req.sourceItemId);
-    const movingSpotName =
-      (sourceItem ? getItemLocations(sourceItem)[req.locationIndex]?.name : null) || 'Location';
-    const destination = req.destination;
-    const destinationLabel =
-      destination.kind === 'existing'
-        ? (latest.itineraryItems.find((it) => it.id === destination.targetItemId)?.title ?? 'destination plan')
-        : destination.title.trim();
-
-    const { nextData, error } = await moveItineraryLocation(req, latest, useRemote);
-    if (nextData !== latest) {
-      commitMutation(latest, nextData);
-      void syncPendingCount();
-    }
-    if (error) return error;
-
-    showSuccessNotice(
-      req.destination.kind === 'existing'
-        ? `Moved "${movingSpotName}" to "${destinationLabel}".`
-        : `Moved "${movingSpotName}" into new plan "${destinationLabel}".`
-    );
-    return null;
-  }
-
-  async function handleReorderItinerary(updates: Array<{ id: number; sort_order: number }>) {
-    const latest = tripDataRef.current;
-    if (!latest || updates.length === 0) return;
-    const { nextData, error } = await batchUpdateItinerarySortOrder(updates, latest, useRemote);
-    if (error) {
-      showErrorNotice(error);
-      return;
-    }
-    commitMutation(latest, nextData);
-    void syncPendingCount();
-  }
-
-  async function handleReorderDayEntries(updates: DayEntrySortUpdate[]) {
-    const latest = tripDataRef.current;
-    if (!latest || updates.length === 0) return;
-    const { nextData, error } = await batchUpdateDayEntrySortOrder(updates, latest, useRemote);
-    if (error) {
-      showErrorNotice(error);
-      return;
-    }
-    commitMutation(latest, nextData);
-    void syncPendingCount();
-  }
-
-  async function handleSaveStay(input: NewStayInput, editId: number | null): Promise<string | null> {
-    const latest = tripDataRef.current;
-    if (!latest) return 'Trip data not loaded.';
-    const { nextData, error } = await saveStay(input, editId, latest, useRemote);
-    if (error) return error;
-    commitMutation(latest, nextData);
-    void syncPendingCount();
-    return null;
-  }
-
-  async function handleDeleteStay(stay: Stay): Promise<boolean> {
-    const latest = tripDataRef.current;
-    if (!latest) return false;
-    if (!window.confirm(`Delete "${stay.name}"?`)) return false;
-    const { nextData, error } = await deleteStay(stay.id, latest, useRemote);
-    if (error) {
-      showErrorNotice(error);
-      return false;
-    }
-    commitMutation(latest, nextData);
-    void syncPendingCount();
-    return true;
-  }
-
-  async function handleSaveFlight(input: NewFlightInput, editId: number | null): Promise<string | null> {
-    const latest = tripDataRef.current;
-    if (!latest) return 'Trip data not loaded.';
-    const { nextData, error } = await saveFlight(input, editId, latest, useRemote);
-    if (error) return error;
-    commitMutation(latest, nextData);
-    void syncPendingCount();
-    return null;
-  }
-
-  async function handleDeleteFlight(flight: Flight): Promise<boolean> {
-    const latest = tripDataRef.current;
-    if (!latest) return false;
-    if (!window.confirm(`Delete flight "${flight.route}"?`)) return false;
-    const { nextData, error } = await deleteFlight(flight.id, latest, useRemote);
-    if (error) {
-      showErrorNotice(error);
-      return false;
-    }
-    commitMutation(latest, nextData);
-    void syncPendingCount();
-    return true;
-  }
-
-  async function handleToggleRsvp(item: ItineraryItem) {
-    const latest = tripDataRef.current;
-    if (!latest || !currentTraveler) return;
-    const { nextData, error } = await toggleItineraryRsvp(item, currentTraveler.id, latest, useRemote);
-    if (error) {
-      showErrorNotice(error);
-      return;
-    }
-    commitMutation(latest, nextData);
-    void syncPendingCount();
-  }
-
-  async function handleToggleDoc(doc: DocItem, targetTravelerId: number) {
-    const latest = tripDataRef.current;
-    if (!latest) return;
-    const { nextData, error } = await toggleDocCheck(doc, targetTravelerId, latest, useRemote);
-    if (error) {
-      showErrorNotice(error);
-      return;
-    }
-    commitMutation(latest, nextData);
-    void syncPendingCount();
-  }
-
-  async function handleAddShopping(title: string, targetTravelerId: number) {
-    const latest = tripDataRef.current;
-    if (!latest) return;
-    const { nextData, error } = await addShoppingItem(title, targetTravelerId, latest, useRemote);
-    if (error) {
-      showErrorNotice(error);
-      return;
-    }
-    commitMutation(latest, nextData);
-    void syncPendingCount();
-  }
-
-  async function handleDeleteShopping(doc: DocItem) {
-    const latest = tripDataRef.current;
-    if (!latest) return;
-    const { nextData, error } = await deleteShoppingItem(doc.id, latest, useRemote);
-    if (error) {
-      showErrorNotice(error);
-      return;
-    }
-    commitMutation(latest, nextData);
-    void syncPendingCount();
-  }
-
-  async function handleSaveTicket(input: SaveTicketInput, editingId: number | null): Promise<string | null> {
-    const latest = tripDataRef.current;
-    if (!latest || !currentTraveler) return 'Trip data not loaded.';
-    const { nextData, error } = await saveTicketDoc(
-      input,
-      editingId,
-      currentTraveler.id,
-      latest,
-      useRemote
-    );
-    if (error) return error;
-    commitMutation(latest, nextData);
-    void syncPendingCount();
-    return null;
-  }
-
-  async function handleDeleteTicket(doc: DocItem) {
-    const latest = tripDataRef.current;
-    if (!latest) return;
-    if (!window.confirm(`Delete "${doc.title}"?`)) return;
-    const { nextData, error } = await deleteShoppingItem(doc.id, latest, useRemote);
-    if (error) {
-      showErrorNotice(error);
-      return;
-    }
-    commitMutation(latest, nextData);
-    void syncPendingCount();
-  }
-
-  async function handleChangeTravelerRole(travelerId: number, role: TravelerRole): Promise<string | null> {
-    const latest = tripDataRef.current;
-    if (!latest) return 'Trip data not loaded.';
-    const { nextData, error } = await updateTravelerRole(travelerId, role, latest, useRemote);
-    if (!error) {
-      commitMutation(latest, nextData);
-    }
-    return error;
-  }
-
-  async function handleSaveCity(input: NewCityInput, editingCityId: number | null): Promise<string | null> {
-    const latest = tripDataRef.current;
-    if (!latest) return 'Trip data not loaded.';
-    if (editingCityId !== null) {
-      const { nextData, error } = await updateCity(editingCityId, input, latest, useRemote);
-      if (error) return error;
-      commitMutation(latest, nextData);
-      return null;
-    }
-    const { nextData, newCity, error } = await addCity(input, latest, useRemote);
-    if (error) return error;
-    commitMutation(latest, nextData);
-    if (newCity) {
-      setActiveCityId(newCity.id);
-      if (activeTab === 'stays') {
-        setStaysOverview(false);
-      } else {
-        setItineraryOverview(false);
-      }
-    }
-    return null;
-  }
-
-  async function handleDeleteCity(city: City): Promise<string | null> {
-    const latest = tripDataRef.current;
-    if (!latest) return 'Trip data not loaded.';
-    const { nextData, error } = await deleteCity(city.id, latest, useRemote);
-    if (error) return error;
-    const merged = commitMutation(latest, nextData);
-    if (activeCityId === city.id && merged.cities.length > 0) {
-      setActiveCityId(merged.cities[0].id);
-    }
-    return null;
-  }
-
-  async function handleSaveTravelDay(
-    input: NewTravelDayInput,
-    editingId: number | null
-  ): Promise<string | null> {
-    const latest = tripDataRef.current;
-    if (!latest) return 'Trip data not loaded.';
-    const { nextData, error } = await saveTravelDay(input, editingId, latest, useRemote);
-    if (error) return error;
-    commitMutation(latest, nextData);
-    return null;
-  }
-
-  async function handleDeleteTravelDay(day: TravelDay): Promise<string | null> {
-    const latest = tripDataRef.current;
-    if (!latest) return 'Trip data not loaded.';
-    const { nextData, error } = await deleteTravelDay(day.id, latest, useRemote);
-    if (error) return error;
-    commitMutation(latest, nextData);
-    return null;
-  }
-
   function handleOpenTravelDay(req: OpenTravelDayRequest) {
     setEditingTravelDay(req.travelDay);
     setTravelDayInitialDate(req.dateIso);
     setTravelDaySuggestedTitle(req.suggestedTitle);
     setTravelDaySuggestedIcon(req.suggestedIcon);
     setTravelDayModalOpen(true);
-  }
-
-  async function handleSaveCheckIn(input: UpsertCheckInInput): Promise<string | null> {
-    const latest = tripDataRef.current;
-    if (!latest) return 'Trip data not loaded.';
-    const { nextData, error } = await upsertCheckIn(input, latest, useRemote);
-    if (error) return error;
-    commitMutation(latest, nextData);
-    return null;
-  }
-
-  async function handleMarkCheckInLeft(): Promise<string | null> {
-    const latest = tripDataRef.current;
-    if (!latest || !currentTraveler) return 'Trip data not loaded.';
-    const { nextData, error } = await updateCheckInStatus(
-      currentTraveler.id,
-      'left',
-      null,
-      latest,
-      useRemote
-    );
-    if (error) return error;
-    commitMutation(latest, nextData);
-    return null;
-  }
-
-  async function handleClearCheckIn(): Promise<string | null> {
-    const latest = tripDataRef.current;
-    if (!latest || !currentTraveler) return 'Trip data not loaded.';
-    const { nextData, error } = await clearCheckIn(currentTraveler.id, latest, useRemote);
-    if (error) return error;
-    commitMutation(latest, nextData);
-    return null;
   }
 
   async function handleExecuteAssistantAction(

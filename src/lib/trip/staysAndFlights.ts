@@ -1,0 +1,266 @@
+import type { TripData } from '../../data/fallbackSeed';
+import type { Flight, Stay } from '../../data/types';
+import {
+  enqueueMutation,
+  removeQueuedInsert,
+  saveCachedTrip,
+  updateQueuedInsertPayload
+} from '../offlineStore';
+import { supabase } from '../supabase';
+import {
+  isPermanentDbError,
+  makeId,
+  makeTempId,
+  type NewFlightInput,
+  type NewStayInput
+} from './shared';
+
+export async function saveStay(
+  input: NewStayInput,
+  editingId: number | null,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; queued: boolean; error?: string | null }> {
+  if (editingId !== null) {
+    if (useRemote && supabase && navigator.onLine && editingId > 0) {
+      const { data, error } = await supabase.from('stays').update(input).eq('id', editingId).select('*').single();
+      if (!error && data) {
+        const nextData: TripData = {
+          ...currentData,
+          stays: currentData.stays.map((s) => (s.id === editingId ? (data as Stay) : s)),
+          lastSyncedAt: new Date().toISOString()
+        };
+        await saveCachedTrip(nextData);
+        return { nextData, queued: false, error: null };
+      }
+      if (error && isPermanentDbError(error)) {
+        return { nextData: currentData, queued: false, error: `Could not update stay: ${error.message}` };
+      }
+    }
+    let queued = false;
+    if (useRemote && supabase) {
+      if (editingId > 0) {
+        await enqueueMutation({
+          id: makeId(),
+          table: 'stays',
+          action: 'update',
+          rowId: editingId,
+          payload: input as unknown as Record<string, unknown>,
+          createdAt: new Date().toISOString()
+        });
+        queued = true;
+      } else {
+        await updateQueuedInsertPayload('stays', editingId, input as unknown as Record<string, unknown>);
+      }
+    }
+    const nextData: TripData = {
+      ...currentData,
+      stays: currentData.stays.map((s) => (s.id === editingId ? { ...s, ...input } : s))
+    };
+    await saveCachedTrip(nextData);
+    return { nextData, queued, error: null };
+  }
+
+  const tempId = makeTempId();
+  if (useRemote && supabase && navigator.onLine) {
+    const { data, error } = await supabase.from('stays').insert(input).select('*').single();
+    if (!error && data) {
+      const nextData: TripData = {
+        ...currentData,
+        stays: [...currentData.stays, data as Stay],
+        lastSyncedAt: new Date().toISOString()
+      };
+      await saveCachedTrip(nextData);
+      return { nextData, queued: false, error: null };
+    }
+    if (error && isPermanentDbError(error)) {
+      return { nextData: currentData, queued: false, error: `Could not save stay: ${error.message}` };
+    }
+  }
+  if (useRemote && supabase) {
+    await enqueueMutation({
+      id: makeId(),
+      table: 'stays',
+      action: 'insert',
+      payload: input as unknown as Record<string, unknown>,
+      tempId,
+      createdAt: new Date().toISOString()
+    });
+  }
+  const nextData: TripData = {
+    ...currentData,
+    stays: [...currentData.stays, { ...input, id: tempId }]
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, queued: useRemote, error: null };
+}
+
+export async function deleteStay(
+  rowId: number,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; queued: boolean; error?: string | null }> {
+  if (useRemote && supabase && navigator.onLine && rowId > 0) {
+    const { error } = await supabase.from('stays').delete().eq('id', rowId);
+    if (!error) {
+      const nextData: TripData = {
+        ...currentData,
+        stays: currentData.stays.filter((s) => s.id !== rowId),
+        lastSyncedAt: new Date().toISOString()
+      };
+      await saveCachedTrip(nextData);
+      return { nextData, queued: false, error: null };
+    }
+    if (isPermanentDbError(error)) {
+      return { nextData: currentData, queued: false, error: `Could not delete stay: ${error.message}` };
+    }
+  }
+
+  let queued = false;
+  if (useRemote && supabase) {
+    if (rowId > 0) {
+      await enqueueMutation({
+        id: makeId(),
+        table: 'stays',
+        action: 'delete',
+        rowId,
+        createdAt: new Date().toISOString()
+      });
+      queued = true;
+    } else {
+      await removeQueuedInsert('stays', rowId);
+    }
+  }
+
+  const nextData: TripData = {
+    ...currentData,
+    stays: currentData.stays.filter((s) => s.id !== rowId)
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, queued, error: null };
+}
+
+export async function saveFlight(
+  input: NewFlightInput,
+  editingId: number | null,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; queued: boolean; error?: string | null }> {
+  if (editingId !== null) {
+    if (useRemote && supabase && navigator.onLine && editingId > 0) {
+      const { data, error } = await supabase.from('flights').update(input).eq('id', editingId).select('*').single();
+      if (!error && data) {
+        const nextData: TripData = {
+          ...currentData,
+          flights: currentData.flights.map((f) => (f.id === editingId ? (data as Flight) : f)),
+          lastSyncedAt: new Date().toISOString()
+        };
+        await saveCachedTrip(nextData);
+        return { nextData, queued: false, error: null };
+      }
+      if (error && isPermanentDbError(error)) {
+        return { nextData: currentData, queued: false, error: `Could not update flight: ${error.message}` };
+      }
+    }
+    let queued = false;
+    if (useRemote && supabase) {
+      if (editingId > 0) {
+        await enqueueMutation({
+          id: makeId(),
+          table: 'flights',
+          action: 'update',
+          rowId: editingId,
+          payload: input as unknown as Record<string, unknown>,
+          createdAt: new Date().toISOString()
+        });
+        queued = true;
+      } else {
+        await updateQueuedInsertPayload('flights', editingId, input as unknown as Record<string, unknown>);
+      }
+    }
+    const nextData: TripData = {
+      ...currentData,
+      flights: currentData.flights.map((f) => (f.id === editingId ? { ...f, ...input } : f))
+    };
+    await saveCachedTrip(nextData);
+    return { nextData, queued, error: null };
+  }
+
+  const tempId = makeTempId();
+  if (useRemote && supabase && navigator.onLine) {
+    const { data, error } = await supabase.from('flights').insert(input).select('*').single();
+    if (!error && data) {
+      const nextData: TripData = {
+        ...currentData,
+        flights: [...currentData.flights, data as Flight],
+        lastSyncedAt: new Date().toISOString()
+      };
+      await saveCachedTrip(nextData);
+      return { nextData, queued: false, error: null };
+    }
+    if (error && isPermanentDbError(error)) {
+      return { nextData: currentData, queued: false, error: `Could not save flight: ${error.message}` };
+    }
+  }
+  if (useRemote && supabase) {
+    await enqueueMutation({
+      id: makeId(),
+      table: 'flights',
+      action: 'insert',
+      payload: input as unknown as Record<string, unknown>,
+      tempId,
+      createdAt: new Date().toISOString()
+    });
+  }
+  const nextData: TripData = {
+    ...currentData,
+    flights: [...currentData.flights, { ...input, id: tempId }]
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, queued: useRemote, error: null };
+}
+
+export async function deleteFlight(
+  rowId: number,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; queued: boolean; error?: string | null }> {
+  if (useRemote && supabase && navigator.onLine && rowId > 0) {
+    const { error } = await supabase.from('flights').delete().eq('id', rowId);
+    if (!error) {
+      const nextData: TripData = {
+        ...currentData,
+        flights: currentData.flights.filter((f) => f.id !== rowId),
+        lastSyncedAt: new Date().toISOString()
+      };
+      await saveCachedTrip(nextData);
+      return { nextData, queued: false, error: null };
+    }
+    if (isPermanentDbError(error)) {
+      return { nextData: currentData, queued: false, error: `Could not delete flight: ${error.message}` };
+    }
+  }
+
+  let queued = false;
+  if (useRemote && supabase) {
+    if (rowId > 0) {
+      await enqueueMutation({
+        id: makeId(),
+        table: 'flights',
+        action: 'delete',
+        rowId,
+        createdAt: new Date().toISOString()
+      });
+      queued = true;
+    } else {
+      await removeQueuedInsert('flights', rowId);
+    }
+  }
+
+  const nextData: TripData = {
+    ...currentData,
+    flights: currentData.flights.filter((f) => f.id !== rowId)
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, queued, error: null };
+}

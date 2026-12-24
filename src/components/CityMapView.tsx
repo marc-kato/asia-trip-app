@@ -25,7 +25,7 @@ import {
   VolumeX,
   X
 } from 'lucide-react';
-import type { CheckIn, City, ItineraryItem, ItineraryLocation, Stay, Traveler } from '../data/types';
+import type { CheckIn, City, ItineraryItem, Stay, Traveler } from '../data/types';
 import type { UpsertCheckInInput } from '../lib/tripService';
 import { CheckInModal } from './CheckInModal';
 import { SetStartAreaModal } from './SetStartAreaModal';
@@ -42,28 +42,20 @@ import {
   type TravelMode,
   type TurnIconKind
 } from '../lib/routing';
-import { getItemLocations, getLocationPinKey } from '../lib/itineraryLocations';
 import { cacheCityMapForOffline, loadCachedCityIds } from '../lib/mapCache';
 import { loadSavedMapOrigin, saveMapOrigin, type SavedMapOrigin } from '../lib/mapOriginPrefs';
-import { safeHttpUrl } from '../lib/url';
+import {
+  buildCityMapPins,
+  filterRecentCityCheckIns,
+  formatTimeAgo,
+  PIN_COLORS,
+  resolveActiveOrigin,
+  resolveAutoBaseOrigin,
+  sortPinsByDistance,
+  type MapPinItem
+} from '../lib/mapPins';
 
-export interface MapPinItem {
-  key: string;
-  kind: 'hotel' | 'food' | 'sight' | 'transit' | 'checkin';
-  name: string;
-  subtitle: string;
-  locationNote?: string | null;
-  details: string | null;
-  url?: string | null;
-  lat: number;
-  lng: number;
-  isUserHotel?: boolean;
-  checkInStatus?: 'here' | 'left';
-  initials?: string;
-  location?: ItineraryLocation | null;
-  itemDate?: string | null;
-  timeLabel?: string | null;
-}
+export type { MapPinItem };
 
 interface CityMapViewProps {
   city: City;
@@ -76,23 +68,6 @@ interface CityMapViewProps {
   onSaveCheckIn: (input: UpsertCheckInInput) => Promise<string | null>;
   onMarkCheckInLeft: () => Promise<string | null>;
   onClearCheckIn: () => Promise<string | null>;
-}
-
-const PIN_COLORS: Record<MapPinItem['kind'], string> = {
-  hotel: '#0f766e',
-  food: '#ea580c',
-  sight: '#7c3aed',
-  transit: '#2563eb',
-  checkin: '#059669'
-};
-
-function formatTimeAgo(iso: string): string {
-  const diffMin = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
-  if (diffMin < 1) return 'just now';
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const hrs = Math.round(diffMin / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.round(hrs / 24)}d ago`;
 }
 
 const ROUTE_SOURCE_ID = 'active-route-source';
@@ -232,7 +207,6 @@ export function CityMapView({
   const [startAreaModalOpen, setStartAreaModalOpen] = useState(false);
   const [taxiTarget, setTaxiTarget] = useState<TaxiCardTarget | null>(null);
 
-  const travelerById = useMemo(() => new Map(travelers.map((t) => [t.id, t.display_name])), [travelers]);
   const travelerObjById = useMemo(() => new Map(travelers.map((t) => [t.id, t])), [travelers]);
 
   const myCheckIn = useMemo(
@@ -241,84 +215,23 @@ export function CityMapView({
   );
 
   // Recent check-ins in this city (within last 24 hours)
-  const cityCheckIns = useMemo(() => {
-    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
-    return checkIns.filter(
-      (c) => (c.city_id === null || c.city_id === city.id) && new Date(c.updated_at).getTime() >= cutoff
-    );
-  }, [checkIns, city.id]);
+  const cityCheckIns = useMemo(
+    () => filterRecentCityCheckIns(checkIns, city.id),
+    [checkIns, city.id]
+  );
 
-  const pins = useMemo<MapPinItem[]>(() => {
-    const list: MapPinItem[] = [];
-    for (const s of stays) {
-      if (s.city_id !== city.id || s.lat === null || s.lng === null) continue;
-      const guests = s.traveler_ids.map((id) => travelerById.get(id)).filter(Boolean).join(', ');
-      list.push({
-        key: `stay-${s.id}`,
-        kind: 'hotel',
-        name: s.name,
-        subtitle: guests ? `Guests: ${guests}` : 'Hotel / Stay',
-        details: s.address || s.notes,
-        lat: s.lat,
-        lng: s.lng,
-        isUserHotel: s.traveler_ids.includes(currentTravelerId)
-      });
-    }
-    for (const it of items) {
-      if (it.city_id !== city.id) continue;
-      const locs = getItemLocations(it);
-      if (locs.length === 0) continue;
-      const kind: MapPinItem['kind'] =
-        it.category === 'food' || it.category === 'bars'
-          ? 'food'
-          : it.category === 'sight' || it.category === 'special'
-            ? 'sight'
-            : 'transit';
-      const dateTimeSubtitle = `${it.item_date ?? 'Anytime Idea'}${it.time_label ? ` · ${it.time_label}` : ''}`;
-      const isMulti = locs.length > 1;
-
-      locs.forEach((loc, idx) => {
-        if (loc.lat === null || loc.lng === null) return;
-        const locationNote = loc.note?.trim() || null;
-        const detailParts: string[] = [];
-        if (!isMulti && it.title && it.title !== loc.name) {
-          detailParts.push(it.title);
-        }
-        if (it.notes) detailParts.push(it.notes);
-
-        list.push({
-          key: getLocationPinKey(it.id, idx),
-          kind,
-          name: loc.name || it.title,
-          subtitle: isMulti ? `${it.title} · ${dateTimeSubtitle}` : dateTimeSubtitle,
-          locationNote,
-          details: detailParts.length > 0 ? detailParts.join(' — ') : null,
-          url: safeHttpUrl(loc.url) ?? safeHttpUrl(it.url),
-          lat: loc.lat,
-          lng: loc.lng,
-          location: loc,
-          itemDate: it.item_date,
-          timeLabel: it.time_label
-        });
-      });
-    }
-    for (const ci of cityCheckIns) {
-      const t = travelerObjById.get(ci.traveler_id);
-      if (!t) continue;
-      list.push({
-        key: `checkin-${ci.traveler_id}`,
-        kind: 'checkin',
-        name: `${t.display_name} (${ci.status === 'here' ? 'Here' : 'Left'})`,
-        subtitle: `${ci.status === 'here' ? 'Checked in at' : 'Left'} ${ci.place_name} · ${formatTimeAgo(ci.updated_at)}`,
-        details: ci.note,
-        lat: ci.lat,
-        lng: ci.lng,
-        checkInStatus: ci.status,
-        initials: t.initials
-      });
-    }
-    return list;
-  }, [city.id, stays, items, cityCheckIns, travelerById, travelerObjById, currentTravelerId]);
+  const pins = useMemo<MapPinItem[]>(
+    () =>
+      buildCityMapPins({
+        cityId: city.id,
+        stays,
+        items,
+        cityCheckIns,
+        travelers,
+        currentTravelerId
+      }),
+    [city.id, stays, items, cityCheckIns, travelers, currentTravelerId]
+  );
 
   const visiblePins = useMemo(
     () => (filterKind === 'all' ? pins : pins.filter((p) => p.kind === filterKind)),
@@ -333,71 +246,19 @@ export function CityMapView({
   const checkInPins = useMemo(() => pins.filter((p) => p.kind === 'checkin'), [pins]);
 
   // Automatic base origin: user's assigned hotel in this city > first hotel > city center
-  const autoBaseOrigin = useMemo<{
-    key: string;
-    name: string;
-    lat: number;
-    lng: number;
-    isFallbackCenter: boolean;
-  }>(() => {
-    const myHotel = pins.find((p) => p.isUserHotel) ?? pins.find((p) => p.kind === 'hotel');
-    if (myHotel) {
-      return {
-        key: myHotel.key,
-        name: myHotel.name,
-        lat: myHotel.lat,
-        lng: myHotel.lng,
-        isFallbackCenter: false
-      };
-    }
-    return {
-      key: 'center',
-      name: `${city.name} Center`,
-      lat: city.center_lat,
-      lng: city.center_lng,
-      isFallbackCenter: true
-    };
-  }, [pins, city]);
+  const autoBaseOrigin = useMemo(() => resolveAutoBaseOrigin(pins, city), [pins, city]);
 
-  const activeOrigin = useMemo<{
-    key: string;
-    name: string;
-    lat: number;
-    lng: number;
-    isFallbackCenter: boolean;
-  }>(() => {
-    if (useGpsOrigin && gpsCoords) {
-      return {
-        key: 'gps',
-        name: 'My Live GPS Location',
-        lat: gpsCoords.lat,
-        lng: gpsCoords.lng,
-        isFallbackCenter: false
-      };
-    }
-    if (savedOrigin.type === 'custom') {
-      return {
-        key: 'custom',
-        name: savedOrigin.name,
-        lat: savedOrigin.lat,
-        lng: savedOrigin.lng,
-        isFallbackCenter: false
-      };
-    }
-    if (savedOrigin.type === 'pin') {
-      const found = pins.find((p) => p.key === savedOrigin.pinKey);
-      if (found) {
-        return {
-          key: found.key,
-          name: found.name,
-          lat: found.lat,
-          lng: found.lng,
-          isFallbackCenter: false
-        };
-      }
-    }
-    return autoBaseOrigin;
-  }, [useGpsOrigin, gpsCoords, savedOrigin, pins, autoBaseOrigin]);
+  const activeOrigin = useMemo(
+    () =>
+      resolveActiveOrigin({
+        useGpsOrigin,
+        gpsCoords,
+        savedOrigin,
+        pins,
+        autoBaseOrigin
+      }),
+    [useGpsOrigin, gpsCoords, savedOrigin, pins, autoBaseOrigin]
+  );
 
   function applySavedOrigin(next: SavedMapOrigin, flyToNew = true) {
     saveMapOrigin(currentTravelerId, city.id, next);
@@ -428,22 +289,10 @@ export function CityMapView({
     map.flyTo({ center: [targetLng, targetLat], zoom: targetZoom, duration: 500 });
   }
 
-  const sortedVisiblePins = useMemo(() => {
-    return [...visiblePins]
-      .map((pin) => ({
-        pin,
-        dist:
-          activeOrigin.key === pin.key
-            ? null
-            : haversineMeters(activeOrigin.lat, activeOrigin.lng, pin.lat, pin.lng)
-      }))
-      .sort((a, b) => {
-        if (a.dist === null && b.dist === null) return 0;
-        if (a.dist === null) return -1;
-        if (b.dist === null) return 1;
-        return a.dist - b.dist;
-      });
-  }, [visiblePins, activeOrigin]);
+  const sortedVisiblePins = useMemo(
+    () => sortPinsByDistance(visiblePins, activeOrigin),
+    [visiblePins, activeOrigin]
+  );
 
   const selectedPin =
     visiblePins.find((p) => p.key === selectedKey) ??
