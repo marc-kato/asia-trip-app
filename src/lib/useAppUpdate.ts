@@ -19,6 +19,9 @@ export interface AppUpdateState {
 export function useAppUpdate(): AppUpdateState {
   const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
   const lastCheckRef = useRef<number>(0);
+  const reloadingRef = useRef<boolean>(false);
+  const fallbackTimerRef = useRef<number | null>(null);
+  const controllerChangeHandlerRef = useRef<(() => void) | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const [updating, setUpdating] = useState(false);
 
@@ -105,21 +108,74 @@ export function useAppUpdate(): AppUpdateState {
     };
   }, [checkForUpdate]);
 
+  // Clean up any pending reload listener/timer on unmount
+  useEffect(() => {
+    return () => {
+      if (fallbackTimerRef.current !== null) {
+        window.clearTimeout(fallbackTimerRef.current);
+        fallbackTimerRef.current = null;
+      }
+      if (controllerChangeHandlerRef.current && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener(
+          'controllerchange',
+          controllerChangeHandlerRef.current
+        );
+        controllerChangeHandlerRef.current = null;
+      }
+    };
+  }, []);
+
   const applyUpdate = useCallback(async () => {
-    if (updating) return;
+    if (updating || reloadingRef.current) return;
     setUpdating(true);
 
-    // Safety fallback for iOS standalone PWAs if controllerchange does not fire promptly
-    const fallbackTimer = window.setTimeout(() => {
+    const clearPendingReloadHooks = () => {
+      if (fallbackTimerRef.current !== null) {
+        window.clearTimeout(fallbackTimerRef.current);
+        fallbackTimerRef.current = null;
+      }
+      if (controllerChangeHandlerRef.current && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener(
+          'controllerchange',
+          controllerChangeHandlerRef.current
+        );
+        controllerChangeHandlerRef.current = null;
+      }
+    };
+
+    const reloadOnce = () => {
+      if (reloadingRef.current) return;
+      reloadingRef.current = true;
+      clearPendingReloadHooks();
       window.location.reload();
-    }, 4000);
+    };
+
+    clearPendingReloadHooks();
+
+    // Reload as soon as the newly activated service worker takes control
+    if ('serviceWorker' in navigator) {
+      controllerChangeHandlerRef.current = reloadOnce;
+      navigator.serviceWorker.addEventListener('controllerchange', reloadOnce);
+    }
+
+    // Keep fallback timer running until reloadOnce fires (updateServiceWorker resolves
+    // immediately after posting SKIP_WAITING and does NOT wait for controllerchange).
+    fallbackTimerRef.current = window.setTimeout(reloadOnce, 3000);
 
     try {
+      if ('serviceWorker' in navigator) {
+        const reg =
+          registrationRef.current ?? (await navigator.serviceWorker.getRegistration()) ?? null;
+        if (reg) {
+          registrationRef.current = reg;
+          if (reg.waiting) {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          }
+        }
+      }
       await updateServiceWorker(true);
-      window.clearTimeout(fallbackTimer);
     } catch {
-      window.clearTimeout(fallbackTimer);
-      window.location.reload();
+      reloadOnce();
     }
   }, [updating, updateServiceWorker]);
 
