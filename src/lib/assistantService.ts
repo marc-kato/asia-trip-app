@@ -42,6 +42,8 @@ export interface ActionCardState {
   errorMessage?: string;
   resolvedPlace?: PlaceResult | null;
   resolvedPlaces?: Record<string, PlaceResult>;
+  dismissedLocations?: AssistantLocationInput[];
+  sourceGroupTitle?: string;
   undoLabel?: string;
   undoFn?: () => Promise<string | null>;
   savedItemId?: number;

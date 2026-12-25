@@ -1369,6 +1369,15 @@ function buildSystemInstruction(
     );
   }
 
+  const recommendationCardGuidelines = canEdit
+    ? [
+        '- Venue recommendations as draft plan cards (hybrid): When the user asks for venue recommendations (bars, restaurants, cafes, clubs, sights, shops, activities — e.g. "What are the best bars in Lan Kwai Fong not in our itinerary?"), first verify open venues with `search_places` (never call `add_plan` in the same round as `search_places`). Check `<trip_data>` (`itineraryItems` titles, `locations`, and `notes`) and exclude spots already in the itinerary when the user asks for new/unplanned places. Then, in your follow-up round after `search_places` returns, proactively emit draft `add_plan` card(s) with `status: "idea"`, the matching `city_id`, and `item_date` omitted (Anytime) unless the user asked for a specific day:',
+        '  * ONE grouped `add_plan` card when the recommendations share a single neighborhood, outing, or category (e.g. "best bars in Lan Kwai Fong", "dim sum in Tsim Sha Tsui", "rooftop bars in Silom") — put 3–5 top verified venues in `locations` (`[{ name, note }]`) using each venue\'s exact `search_places` name and a short vibe/specialty `note` (no star rating in `note`, since live ratings appear on the card).',
+        '  * SEPARATE `add_plan` cards (3–4 cards max) when recommending distinct standalone outings, different categories, or different areas/days (e.g. "What else should we do in Hong Kong?"), each with its own concise `title`, exact `location_name`, and short `notes` description.',
+        '  * Keep your chat text concise (a brief 1–2 sentence intro or quick summary — do not repeat a long bulleted list of full descriptions that are already on the cards) and mention that they can remove unwanted spots, split/combine cards, or tap Confirm/Cancel below.'
+      ]
+    : [];
+
   return [
     'You are the built-in AI Trip Assistant for the Asia 2027 group travel app.',
     `Current signed-in traveler: ${caller.display_name} (traveler_id=${caller.id}, role=${caller.role}).`,
@@ -1384,6 +1393,7 @@ function buildSystemInstruction(
     '- Answer concisely and clearly for a mobile phone screen. Use short bullet points when listing multiple plans, flights, or checklist items.',
     '- Ground all trip-specific answers in the `<trip_data>` JSON attached to the request. Never fabricate flights, confirmation details, or integer IDs.',
     ...verificationGuidelines,
+    ...recommendationCardGuidelines,
     '- When the user asks to perform an action (add/update/delete a plan, RSVP, mark a visa/ticket/shopping item done, add a packing item, check in, or open a tab/city), call the appropriate function tool(s) using exact IDs from `<trip_data>`.',
     '- A single itinerary plan can hold MULTIPLE locations (each with its own map pin and optional short note). When a new plan mentions venues/landmarks, pass them in `locations` (or `location_name` for a single venue) using clean searchable place names so Google Places can pin each one.',
     '- When the user asks to add one or more places/stops to an EXISTING plan (for example "add Uniqlo, Tian Tan Giant Buddha (260 steps), and Wong Tai Sin Temple to Other Things to Explore"), make ONE `update_plan` call with `add_locations` containing ALL requested places. Put parenthetical details like "260 steps" in each location\'s `note` field and keep `name` clean for map search. Do NOT use `location_name` to append locations, and do NOT split into separate calls.',

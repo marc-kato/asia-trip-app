@@ -20,10 +20,13 @@ import {
   Compass,
   ExternalLink,
   Globe,
+  Layers,
+  LayoutGrid,
   Loader2,
   MapPin,
   Mic,
   Pencil,
+  Plus,
   PlusCircle,
   RotateCcw,
   Search,
@@ -41,10 +44,15 @@ import { safeHttpUrl } from '../lib/url';
 import type { TripData } from '../data/fallbackSeed';
 import type { City, Traveler } from '../data/types';
 import {
+  canCombinePendingPlanCards,
+  combinePendingPlanCards,
   formatIsoDateShort,
   getActionCardCityWarnings,
   isEditableAssistantAction,
   rebuildActionSummary,
+  removeLocationFromActionCard,
+  restoreLocationToActionCard,
+  splitGroupedPlanCard,
   type ActionCityWarningSuggestion
 } from '../lib/assistantCardUtils';
 import {
@@ -368,6 +376,7 @@ export function TripAssistantModal({
       action: nextAction,
       status: 'pending',
       errorMessage: undefined,
+      dismissedLocations: undefined,
       ...(resetResolved ? { resolvedPlace: null, resolvedPlaces: undefined } : {})
     };
 
@@ -455,6 +464,89 @@ export function TripAssistantModal({
       ...prev,
       status: 'cancelled'
     }));
+  }
+
+  function handleRestoreCancelledAction(messageId: string, actionId: string) {
+    updateActionState(messageId, actionId, (prev) =>
+      prev.status === 'cancelled' ? { ...prev, status: 'pending', errorMessage: undefined } : prev
+    );
+  }
+
+  function handleRemoveCardLocation(
+    messageId: string,
+    actionId: string,
+    locationName: string
+  ) {
+    updateActionState(messageId, actionId, (prev) => {
+      const next = removeLocationFromActionCard(prev, locationName, tripData);
+      return next ?? prev;
+    });
+  }
+
+  function handleRestoreCardLocation(
+    messageId: string,
+    actionId: string,
+    locationName: string
+  ) {
+    updateActionState(messageId, actionId, (prev) => {
+      const next = restoreLocationToActionCard(prev, locationName, tripData);
+      return next ?? prev;
+    });
+  }
+
+  function handleSplitPlanCard(messageId: string, actionId: string) {
+    setCardEditing(messageId, actionId, false);
+    setMessages((prev) =>
+      prev.map((m) => {
+        if (m.id !== messageId || !m.actions) return m;
+        const idx = m.actions.findIndex((c) => c.action.id === actionId);
+        if (idx === -1) return m;
+        const splitCards = splitGroupedPlanCard(m.actions[idx], tripData);
+        if (!splitCards) return m;
+        const nextActions = [
+          ...m.actions.slice(0, idx),
+          ...splitCards,
+          ...m.actions.slice(idx + 1)
+        ];
+        return { ...m, actions: nextActions };
+      })
+    );
+  }
+
+  function handleCombinePlanCards(messageId: string) {
+    setMessages((prev) =>
+      prev.map((m) => {
+        if (m.id !== messageId || !m.actions) return m;
+        const combined = combinePendingPlanCards(m.actions, tripData);
+        if (!combined) return m;
+        return { ...m, actions: combined };
+      })
+    );
+  }
+
+  async function handleConfirmAllPlans(messageId: string, pendingCards: ActionCardState[]) {
+    for (const card of pendingCards) {
+      if (!mountedRef.current) break;
+      await runActionCard(messageId, card);
+    }
+  }
+
+  function handleCancelAllPlans(messageId: string) {
+    setMessages((prev) =>
+      prev.map((m) => {
+        if (m.id !== messageId || !m.actions) return m;
+        return {
+          ...m,
+          actions: m.actions.map((card) =>
+            card.action.tool === 'add_plan' &&
+            card.action.tier === 'confirm' &&
+            card.status === 'pending'
+              ? { ...card, status: 'cancelled' }
+              : card
+          )
+        };
+      })
+    );
   }
 
   function clearVoiceTimer() {
@@ -701,9 +793,15 @@ export function TripAssistantModal({
     setVoiceError(null);
   }
 
-  function renderActionPreviewDetails(card: ActionCardState) {
+  function renderActionPreviewDetails(
+    card: ActionCardState,
+    messageId: string,
+    options?: { allowQuickEdit?: boolean; allowSplit?: boolean }
+  ) {
     const { action, resolvedPlace, resolvedPlaces } = card;
     const args = action.args;
+    const allowQuickEdit = Boolean(options?.allowQuickEdit);
+    const allowSplit = Boolean(options?.allowSplit);
 
     if (action.tool === 'add_plan' || action.tool === 'update_plan') {
       const existingItem =
@@ -767,60 +865,127 @@ export function TripAssistantModal({
           ? args.remove_locations.filter((r): r is string => typeof r === 'string' && r.trim().length > 0)
           : [];
       const planLocs = addLocs.length > 0 ? [] : getActionLocationInputs(action);
+      const dismissedLocs = allowQuickEdit ? (card.dismissedLocations ?? []) : [];
 
       const renderLocList = (
         locs: Array<{ name: string; note?: string }>,
-        heading?: string
-      ) => (
-        <div className="space-y-1 pt-0.5">
-          {heading && (
-            <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-              {heading}
-            </div>
-          )}
-          {locs.map((loc, idx) => {
-            const key = loc.name.trim().toLowerCase();
-            const matched =
-              resolvedPlaces?.[key] ?? (locs.length === 1 ? (resolvedPlace ?? null) : null);
-            const closedLabel = formatBusinessStatusWarning(matched?.businessStatus);
-            return (
-              <div key={`${key}-${idx}`} className="flex items-start gap-1 text-slate-700">
-                <MapPin
-                  className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
-                    closedLabel ? 'text-red-600' : 'text-teal-700'
-                  }`}
-                />
-                <span className="min-w-0">
-                  <span className="font-medium">{matched?.name || loc.name}</span>
-                  {loc.note && (
-                    <span className="ml-1 text-slate-500">({loc.note})</span>
-                  )}
-                  {closedLabel && (
-                    <span className="ml-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 text-[10px] font-semibold align-middle">
-                      <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
-                      {closedLabel}
-                    </span>
-                  )}
-                  {matched && (
-                    <span
-                      className={`block text-[10px] ${
-                        closedLabel ? 'text-red-700' : 'text-emerald-700'
-                      }`}
-                    >
-                      {closedLabel ? 'Google Maps status' : 'Matched on map'}
-                      {matched.rating ? ` · ★ ${matched.rating.toFixed(1)}` : ''}
-                      {matched.address ? ` · ${matched.address}` : ''}
-                    </span>
-                  )}
-                </span>
+        heading?: string,
+        canSplitList = false
+      ) => {
+        const showRemoveBtn = allowQuickEdit && locs.length > 1;
+        const showSplitBtn = canSplitList && allowSplit && locs.length > 1;
+
+        return (
+          <div className="space-y-1.5 pt-0.5">
+            {(heading || showSplitBtn) && (
+              <div className="flex items-center justify-between gap-2">
+                {heading ? (
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                    {heading}
+                  </div>
+                ) : (
+                  <span />
+                )}
+                {showSplitBtn && (
+                  <button
+                    type="button"
+                    onClick={() => handleSplitPlanCard(messageId, action.id)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-teal-50 text-[10px] font-semibold text-slate-600 hover:text-teal-700 transition"
+                    title="Split into separate plan cards"
+                  >
+                    <LayoutGrid className="w-3 h-3 shrink-0" />
+                    Split into {locs.length} cards
+                  </button>
+                )}
               </div>
-            );
-          })}
-        </div>
-      );
+            )}
+            <div className="space-y-1.5">
+              {locs.map((loc, idx) => {
+                const key = loc.name.trim().toLowerCase();
+                const matched =
+                  resolvedPlaces?.[key] ?? (locs.length === 1 ? (resolvedPlace ?? null) : null);
+                const closedLabel = formatBusinessStatusWarning(matched?.businessStatus);
+                return (
+                  <div
+                    key={`${key}-${idx}`}
+                    className={`flex items-start justify-between gap-1.5 text-slate-700 ${
+                      locs.length > 1
+                        ? 'rounded-xl bg-slate-50/80 border border-slate-100 px-2 py-1.5'
+                        : ''
+                    }`}
+                  >
+                    <div className="flex items-start gap-1.5 min-w-0">
+                      <MapPin
+                        className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                          closedLabel ? 'text-red-600' : 'text-teal-700'
+                        }`}
+                      />
+                      <span className="min-w-0">
+                        <span className="font-medium text-slate-900">
+                          {matched?.name || loc.name}
+                        </span>
+                        {closedLabel && (
+                          <span className="ml-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 text-[10px] font-semibold align-middle">
+                            <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                            {closedLabel}
+                          </span>
+                        )}
+                        {loc.note && (
+                          <span className="block text-[11px] text-slate-600 leading-snug mt-0.5">
+                            {loc.note}
+                          </span>
+                        )}
+                        {matched && (
+                          <span
+                            className={`block text-[10px] mt-0.5 ${
+                              closedLabel ? 'text-red-700' : 'text-emerald-700'
+                            }`}
+                          >
+                            {closedLabel ? 'Google Maps status' : 'Matched on map'}
+                            {matched.rating ? ` · ★ ${matched.rating.toFixed(1)}` : ''}
+                            {matched.address ? ` · ${matched.address}` : ''}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    {showRemoveBtn && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveCardLocation(messageId, action.id, loc.name)}
+                        aria-label={`Remove ${matched?.name || loc.name}`}
+                        title="Remove from plan"
+                        className="p-1 -mr-0.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {dismissedLocs.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                <span className="text-[10px] font-medium text-slate-400">Removed:</span>
+                {dismissedLocs.map((loc) => (
+                  <button
+                    key={loc.name.toLowerCase()}
+                    type="button"
+                    onClick={() => handleRestoreCardLocation(messageId, action.id, loc.name)}
+                    className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-slate-100 hover:bg-teal-50 border border-slate-200 hover:border-teal-300 text-[10px] font-medium text-slate-600 hover:text-teal-800 transition"
+                    title={`Restore ${loc.name}`}
+                  >
+                    <Plus className="w-2.5 h-2.5 shrink-0" />
+                    {loc.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      };
 
       return (
-        <div className="space-y-1 text-[11px] text-slate-600">
+        <div className="space-y-1.5 text-[11px] text-slate-600">
           {existingItem && (
             <div className="font-semibold text-slate-800">
               Plan: {existingItem.title}
@@ -871,12 +1036,14 @@ export function TripAssistantModal({
           {addLocs.length > 0 &&
             renderLocList(
               addLocs,
-              addLocs.length === 1 ? 'Add location' : `Add ${addLocs.length} locations`
+              addLocs.length === 1 ? 'Add location' : `Add ${addLocs.length} locations`,
+              false
             )}
           {planLocs.length > 0 &&
             renderLocList(
               planLocs,
-              planLocs.length > 1 ? `${planLocs.length} locations` : undefined
+              planLocs.length > 1 ? `${planLocs.length} locations` : undefined,
+              action.tool === 'add_plan'
             )}
           {removeLocs.length > 0 && (
             <div className="space-y-0.5 pt-0.5">
@@ -895,7 +1062,7 @@ export function TripAssistantModal({
               </div>
             </div>
           )}
-          {notesStr && <p className="text-slate-600 italic line-clamp-2">“{notesStr}”</p>}
+          {notesStr && <p className="text-slate-600 italic line-clamp-3">“{notesStr}”</p>}
         </div>
       );
     }
@@ -1286,112 +1453,189 @@ export function TripAssistantModal({
                   )}
               </div>
 
-              {msg.actions && msg.actions.length > 0 && (
-                <div className="w-full max-w-[95%] space-y-2">
-                  {msg.actions.map((card) => {
-                    const Icon = getActionIcon(card.action.tool);
-                    const isDelete =
-                      card.action.tool === 'delete_plan' ||
-                      card.action.tool === 'delete_shopping_item';
-                    const isPendingConfirm =
-                      card.action.tier === 'confirm' && card.status === 'pending';
-                    const isEditableCard =
-                      card.action.tier === 'confirm' &&
-                      (card.status === 'pending' || card.status === 'error') &&
-                      isEditableAssistantAction(card.action);
-                    const isEditing =
-                      isEditableCard && Boolean(editingCardKeys[cardEditKey(msg.id, card.action.id)]);
-                    const previewWarnings =
-                      isPendingConfirm && !isEditing
-                        ? getActionCardCityWarnings(card, tripData)
-                        : [];
+              {msg.actions && msg.actions.length > 0 && (() => {
+                const pendingAddPlans = msg.actions.filter(
+                  (c) =>
+                    c.action.tool === 'add_plan' &&
+                    c.action.tier === 'confirm' &&
+                    c.status === 'pending'
+                );
+                const anyApplying = msg.actions.some((c) => c.status === 'applying');
+                const anyPendingAddEditing = pendingAddPlans.some((c) =>
+                  Boolean(editingCardKeys[cardEditKey(msg.id, c.action.id)])
+                );
+                const showBatchAddBar =
+                  pendingAddPlans.length >= 2 && !anyPendingAddEditing && !anyApplying;
+                const canCombine = showBatchAddBar && canCombinePendingPlanCards(msg.actions);
 
-                    return (
-                      <div
-                        key={card.action.id}
-                        className={`rounded-2xl border p-3 space-y-2.5 bg-white shadow-2xs ${
-                          isDelete && card.status === 'pending'
-                            ? 'border-red-200 bg-red-50/40'
-                            : isEditing
-                              ? 'border-teal-300 ring-1 ring-teal-100'
-                              : card.status === 'applied'
-                                ? 'border-emerald-200'
-                                : card.status === 'error'
-                                  ? 'border-red-200'
-                                  : 'border-slate-200'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-start gap-2 min-w-0">
-                            <Icon
-                              className={`w-4 h-4 shrink-0 mt-0.5 ${
-                                isDelete
-                                  ? 'text-red-600'
-                                  : card.status === 'applied'
-                                    ? 'text-emerald-600'
-                                    : 'text-teal-700'
-                              }`}
-                            />
-                            <div className="min-w-0">
-                              <p className="text-xs font-semibold text-slate-900 leading-snug">
+                return (
+                  <div className="w-full max-w-[95%] space-y-2">
+                    {showBatchAddBar && (
+                      <div className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-white/90 border border-slate-200 px-2.5 py-2 shadow-2xs">
+                        <button
+                          type="button"
+                          onClick={() => void handleConfirmAllPlans(msg.id, pendingAddPlans)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-[11px] font-semibold text-white transition"
+                        >
+                          <Check className="w-3 h-3 shrink-0" />
+                          Confirm all ({pendingAddPlans.length})
+                        </button>
+                        {canCombine && (
+                          <button
+                            type="button"
+                            onClick={() => handleCombinePlanCards(msg.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-teal-50 border border-slate-200 hover:border-teal-300 text-[11px] font-semibold text-slate-700 hover:text-teal-800 transition"
+                            title="Merge remaining suggestions into one grouped plan"
+                          >
+                            <Layers className="w-3 h-3 shrink-0" />
+                            Combine into 1
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleCancelAllPlans(msg.id)}
+                          className="ml-auto px-2.5 py-1.5 rounded-xl border border-slate-200 text-[11px] font-semibold text-slate-500 hover:text-slate-700 hover:bg-slate-50 transition"
+                        >
+                          Cancel all
+                        </button>
+                      </div>
+                    )}
+
+                    {msg.actions.map((card) => {
+                      const Icon = getActionIcon(card.action.tool);
+                      const isDelete =
+                        card.action.tool === 'delete_plan' ||
+                        card.action.tool === 'delete_shopping_item';
+                      const isPendingConfirm =
+                        card.action.tier === 'confirm' && card.status === 'pending';
+                      const isEditableCard =
+                        card.action.tier === 'confirm' &&
+                        (card.status === 'pending' || card.status === 'error') &&
+                        isEditableAssistantAction(card.action);
+                      const isEditing =
+                        isEditableCard &&
+                        Boolean(editingCardKeys[cardEditKey(msg.id, card.action.id)]);
+                      const previewWarnings =
+                        isPendingConfirm && !isEditing
+                          ? getActionCardCityWarnings(card, tripData)
+                          : [];
+
+                      if (card.status === 'cancelled') {
+                        return (
+                          <div
+                            key={card.action.id}
+                            className="rounded-2xl border border-slate-200/80 bg-slate-50/80 px-3 py-2 flex items-center justify-between gap-2"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Icon className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                              <span className="text-[11px] font-medium text-slate-500 line-through truncate">
                                 {card.action.summary}
-                              </p>
-                              {card.detailText &&
-                                card.status !== 'applied' &&
-                                card.status !== 'undone' && (
-                                  <p className="text-[11px] text-slate-500 mt-0.5">
-                                    {card.detailText}
-                                  </p>
-                                )}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[10px] font-semibold">
+                                Cancelled
+                              </span>
+                              {card.action.tier === 'confirm' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleRestoreCancelledAction(msg.id, card.action.id)
+                                  }
+                                  className="px-2 py-0.5 rounded-lg text-[10px] font-semibold text-teal-700 hover:bg-teal-50 transition"
+                                >
+                                  Restore
+                                </button>
+                              )}
                             </div>
                           </div>
+                        );
+                      }
 
-                          {/* Status pill */}
-                          {isEditing && (
-                            <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 text-[10px] font-semibold shrink-0">
-                              Editing
-                            </span>
-                          )}
-                          {card.status === 'applying' && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-semibold shrink-0">
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                              Saving
-                            </span>
-                          )}
-                          {card.status === 'applied' && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold shrink-0">
-                              <Check className="w-3 h-3" />
-                              Applied
-                            </span>
-                          )}
-                          {card.status === 'cancelled' && (
-                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[10px] font-semibold shrink-0">
-                              Cancelled
-                            </span>
-                          )}
-                          {card.status === 'undone' && (
-                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[10px] font-semibold shrink-0">
-                              Undone
-                            </span>
-                          )}
-                        </div>
+                      return (
+                        <div
+                          key={card.action.id}
+                          className={`rounded-2xl border p-3 space-y-2.5 bg-white shadow-2xs ${
+                            isDelete && card.status === 'pending'
+                              ? 'border-red-200 bg-red-50/40'
+                              : isEditing
+                                ? 'border-teal-300 ring-1 ring-teal-100'
+                                : card.status === 'applied'
+                                  ? 'border-emerald-200'
+                                  : card.status === 'error'
+                                    ? 'border-red-200'
+                                    : 'border-slate-200'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-start gap-2 min-w-0">
+                              <Icon
+                                className={`w-4 h-4 shrink-0 mt-0.5 ${
+                                  isDelete
+                                    ? 'text-red-600'
+                                    : card.status === 'applied'
+                                      ? 'text-emerald-600'
+                                      : 'text-teal-700'
+                                }`}
+                              />
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-slate-900 leading-snug">
+                                  {card.action.summary}
+                                </p>
+                                {card.detailText &&
+                                  card.status !== 'applied' &&
+                                  card.status !== 'undone' && (
+                                    <p className="text-[11px] text-slate-500 mt-0.5">
+                                      {card.detailText}
+                                    </p>
+                                  )}
+                              </div>
+                            </div>
 
-                        {isEditing ? (
-                          <AssistantActionEditor
-                            card={card}
-                            tripData={tripData}
-                            activeCity={activeCity}
-                            onSaveOnly={(nextAction, resetResolved) =>
-                              handleApplyCardEdit(msg.id, card, nextAction, resetResolved, false)
-                            }
-                            onSaveAndConfirm={(nextAction, resetResolved) =>
-                              handleApplyCardEdit(msg.id, card, nextAction, resetResolved, true)
-                            }
-                            onCancelEdit={() => setCardEditing(msg.id, card.action.id, false)}
-                          />
-                        ) : (
-                          <>
-                            {renderActionPreviewDetails(card)}
+                            {/* Status pill */}
+                            {isEditing && (
+                              <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 text-[10px] font-semibold shrink-0">
+                                Editing
+                              </span>
+                            )}
+                            {card.status === 'applying' && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-semibold shrink-0">
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                                Saving
+                              </span>
+                            )}
+                            {card.status === 'applied' && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold shrink-0">
+                                <Check className="w-3 h-3" />
+                                Applied
+                              </span>
+                            )}
+                            {card.status === 'undone' && (
+                              <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[10px] font-semibold shrink-0">
+                                Undone
+                              </span>
+                            )}
+                          </div>
+
+                          {isEditing ? (
+                            <AssistantActionEditor
+                              card={card}
+                              tripData={tripData}
+                              activeCity={activeCity}
+                              onSaveOnly={(nextAction, resetResolved) =>
+                                handleApplyCardEdit(msg.id, card, nextAction, resetResolved, false)
+                              }
+                              onSaveAndConfirm={(nextAction, resetResolved) =>
+                                handleApplyCardEdit(msg.id, card, nextAction, resetResolved, true)
+                              }
+                              onCancelEdit={() => setCardEditing(msg.id, card.action.id, false)}
+                            />
+                          ) : (
+                            <>
+                              {renderActionPreviewDetails(card, msg.id, {
+                                allowQuickEdit: isEditableCard,
+                                allowSplit: isPendingConfirm
+                              })}
 
                             {previewWarnings.length > 0 && (
                               <div className="space-y-1.5">
@@ -1600,11 +1844,12 @@ export function TripAssistantModal({
                             <span>Change undone.</span>
                           </div>
                         )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
             </div>
           ))
         )}

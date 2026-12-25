@@ -331,3 +331,368 @@ export function rebuildActionSummary(action: AssistantAction, tripData: TripData
 
   return action.summary;
 }
+
+function getLocationListField(
+  action: AssistantAction
+): 'locations' | 'add_locations' | null {
+  if (action.tool === 'add_plan') return 'locations';
+  if (action.tool === 'update_plan') {
+    if (extractLocationInputs(action.args.add_locations).length > 0) return 'add_locations';
+    if (extractLocationInputs(action.args.locations).length > 0) return 'locations';
+  }
+  return null;
+}
+
+/**
+ * Removes a single location from a multi-location pending/error plan card so the
+ * user can quickly pare down recommendations without opening the full editor.
+ * Keeps the removed spot in `dismissedLocations` for one-tap restore.
+ */
+export function removeLocationFromActionCard(
+  card: ActionCardState,
+  locationName: string,
+  tripData: TripData
+): ActionCardState | null {
+  const field = getLocationListField(card.action);
+  if (!field) return null;
+
+  const currentLocs = getActionLocationInputs(card.action);
+  if (currentLocs.length <= 1) return null;
+
+  const targetKey = locationName.trim().toLowerCase();
+  const removed = currentLocs.find((loc) => loc.name.trim().toLowerCase() === targetKey);
+  if (!removed) return null;
+
+  const remaining = currentLocs.filter((loc) => loc.name.trim().toLowerCase() !== targetKey);
+  if (remaining.length === 0) return null;
+
+  const nextArgs: Record<string, unknown> = { ...card.action.args, [field]: remaining };
+  if (field === 'locations') {
+    delete nextArgs.location_name;
+  }
+
+  const nextAction: AssistantAction = { ...card.action, args: nextArgs };
+  nextAction.summary = rebuildActionSummary(nextAction, tripData);
+
+  const prevDismissed = card.dismissedLocations ?? [];
+  const nextDismissed = prevDismissed.some((d) => d.name.trim().toLowerCase() === targetKey)
+    ? prevDismissed
+    : [...prevDismissed, removed];
+
+  const singleRemainingKey =
+    remaining.length === 1 ? remaining[0].name.trim().toLowerCase() : null;
+  const nextResolvedPlace =
+    singleRemainingKey && card.resolvedPlaces?.[singleRemainingKey]
+      ? card.resolvedPlaces[singleRemainingKey]
+      : null;
+
+  return {
+    ...card,
+    action: nextAction,
+    dismissedLocations: nextDismissed,
+    resolvedPlace: nextResolvedPlace
+  };
+}
+
+/**
+ * Restores a previously dismissed location back onto a pending/error plan card.
+ */
+export function restoreLocationToActionCard(
+  card: ActionCardState,
+  locationName: string,
+  tripData: TripData
+): ActionCardState | null {
+  const field = getLocationListField(card.action);
+  if (!field) return null;
+
+  const dismissed = card.dismissedLocations ?? [];
+  const targetKey = locationName.trim().toLowerCase();
+  const toRestore = dismissed.find((loc) => loc.name.trim().toLowerCase() === targetKey);
+  if (!toRestore) return null;
+
+  const currentLocs = getActionLocationInputs(card.action);
+  const nextLocs = currentLocs.some((loc) => loc.name.trim().toLowerCase() === targetKey)
+    ? currentLocs
+    : [...currentLocs, toRestore];
+
+  const nextArgs: Record<string, unknown> = { ...card.action.args, [field]: nextLocs };
+  if (field === 'locations') {
+    delete nextArgs.location_name;
+  }
+
+  const nextAction: AssistantAction = { ...card.action, args: nextArgs };
+  nextAction.summary = rebuildActionSummary(nextAction, tripData);
+
+  const remainingDismissed = dismissed.filter(
+    (loc) => loc.name.trim().toLowerCase() !== targetKey
+  );
+
+  return {
+    ...card,
+    action: nextAction,
+    dismissedLocations: remainingDismissed.length > 0 ? remainingDismissed : undefined,
+    resolvedPlace: nextLocs.length === 1 ? card.resolvedPlace : null
+  };
+}
+
+/**
+ * Splits a grouped multi-location `add_plan` draft card into individual pending
+ * `add_plan` cards (one per kept location), preserving resolved Google Places
+ * metadata and remembering the original group title for seamless re-combining.
+ */
+export function splitGroupedPlanCard(
+  card: ActionCardState,
+  tripData: TripData
+): ActionCardState[] | null {
+  if (card.action.tool !== 'add_plan' || card.status !== 'pending') return null;
+
+  const locs = getActionLocationInputs(card.action);
+  if (locs.length <= 1) return null;
+
+  const args = card.action.args;
+  const groupTitle =
+    typeof args.title === 'string' && args.title.trim() ? args.title.trim() : undefined;
+  const sharedNotes =
+    typeof args.notes === 'string' && args.notes.trim() ? args.notes.trim() : undefined;
+
+  return locs.map((loc, idx) => {
+    const key = loc.name.trim().toLowerCase();
+    const matched = card.resolvedPlaces?.[key] ?? null;
+    const itemNotes = loc.note?.trim() || sharedNotes;
+
+    const nextArgs: Record<string, unknown> = {
+      title: loc.name,
+      category: typeof args.category === 'string' ? args.category : 'activity',
+      status: typeof args.status === 'string' ? args.status : 'idea',
+      scope: typeof args.scope === 'string' ? args.scope : 'all',
+      location_name: loc.name,
+      ...(args.city_id !== undefined ? { city_id: args.city_id } : {}),
+      ...(args.item_date !== undefined ? { item_date: args.item_date } : {}),
+      ...(args.time_label !== undefined ? { time_label: args.time_label } : {}),
+      ...(args.transit_mode !== undefined ? { transit_mode: args.transit_mode } : {}),
+      ...(Array.isArray(args.traveler_ids) && args.traveler_ids.length > 0
+        ? { traveler_ids: args.traveler_ids }
+        : {}),
+      ...(itemNotes ? { notes: itemNotes } : {}),
+      ...(typeof args.url === 'string' && args.url ? { url: args.url } : {})
+    };
+
+    const nextAction: AssistantAction = {
+      id: `${card.action.id}-split-${idx}`,
+      tool: 'add_plan',
+      tier: card.action.tier,
+      summary: '',
+      args: nextArgs
+    };
+    nextAction.summary = rebuildActionSummary(nextAction, tripData);
+
+    return {
+      action: nextAction,
+      status: 'pending',
+      sourceGroupTitle: groupTitle,
+      ...(matched ? { resolvedPlace: matched, resolvedPlaces: { [key]: matched } } : {})
+    };
+  });
+}
+
+function normalizedCardCityId(card: ActionCardState): number | null {
+  return typeof card.action.args.city_id === 'number' ? card.action.args.city_id : null;
+}
+
+function isPendingConfirmAddPlan(card: ActionCardState): boolean {
+  return (
+    card.action.tool === 'add_plan' &&
+    card.action.tier === 'confirm' &&
+    card.status === 'pending'
+  );
+}
+
+/**
+ * Returns true when a message has 2+ pending `add_plan` cards targeting the same city
+ * (or all trip-wide), so they can be cleanly merged into one multi-location plan.
+ */
+export function canCombinePendingPlanCards(cards: ActionCardState[]): boolean {
+  const pendingAdds = cards.filter(isPendingConfirmAddPlan);
+  if (pendingAdds.length < 2) return false;
+  const firstCityId = normalizedCardCityId(pendingAdds[0]);
+  return pendingAdds.every((c) => normalizedCardCityId(c) === firstCityId);
+}
+
+function defaultGroupedPlanTitle(
+  cityName: string | null,
+  category: string
+): string {
+  const categoryLabel =
+    category === 'bars'
+      ? 'Bars'
+      : category === 'food'
+        ? 'Food Spots'
+        : category === 'sight'
+          ? 'Sights'
+          : category === 'transit'
+            ? 'Transit Stops'
+            : category === 'special'
+              ? 'Special Spots'
+              : 'Ideas';
+  return cityName ? `${cityName} ${categoryLabel}` : `Trip ${categoryLabel}`;
+}
+
+/**
+ * Combines all pending `add_plan` cards in a message into a single multi-location
+ * `add_plan` card while leaving applied, cancelled, and non-`add_plan` cards in place.
+ */
+export function combinePendingPlanCards(
+  cards: ActionCardState[],
+  tripData: TripData,
+  fallbackTitle?: string
+): ActionCardState[] | null {
+  if (!canCombinePendingPlanCards(cards)) return null;
+
+  const pendingAdds = cards.filter(isPendingConfirmAddPlan);
+  const firstPending = pendingAdds[0];
+  const combinedLocations: AssistantLocationInput[] = [];
+  const seenLocKeys = new Set<string>();
+  const mergedResolvedPlaces: Record<string, PlaceResult> = {};
+
+  for (const card of pendingAdds) {
+    const args = card.action.args;
+    const cardNotes =
+      typeof args.notes === 'string' && args.notes.trim()
+        ? args.notes.trim().slice(0, 240)
+        : undefined;
+    const cardTitle =
+      typeof args.title === 'string' && args.title.trim() ? args.title.trim() : '';
+    const locs = getActionLocationInputs(card.action);
+
+    if (card.resolvedPlaces) {
+      for (const [k, place] of Object.entries(card.resolvedPlaces)) {
+        if (!mergedResolvedPlaces[k]) mergedResolvedPlaces[k] = place;
+      }
+    }
+
+    const entries: AssistantLocationInput[] =
+      locs.length > 0
+        ? locs.map((loc) =>
+            locs.length === 1 && !loc.note && cardNotes ? { ...loc, note: cardNotes } : loc
+          )
+        : cardTitle
+          ? [cardNotes ? { name: cardTitle, note: cardNotes } : { name: cardTitle }]
+          : [];
+
+    for (const entry of entries) {
+      const key = entry.name.trim().toLowerCase();
+      if (!key) continue;
+      if (locs.length === 1 && card.resolvedPlace && !mergedResolvedPlaces[key]) {
+        mergedResolvedPlaces[key] = card.resolvedPlace;
+      }
+      if (seenLocKeys.has(key)) continue;
+      seenLocKeys.add(key);
+      combinedLocations.push(entry);
+    }
+  }
+
+  if (combinedLocations.length < 2) return null;
+
+  const cityId = normalizedCardCityId(firstPending);
+  const cityName =
+    cityId !== null ? (tripData.cities.find((c) => c.id === cityId)?.name ?? null) : null;
+
+  const categories = pendingAdds.map((c) =>
+    typeof c.action.args.category === 'string' ? c.action.args.category : 'activity'
+  );
+  const sharedCategory = categories.every((cat) => cat === categories[0])
+    ? categories[0]
+    : 'activity';
+
+  const statuses = pendingAdds.map((c) =>
+    typeof c.action.args.status === 'string' ? c.action.args.status : 'tentative'
+  );
+  const combinedStatus = statuses.includes('idea') ? 'idea' : statuses[0];
+
+  const dates = pendingAdds.map((c) =>
+    typeof c.action.args.item_date === 'string' && c.action.args.item_date
+      ? c.action.args.item_date
+      : null
+  );
+  const sharedDate = dates[0] && dates.every((d) => d === dates[0]) ? dates[0] : undefined;
+
+  const times = pendingAdds.map((c) =>
+    typeof c.action.args.time_label === 'string' && c.action.args.time_label.trim()
+      ? c.action.args.time_label.trim()
+      : null
+  );
+  const sharedTime = times[0] && times.every((t) => t === times[0]) ? times[0] : undefined;
+
+  const allIndividual = pendingAdds.every((c) => c.action.args.scope === 'individual');
+  const firstTravelerKey = Array.isArray(firstPending.action.args.traveler_ids)
+    ? [...(firstPending.action.args.traveler_ids as number[])].sort((a, b) => a - b).join(',')
+    : '';
+  const sharedIndividual =
+    allIndividual &&
+    pendingAdds.every((c) => {
+      const k = Array.isArray(c.action.args.traveler_ids)
+        ? [...(c.action.args.traveler_ids as number[])].sort((a, b) => a - b).join(',')
+        : '';
+      return k === firstTravelerKey;
+    });
+
+  const savedGroupTitle = pendingAdds.find((c) => c.sourceGroupTitle?.trim())?.sourceGroupTitle?.trim();
+  const combinedTitle =
+    savedGroupTitle ||
+    fallbackTitle?.trim() ||
+    defaultGroupedPlanTitle(cityName, sharedCategory);
+
+  const existingIds = new Set(cards.map((c) => c.action.id));
+  let combinedId = `${firstPending.action.id}-combined`;
+  let suffix = 1;
+  while (existingIds.has(combinedId)) {
+    combinedId = `${firstPending.action.id}-combined-${suffix++}`;
+  }
+
+  const nextArgs: Record<string, unknown> = {
+    title: combinedTitle,
+    category: sharedCategory,
+    status: combinedStatus,
+    scope: sharedIndividual ? 'individual' : 'all',
+    locations: combinedLocations,
+    ...(cityId !== null ? { city_id: cityId } : {}),
+    ...(sharedDate ? { item_date: sharedDate } : {}),
+    ...(sharedTime ? { time_label: sharedTime } : {}),
+    ...(sharedIndividual &&
+    Array.isArray(firstPending.action.args.traveler_ids) &&
+    firstPending.action.args.traveler_ids.length > 0
+      ? { traveler_ids: firstPending.action.args.traveler_ids }
+      : {})
+  };
+
+  const combinedAction: AssistantAction = {
+    id: combinedId,
+    tool: 'add_plan',
+    tier: 'confirm',
+    summary: '',
+    args: nextArgs
+  };
+  combinedAction.summary = rebuildActionSummary(combinedAction, tripData);
+
+  const combinedCard: ActionCardState = {
+    action: combinedAction,
+    status: 'pending',
+    ...(Object.keys(mergedResolvedPlaces).length > 0
+      ? { resolvedPlaces: mergedResolvedPlaces }
+      : {})
+  };
+
+  const result: ActionCardState[] = [];
+  let inserted = false;
+  for (const card of cards) {
+    if (isPendingConfirmAddPlan(card)) {
+      if (!inserted) {
+        result.push(combinedCard);
+        inserted = true;
+      }
+    } else {
+      result.push(card);
+    }
+  }
+  return result;
+}
