@@ -1918,6 +1918,141 @@ function validateAndSanitizeAction(
   }
 }
 
+interface NormalizedFlightLeg {
+  flight_no: string | null;
+  airline: string | null;
+  from_code: string;
+  to_code: string;
+  depart_label: string;
+  arrive_label: string;
+  depart_terminal?: string | null;
+  arrive_terminal?: string | null;
+}
+
+function cleanFlightNumbersList(raw: unknown): string[] {
+  const rawEntries: string[] = [];
+  if (typeof raw === 'string') {
+    rawEntries.push(...raw.split(/[/,;+&|\n]+/));
+  } else if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string') {
+        rawEntries.push(...item.split(/[/,;+&|\n]+/));
+      }
+    }
+  }
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const chunk of rawEntries) {
+    const match = chunk.trim().match(/\b([A-Za-z0-9]{2,3})\s*-?\s*(\d{1,4}[A-Za-z]?)\b/);
+    if (!match) continue;
+    const carrier = match[1].toUpperCase();
+    if (!/[A-Z]/.test(carrier)) continue;
+    const code = `${carrier}${match[2].toUpperCase()}`;
+    if (seen.has(code)) continue;
+    seen.add(code);
+    out.push(code);
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+
+function formatFlightDatePromptHint(isoDate: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return isoDate;
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+    return isoDate;
+  }
+  const shortLabel = dt.toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC'
+  });
+  return `${isoDate} (${shortLabel})`;
+}
+
+function extractFirstJsonObject(rawText: string): Record<string, unknown> | null {
+  const cleaned = rawText
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```\s*$/i, '')
+    .trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start === -1 || end <= start) return null;
+  try {
+    const parsed = JSON.parse(cleaned.slice(start, end + 1));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeAirportCode(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^[A-Za-z]{3}$/.test(trimmed)) return trimmed.toUpperCase();
+  const parenCode = trimmed.match(/\(([A-Za-z]{3})\)/);
+  if (parenCode) return parenCode[1].toUpperCase();
+  return trimmed.slice(0, 40);
+}
+
+function sanitizeLookupLegs(rawLegs: unknown, fallbackAirline: string | null): NormalizedFlightLeg[] {
+  if (!Array.isArray(rawLegs)) return [];
+  const out: NormalizedFlightLeg[] = [];
+  for (const item of rawLegs) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const from_code = sanitizeAirportCode(obj.from_code ?? obj.from ?? obj.origin);
+    const to_code = sanitizeAirportCode(obj.to_code ?? obj.to ?? obj.destination);
+    const flight_no = cleanOptionalString(obj.flight_no ?? obj.flight_number, 24)?.toUpperCase() ?? null;
+    const airline = cleanOptionalString(obj.airline, 80) ?? fallbackAirline;
+    const depart_label = cleanOptionalString(obj.depart_label ?? obj.departure, 80) ?? '';
+    const arrive_label = cleanOptionalString(obj.arrive_label ?? obj.arrival, 80) ?? '';
+    const depart_terminal = cleanOptionalString(obj.depart_terminal, 24);
+    const arrive_terminal = cleanOptionalString(obj.arrive_terminal, 24);
+
+    if (!from_code && !to_code) continue;
+    out.push({
+      flight_no,
+      airline,
+      from_code,
+      to_code,
+      depart_label,
+      arrive_label,
+      ...(depart_terminal ? { depart_terminal } : {}),
+      ...(arrive_terminal ? { arrive_terminal } : {})
+    });
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+function buildRouteFromLookupLegs(legs: NormalizedFlightLeg[]): string {
+  const segments: string[] = [];
+  for (let i = 0; i < legs.length; i += 1) {
+    const leg = legs[i];
+    if (i === 0) {
+      if (leg.from_code) segments.push(leg.from_code);
+      if (leg.to_code) segments.push(leg.to_code);
+    } else {
+      const prevTo = legs[i - 1].to_code.toUpperCase();
+      const curFrom = leg.from_code.toUpperCase();
+      if (curFrom && prevTo && curFrom !== prevTo) {
+        segments[segments.length - 1] = `${segments[segments.length - 1]}/${leg.from_code}`;
+      } else if (curFrom && !prevTo) {
+        segments.push(leg.from_code);
+      }
+      if (leg.to_code) segments.push(leg.to_code);
+    }
+  }
+  return segments.join(' → ');
+}
+
 Deno.serve(async (req) => {
   const preflight = handlePreflightAndMethod(req, FN_NAME);
   if (preflight) return preflight;
@@ -1974,13 +2109,46 @@ Deno.serve(async (req) => {
       audio?: { data?: unknown; mimeType?: unknown } | null;
       history?: unknown;
       context?: unknown;
+      flightNumbers?: unknown;
+      flightNumber?: unknown;
+      flightDate?: unknown;
+      routeHint?: unknown;
     }>(req, MAX_BODY_BYTES, origin, FN_NAME);
     if (!parsedBody.ok) return parsedBody.response;
     const body = parsedBody.data;
 
     const isTranscribeMode = body.mode === 'transcribe';
+    const isFlightLookupMode = body.mode === 'flight_lookup';
     const messageText = cleanOptionalString(body.message, MAX_MESSAGE_CHARS) ?? '';
     let audioPart: { inlineData: { mimeType: string; data: string } } | null = null;
+
+    if (isFlightLookupMode && traveler.role === 'viewer') {
+      return jsonResponse(
+        { error: 'Only trip editors can auto-fill flight details.' },
+        403,
+        origin,
+        FN_NAME
+      );
+    }
+
+    const flightLookupNumbers = isFlightLookupMode
+      ? cleanFlightNumbersList(body.flightNumbers ?? body.flightNumber)
+      : [];
+    const flightLookupDate = isFlightLookupMode
+      ? cleanOptionalString(body.flightDate, 20)
+      : null;
+    const flightLookupRouteHint = isFlightLookupMode
+      ? cleanOptionalString(body.routeHint, 80)
+      : null;
+
+    if (isFlightLookupMode && flightLookupNumbers.length === 0) {
+      return jsonResponse(
+        { error: 'Enter a valid flight number (like CX873 or TG603 / TG570) to auto-fill.' },
+        400,
+        origin,
+        FN_NAME
+      );
+    }
 
     if (body.audio && typeof body.audio === 'object') {
       const rawData =
@@ -2014,7 +2182,7 @@ Deno.serve(async (req) => {
       );
     }
 
-    if (!messageText && !audioPart) {
+    if (!isFlightLookupMode && !messageText && !audioPart) {
       return jsonResponse(
         { error: 'Please provide a message or voice recording.' },
         400,
@@ -2025,13 +2193,16 @@ Deno.serve(async (req) => {
 
     let contextJson = '{}';
     let cityNameHints: string[] = [];
-    const docKindById = !isTranscribeMode ? extractDocKindsFromContext(body.context) : new Map<number, string>();
+    const docKindById =
+      !isTranscribeMode && !isFlightLookupMode
+        ? extractDocKindsFromContext(body.context)
+        : new Map<number, string>();
     if (body.context && typeof body.context === 'object') {
       const ctxObj = body.context as Record<string, unknown>;
       if (Array.isArray(ctxObj.cityNames)) {
         cityNameHints = cleanStringArray(ctxObj.cityNames, 80, 20) ?? [];
       }
-      if (!isTranscribeMode) {
+      if (!isTranscribeMode && !isFlightLookupMode) {
         contextJson = serializeSafeTripContext(body.context);
       }
     }
@@ -2040,8 +2211,11 @@ Deno.serve(async (req) => {
     const thinkingLevel = VALID_THINKING_LEVELS.has(rawThinking) ? rawThinking : 'LOW';
     const candidateModels = Array.from(new Set([geminiModel, ...FALLBACK_GEMINI_MODELS]));
     const googlePlacesApiKey = (Deno.env.get('GOOGLE_PLACES_API_KEY') ?? '').trim();
-    const hasPlacesSearch = !isTranscribeMode && Boolean(googlePlacesApiKey);
-    const cityCoords = !isTranscribeMode ? extractCityCoordHints(body.context) : new Map<string, CityCoordHint>();
+    const hasPlacesSearch = !isTranscribeMode && !isFlightLookupMode && Boolean(googlePlacesApiKey);
+    const cityCoords =
+      !isTranscribeMode && !isFlightLookupMode
+        ? extractCityCoordHints(body.context)
+        : new Map<string, CityCoordHint>();
     const googleSearchAllowedNow =
       !isTranscribeMode && isGoogleSearchConfigEnabled() && Date.now() >= googleSearchDisabledUntilMs;
 
@@ -2294,6 +2468,156 @@ Deno.serve(async (req) => {
           transcript: cleanedTranscript,
           reply: cleanedTranscript,
           actions: []
+        },
+        200,
+        origin,
+        FN_NAME
+      );
+    }
+
+    // Flight # Auto-Fill mode (looks up 1 or more connecting flight numbers using Gemini + Google Search grounding)
+    if (isFlightLookupMode) {
+      const dateHint = flightLookupDate ? formatFlightDatePromptHint(flightLookupDate) : 'upcoming trip';
+      const routeHintLine = flightLookupRouteHint
+        ? `User's current route hint (only use if consistent with the flight number): ${flightLookupRouteHint}`
+        : '';
+
+      const lookupSystem = [
+        'You are a flight schedule lookup helper for a personal travel planner app.',
+        'Use Google Search (when available) to look up the exact route, airline, scheduled departure/arrival local times, and terminals for each requested flight number.',
+        'If multiple flight numbers are provided (e.g. TG603 and TG570), treat them as consecutive connecting legs of one itinerary in the order given.',
+        'If a single flight number is a multi-stop / direct-with-stop flight, return one leg per segment in order.',
+        'Format depart_label and arrive_label concisely like "Mon Jan 11 · 7:55 AM" (using the requested date if given). Add " (+1)" or " (+2)" to arrive_label when landing on a later calendar day than departure.',
+        'Use 3-letter IATA airport codes for from_code and to_code (e.g. HKG, BKK, VTE, SFO).',
+        'Never invent fake airports or times. If you cannot reliably identify a flight number, set "found": false and explain briefly in "note".',
+        'Respond with ONLY a single valid JSON object (no markdown fences, no commentary) matching this exact shape:',
+        '{"found":true,"airline":"Thai Airways","legs":[{"flight_no":"TG603","airline":"Thai Airways","from_code":"HKG","to_code":"BKK","depart_label":"Mon Jan 11 · 7:55 AM","arrive_label":"Mon Jan 11 · 9:50 AM","depart_terminal":"T1","arrive_terminal":null}],"baggage_note":null,"note":"Optional brief caveat"}'
+      ].join('\n');
+
+      const lookupPrompt = [
+        `Look up flight schedule details for: ${flightLookupNumbers.join(', ')}`,
+        `Target travel date: ${dateHint}`,
+        routeHintLine,
+        'Return the JSON object now.'
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const lookupRes = await callGeminiTurn({
+        systemInstructionText: lookupSystem,
+        contents: [{ role: 'user', parts: [{ text: lookupPrompt }] }],
+        models: candidateModels,
+        allowGoogleSearch: googleSearchAllowedNow,
+        maxOutputTokens: 1024,
+        turnThinkingLevel: 'LOW'
+      });
+
+      if (!lookupRes.ok) {
+        return buildGeminiErrorResponse(lookupRes);
+      }
+
+      const candidate = lookupRes.json.candidates?.[0];
+      const parts = candidate?.content?.parts ?? [];
+      const textChunks: string[] = [];
+      for (const part of parts) {
+        if (part.thought) continue;
+        if (typeof part.text === 'string' && part.text.trim()) {
+          textChunks.push(part.text.trim());
+        }
+      }
+
+      const sources: GroundingSource[] = [];
+      const seenSourceUris = new Set<string>();
+      const searchSuggestions: SearchSuggestionLink[] = [];
+      const seenSuggestionKeys = new Set<string>();
+      extractGroundingInto(
+        candidate?.groundingMetadata,
+        sources,
+        seenSourceUris,
+        searchSuggestions,
+        seenSuggestionKeys
+      );
+
+      const parsedObj = extractFirstJsonObject(textChunks.join('\n'));
+      if (!parsedObj || parsedObj.found === false) {
+        const reason =
+          cleanOptionalString(parsedObj?.note, 200) ??
+          `Could not confidently look up ${flightLookupNumbers.join(' / ')}. Please enter the details manually.`;
+        return jsonResponse(
+          {
+            configured: true,
+            model: lookupRes.model,
+            found: false,
+            error: reason,
+            usedGoogleSearch: lookupRes.usedGoogleSearch,
+            googleSearchFallback: lookupRes.fellBackFromGoogleSearch,
+            ...(sources.length > 0 ? { sources } : {})
+          },
+          200,
+          origin,
+          FN_NAME
+        );
+      }
+
+      const topAirline = cleanOptionalString(parsedObj.airline, 80);
+      const legs = sanitizeLookupLegs(parsedObj.legs, topAirline);
+      if (legs.length === 0) {
+        return jsonResponse(
+          {
+            configured: true,
+            model: lookupRes.model,
+            found: false,
+            error: `No airport route returned for ${flightLookupNumbers.join(' / ')}. Please enter details manually.`,
+            usedGoogleSearch: lookupRes.usedGoogleSearch,
+            googleSearchFallback: lookupRes.fellBackFromGoogleSearch,
+            ...(sources.length > 0 ? { sources } : {})
+          },
+          200,
+          origin,
+          FN_NAME
+        );
+      }
+
+      // Ensure each leg has its flight_no filled when lengths align
+      for (let i = 0; i < legs.length; i += 1) {
+        if (!legs[i].flight_no && flightLookupNumbers[i]) {
+          legs[i].flight_no = flightLookupNumbers[i];
+        }
+      }
+
+      const route = buildRouteFromLookupLegs(legs);
+      const legAirlines = Array.from(
+        new Set(legs.map((l) => l.airline).filter((v): v is string => Boolean(v)))
+      );
+      const airline = legAirlines.length > 0 ? legAirlines.join(' / ') : topAirline ?? '';
+      const legFlightNos = legs
+        .map((l) => l.flight_no)
+        .filter((v): v is string => Boolean(v));
+      const flight_no =
+        legFlightNos.length > 0 ? legFlightNos.join(' / ') : flightLookupNumbers.join(' / ');
+      const depart_label = legs[0].depart_label || '';
+      const arrive_label = legs[legs.length - 1].arrive_label || '';
+      const baggage_note = cleanOptionalString(parsedObj.baggage_note, 160);
+      const note = cleanOptionalString(parsedObj.note, 220);
+
+      return jsonResponse(
+        {
+          configured: true,
+          model: lookupRes.model,
+          found: true,
+          flight: {
+            airline,
+            flight_no,
+            route,
+            depart_label,
+            arrive_label,
+            legs,
+            ...(baggage_note ? { baggage_note } : {}),
+            ...(note ? { note } : {})
+          },
+          usedGoogleSearch: lookupRes.usedGoogleSearch,
+          googleSearchFallback: lookupRes.fellBackFromGoogleSearch,
+          ...(sources.length > 0 ? { sources } : {})
         },
         200,
         origin,

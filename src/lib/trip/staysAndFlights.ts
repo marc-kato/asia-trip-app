@@ -8,6 +8,7 @@ import {
 } from '../offlineStore';
 import { supabase } from '../supabase';
 import {
+  isMissingFlightLegsColumnError,
   isPermanentDbError,
   makeId,
   makeTempId,
@@ -140,6 +141,12 @@ export async function deleteStay(
   return { nextData, queued, error: null };
 }
 
+function stripFlightLegs(input: NewFlightInput): Omit<NewFlightInput, 'legs'> {
+  const copy = { ...input };
+  delete copy.legs;
+  return copy;
+}
+
 export async function saveFlight(
   input: NewFlightInput,
   editingId: number | null,
@@ -148,7 +155,17 @@ export async function saveFlight(
 ): Promise<{ nextData: TripData; queued: boolean; error?: string | null }> {
   if (editingId !== null) {
     if (useRemote && supabase && navigator.onLine && editingId > 0) {
-      const { data, error } = await supabase.from('flights').update(input).eq('id', editingId).select('*').single();
+      let { data, error } = await supabase.from('flights').update(input).eq('id', editingId).select('*').single();
+      if (error && isMissingFlightLegsColumnError(error)) {
+        const fallback = await supabase
+          .from('flights')
+          .update(stripFlightLegs(input))
+          .eq('id', editingId)
+          .select('*')
+          .single();
+        data = fallback.data;
+        error = fallback.error;
+      }
       if (!error && data) {
         const nextData: TripData = {
           ...currentData,
@@ -188,7 +205,12 @@ export async function saveFlight(
 
   const tempId = makeTempId();
   if (useRemote && supabase && navigator.onLine) {
-    const { data, error } = await supabase.from('flights').insert(input).select('*').single();
+    let { data, error } = await supabase.from('flights').insert(input).select('*').single();
+    if (error && isMissingFlightLegsColumnError(error)) {
+      const fallback = await supabase.from('flights').insert(stripFlightLegs(input)).select('*').single();
+      data = fallback.data;
+      error = fallback.error;
+    }
     if (!error && data) {
       const nextData: TripData = {
         ...currentData,

@@ -176,8 +176,11 @@ export function searchTripData(
   if (kindFilter === 'all' || kindFilter === 'flight') {
     for (const flight of tripData.flights) {
       const primary = [flight.route, flight.airline, flight.flight_no].filter(Boolean).join(' · ');
+      const legsText = (flight.legs ?? [])
+        .map((l) => [l.flight_no, l.airline, l.from_code, l.to_code, l.depart_terminal, l.arrive_terminal].filter(Boolean).join(' '))
+        .join(' ');
       const seatsText = flight.seats.map((s) => `${s.name} ${s.seat}`).join(' ');
-      const secondary = [flight.depart_label, flight.arrive_label, seatsText].filter(Boolean).join(' ');
+      const secondary = [flight.depart_label, flight.arrive_label, legsText, seatsText].filter(Boolean).join(' ');
       const extra = [flight.baggage_note, flight.notes, flight.flight_date, 'flight']
         .filter(Boolean)
         .join(' ');

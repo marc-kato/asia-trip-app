@@ -117,12 +117,16 @@ create table if not exists public.flights (
   flight_no text,
   depart_label text not null,
   arrive_label text not null,
+  legs jsonb not null default '[]'::jsonb,
   seats jsonb not null default '[]'::jsonb,
   baggage_note text,
   notes text,
   sort_order integer not null default 0,
   created_by bigint references public.travelers (id) on delete set null,
   updated_at timestamptz not null default now(),
+  constraint flights_legs_is_array_check check (
+    jsonb_typeof(legs) = 'array'
+  ),
   constraint flights_seats_is_array_check check (
     jsonb_typeof(seats) = 'array'
   )

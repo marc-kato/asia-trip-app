@@ -7,6 +7,7 @@ import {
 } from '../offlineStore';
 import { supabase } from '../supabase';
 import {
+  isMissingFlightLegsColumnError,
   isMissingLocationsColumnError,
   isMissingRpcError,
   isPermanentDbError,
@@ -64,6 +65,10 @@ async function runFlushPendingMutations(): Promise<FlushResult> {
           const legacyPayload = { ...m.payload };
           delete legacyPayload.locations;
           res = await supabase.from(m.table).insert(legacyPayload);
+        } else if (res.error && m.table === 'flights' && isMissingFlightLegsColumnError(res.error)) {
+          const legacyPayload = { ...m.payload };
+          delete legacyPayload.legs;
+          res = await supabase.from(m.table).insert(legacyPayload);
         }
         err = res.error;
       } else if (m.action === 'update') {
@@ -76,6 +81,10 @@ async function runFlushPendingMutations(): Promise<FlushResult> {
         ) {
           const legacyPayload = { ...m.payload };
           delete legacyPayload.locations;
+          res = await supabase.from(m.table).update(legacyPayload).eq('id', m.rowId);
+        } else if (res.error && m.table === 'flights' && isMissingFlightLegsColumnError(res.error)) {
+          const legacyPayload = { ...m.payload };
+          delete legacyPayload.legs;
           res = await supabase.from(m.table).update(legacyPayload).eq('id', m.rowId);
         }
         err = res.error;

@@ -83,6 +83,17 @@ export interface FlightSeat {
   seat: string;
 }
 
+export interface FlightLeg {
+  flight_no: string | null;
+  airline: string | null;
+  from_code: string;
+  to_code: string;
+  depart_label: string;
+  arrive_label: string;
+  depart_terminal?: string | null;
+  arrive_terminal?: string | null;
+}
+
 export interface Flight {
   id: number;
   route: string;
@@ -91,6 +102,7 @@ export interface Flight {
   flight_no: string | null;
   depart_label: string;
   arrive_label: string;
+  legs?: FlightLeg[] | null;
   seats: FlightSeat[];
   baggage_note: string | null;
   notes: string | null;

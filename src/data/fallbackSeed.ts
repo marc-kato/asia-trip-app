@@ -57,15 +57,34 @@ export const FALLBACK_FLIGHTS: Flight[] = [
   },
   {
     id: 2,
-    route: 'HKG → VTE',
+    route: 'HKG → BKK → VTE',
     flight_date: '2027-01-11',
     airline: 'Regional Air',
-    flight_no: 'RA205',
-    depart_label: 'Mon Jan 11 · 8:00 AM',
+    flight_no: 'RA205 / RA570',
+    depart_label: 'Mon Jan 11 · 7:55 AM',
     arrive_label: 'Mon Jan 11 · 1:05 PM',
+    legs: [
+      {
+        flight_no: 'RA205',
+        airline: 'Regional Air',
+        from_code: 'HKG',
+        to_code: 'BKK',
+        depart_label: 'Mon Jan 11 · 7:55 AM',
+        arrive_label: 'Mon Jan 11 · 9:50 AM',
+        depart_terminal: 'T1'
+      },
+      {
+        flight_no: 'RA570',
+        airline: 'Regional Air',
+        from_code: 'BKK',
+        to_code: 'VTE',
+        depart_label: 'Mon Jan 11 · 11:45 AM',
+        arrive_label: 'Mon Jan 11 · 1:05 PM'
+      }
+    ],
     seats: [],
     baggage_note: 'Carry-on limit: 56cm x 45cm x 25cm, 7kg',
-    notes: '1 stop sample connection.',
+    notes: '1 stop in Bangkok (BKK).',
     sort_order: 2
   },
   {

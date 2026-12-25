@@ -6,21 +6,34 @@ import {
   Car,
   Check,
   ChevronDown,
+  Clock,
   Copy,
   ExternalLink,
   Footprints,
+  Loader2,
   Luggage,
   Map as MapIcon,
   MapPin,
   Pencil,
   Plane,
   Plus,
+  Sparkles,
   Trash2,
   Users,
   X
 } from 'lucide-react';
-import type { City, Flight, FlightSeat, Stay, Traveler } from '../data/types';
+import type { City, Flight, FlightLeg, FlightSeat, Stay, Traveler } from '../data/types';
 import { getCityStyle } from '../lib/cityColors';
+import {
+  buildSummaryFromLegs,
+  computeLayoverBetweenLegs,
+  getFlightLegs,
+  getFlightStatusUrl,
+  normalizeFlightLegs,
+  parseFlightNumbersInput,
+  parseFlightRoute
+} from '../lib/flightLegs';
+import { lookupFlightByNumber, type FlightLookupSource } from '../lib/flightLookup';
 import { compareFlights } from '../lib/itinerarySort';
 import type { PlaceResult } from '../lib/placeSearch';
 import { formatDistance, formatDuration, haversineMeters } from '../lib/routing';
@@ -95,21 +108,6 @@ function needsAddressConfirmation(stay: Stay): boolean {
   return /update exact|once confirmed/i.test(`${stay.address ?? ''} ${stay.notes ?? ''}`);
 }
 
-function parseFlightRoute(route: string): { from: string; to: string; via: string[] } {
-  const parts = route
-    .split(/→|->/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-  if (parts.length <= 1) {
-    return { from: route.trim(), to: '', via: [] };
-  }
-  return {
-    from: parts[0],
-    to: parts[parts.length - 1],
-    via: parts.length > 2 ? parts.slice(1, -1) : []
-  };
-}
-
 function splitTimeLabel(label: string): { datePart: string; timePart: string; hint: string | null } {
   const trimmed = label.trim();
   const parenMatch = trimmed.match(/^([^(]+?)(?:\s*\((.+)\))?$/);
@@ -149,15 +147,42 @@ function groupSeatsByRow(seats: FlightSeat[]): Array<[string, FlightSeat[]]> {
   return Array.from(groups.entries());
 }
 
-function getFlightRelationToCity(flight: Flight, city: City): 'Arriving' | 'Departing' | null {
-  const { from, to } = parseFlightRoute(flight.route);
+type FlightCityRelation = 'Arriving' | 'Departing' | 'Layover';
+
+function matchesCityAirport(codeOrName: string, codes: string[], cityLower: string): boolean {
+  if (!codeOrName) return false;
+  const parts = codeOrName
+    .split('/')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  for (const part of parts) {
+    if (codes.includes(part.toUpperCase()) || part.toLowerCase().includes(cityLower)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function getFlightRelationToCity(flight: Flight, city: City): FlightCityRelation | null {
+  const { from, to, via } = parseFlightRoute(flight.route);
   const codes = CITY_AIRPORT_CODES[city.slug] ?? [];
-  const fromUpper = from.toUpperCase();
-  const toUpper = to.toUpperCase();
   const cityLower = city.name.toLowerCase();
 
-  if (codes.includes(toUpper) || (to && to.toLowerCase().includes(cityLower))) return 'Arriving';
-  if (codes.includes(fromUpper) || (from && from.toLowerCase().includes(cityLower))) return 'Departing';
+  if (matchesCityAirport(to, codes, cityLower)) return 'Arriving';
+  if (matchesCityAirport(from, codes, cityLower)) return 'Departing';
+
+  for (const stop of via) {
+    if (matchesCityAirport(stop, codes, cityLower)) return 'Layover';
+  }
+  const legs = getFlightLegs(flight);
+  for (let i = 0; i < legs.length - 1; i += 1) {
+    if (
+      matchesCityAirport(legs[i].to_code, codes, cityLower) ||
+      matchesCityAirport(legs[i + 1].from_code, codes, cityLower)
+    ) {
+      return 'Layover';
+    }
+  }
   return null;
 }
 
@@ -227,11 +252,18 @@ export function StaysFlightsView({
   const [fNo, setFNo] = useState('');
   const [fDepart, setFDepart] = useState('');
   const [fArrive, setFArrive] = useState('');
+  const [fLegs, setFLegs] = useState<FlightLeg[]>([]);
   const [fBaggage, setFBaggage] = useState('');
   const [fNotes, setFNotes] = useState('');
   const [fSeats, setFSeats] = useState<FlightSeat[]>([]);
   const [savingFlight, setSavingFlight] = useState(false);
   const [flightError, setFlightError] = useState<string | null>(null);
+  const [lookingUpFlight, setLookingUpFlight] = useState(false);
+  const [lookupStatus, setLookupStatus] = useState<{
+    kind: 'success' | 'warning' | 'error';
+    message: string;
+    sources?: FlightLookupSource[];
+  } | null>(null);
 
   const copyTimerRef = useRef<number | null>(null);
 
@@ -412,10 +444,12 @@ export function StaysFlightsView({
     setFNo('');
     setFDepart('');
     setFArrive('');
+    setFLegs([]);
     setFBaggage('');
     setFNotes('');
     setFSeats([]);
     setFlightError(null);
+    setLookupStatus(null);
     setFlightModalOpen(true);
   }
 
@@ -427,17 +461,169 @@ export function StaysFlightsView({
     setFNo(f.flight_no ?? '');
     setFDepart(f.depart_label);
     setFArrive(f.arrive_label);
+    setFLegs(getFlightLegs(f).map((leg) => ({ ...leg })));
     setFBaggage(f.baggage_note ?? '');
     setFNotes(f.notes ?? '');
     setFSeats(f.seats.map((s) => ({ ...s })));
     setFlightError(null);
+    setLookupStatus(null);
     setFlightModalOpen(true);
+  }
+
+  function applyLegsAndSyncSummary(nextLegs: FlightLeg[]) {
+    setFLegs(nextLegs);
+    const summary = buildSummaryFromLegs(nextLegs);
+    if (!summary) return;
+    if (summary.route) setFRoute(summary.route);
+    if (summary.flight_no) setFNo(summary.flight_no);
+    if (summary.airline && !fAirline.trim()) setFAirline(summary.airline);
+    if (summary.depart_label) setFDepart(summary.depart_label);
+    if (summary.arrive_label) setFArrive(summary.arrive_label);
+  }
+
+  function handleAddFlightLeg() {
+    if (fLegs.length === 0) {
+      const parsed = parseFlightRoute(fRoute);
+      const flightNos = parseFlightNumbersInput(fNo);
+      const midStop = parsed.via[0] ?? '';
+      const leg1: FlightLeg = {
+        flight_no: flightNos[0] ?? null,
+        airline: fAirline.trim() || null,
+        from_code: parsed.from || '',
+        to_code: midStop,
+        depart_label: fDepart.trim(),
+        arrive_label: ''
+      };
+      const leg2: FlightLeg = {
+        flight_no: flightNos[1] ?? null,
+        airline: fAirline.trim() || null,
+        from_code: midStop,
+        to_code: parsed.to || '',
+        depart_label: '',
+        arrive_label: fArrive.trim()
+      };
+      setFLegs([leg1, leg2]);
+      return;
+    }
+
+    const prev = fLegs[fLegs.length - 1];
+    const nextLeg: FlightLeg = {
+      flight_no: null,
+      airline: prev.airline || fAirline.trim() || null,
+      from_code: prev.to_code || '',
+      to_code: '',
+      depart_label: '',
+      arrive_label: ''
+    };
+    setFLegs([...fLegs, nextLeg]);
+  }
+
+  function handleUpdateFlightLeg(index: number, patch: Partial<FlightLeg>) {
+    const nextLegs = fLegs.map((leg, i) => {
+      if (i === index) return { ...leg, ...patch };
+      // If user edits Leg N's destination and Leg N+1's origin was empty or matched the old destination, keep them chained!
+      if (
+        i === index + 1 &&
+        typeof patch.to_code === 'string' &&
+        (!leg.from_code.trim() || leg.from_code.trim().toUpperCase() === fLegs[index].to_code.trim().toUpperCase())
+      ) {
+        return { ...leg, from_code: patch.to_code };
+      }
+      return leg;
+    });
+    applyLegsAndSyncSummary(nextLegs);
+  }
+
+  function handleRemoveFlightLeg(index: number) {
+    const nextLegs = fLegs.filter((_, i) => i !== index);
+    applyLegsAndSyncSummary(nextLegs);
+  }
+
+  async function handleLookupFlight() {
+    setFlightError(null);
+    setLookupStatus(null);
+
+    const legFlightNoJoined = fLegs
+      .map((l) => l.flight_no?.trim() ?? '')
+      .filter(Boolean)
+      .join(' / ');
+    const queryInput = fNo.trim() || legFlightNoJoined;
+
+    if (!queryInput) {
+      setLookupStatus({
+        kind: 'error',
+        message: 'Type a flight # (like CX873 or TG603 / TG570) first, then tap Auto-fill.'
+      });
+      return;
+    }
+
+    setLookingUpFlight(true);
+    try {
+      const res = await lookupFlightByNumber({
+        flightNumbersInput: queryInput,
+        flightDate: fDate,
+        routeHint: fRoute
+      });
+      if (!res.ok || !res.flight) {
+        setLookupStatus({
+          kind: 'error',
+          message: res.error || 'Could not look up this flight number. Enter details manually below.',
+          sources: res.sources
+        });
+        return;
+      }
+
+      const found = res.flight;
+      if (found.airline) setFAirline(found.airline);
+      if (found.flight_no) setFNo(found.flight_no);
+      if (found.route) setFRoute(found.route);
+      if (found.depart_label) setFDepart(found.depart_label);
+      if (found.arrive_label) setFArrive(found.arrive_label);
+      if (found.legs.length > 0) setFLegs(found.legs);
+      if (found.baggage_note && !fBaggage.trim()) setFBaggage(found.baggage_note);
+
+      const layoverSummary =
+        found.legs.length > 1
+          ? found.legs
+              .slice(0, -1)
+              .map((leg, i) => {
+                const info = computeLayoverBetweenLegs(leg, found.legs[i + 1], fDate);
+                return info.durationLabel
+                  ? `${info.durationLabel} in ${info.airportLabel}`
+                  : `stop in ${info.airportLabel}`;
+              })
+              .join(', ')
+          : '';
+
+      const baseMsg = found.route
+        ? `Auto-filled ${found.route}${layoverSummary ? ` (${layoverSummary})` : ''}.`
+        : 'Flight details auto-filled.';
+      const caveat = found.note
+        ? ` ${found.note}`
+        : res.usedGoogleSearch
+          ? ' Double-check times against your booking.'
+          : ' Based on typical schedule — verify exact times against your ticket.';
+
+      setLookupStatus({
+        kind: res.usedGoogleSearch ? 'success' : 'warning',
+        message: `${baseMsg}${caveat}`,
+        sources: res.sources
+      });
+    } finally {
+      setLookingUpFlight(false);
+    }
   }
 
   async function handleSubmitFlight(e: FormEvent) {
     e.preventDefault();
     setFlightError(null);
-    if (!fRoute.trim() || !fAirline.trim() || !fDate.trim()) {
+
+    const cleanedLegs = normalizeFlightLegs(fLegs);
+    const legSummary = cleanedLegs.length > 0 ? buildSummaryFromLegs(cleanedLegs) : null;
+    const resolvedRoute = fRoute.trim() || legSummary?.route || '';
+    const resolvedAirline = fAirline.trim() || legSummary?.airline || '';
+
+    if (!resolvedRoute || !resolvedAirline || !fDate.trim()) {
       setFlightError('Route, date, and airline are required.');
       return;
     }
@@ -446,19 +632,22 @@ export function StaysFlightsView({
       const cleanedSeats = fSeats
         .map((s) => ({ name: s.name.trim(), seat: s.seat.trim() || 'TBD' }))
         .filter((s) => s.name.length > 0);
-      const nextDepart = fDepart.trim() || fDate;
+      const nextDepart = fDepart.trim() || legSummary?.depart_label || fDate;
+      const nextArrive = fArrive.trim() || legSummary?.arrive_label || 'TBD';
+      const nextFlightNo = fNo.trim() || legSummary?.flight_no || null;
       const timingChanged =
         !editingFlight ||
         editingFlight.flight_date !== fDate ||
         editingFlight.depart_label.trim() !== nextDepart;
       const err = await onSaveFlight(
         {
-          route: fRoute.trim(),
+          route: resolvedRoute,
           flight_date: fDate,
-          airline: fAirline.trim(),
-          flight_no: fNo.trim() || null,
+          airline: resolvedAirline,
+          flight_no: nextFlightNo,
           depart_label: nextDepart,
-          arrive_label: fArrive.trim() || 'TBD',
+          arrive_label: nextArrive,
+          legs: cleanedLegs,
           seats: cleanedSeats,
           baggage_note: fBaggage.trim() || null,
           notes: fNotes.trim() || null,
@@ -505,11 +694,11 @@ export function StaysFlightsView({
   const { cityLinkedFlights, otherFlights } = useMemo(() => {
     if (showAllTrip) {
       return {
-        cityLinkedFlights: [] as Array<{ flight: Flight; relation: 'Arriving' | 'Departing' }>,
+        cityLinkedFlights: [] as Array<{ flight: Flight; relation: FlightCityRelation }>,
         otherFlights: filteredFlights
       };
     }
-    const linked: Array<{ flight: Flight; relation: 'Arriving' | 'Departing' }> = [];
+    const linked: Array<{ flight: Flight; relation: FlightCityRelation }> = [];
     const rest: Flight[] = [];
     for (const f of filteredFlights) {
       const rel = getFlightRelationToCity(f, city);
@@ -728,11 +917,31 @@ export function StaysFlightsView({
     );
   }
 
-  function renderFlightCard(f: Flight, relationLabel: string | null) {
+  function renderFlightCard(f: Flight, relation: FlightCityRelation | null) {
     const parsed = parseFlightRoute(f.route);
     const dep = splitTimeLabel(f.depart_label);
     const arr = splitTimeLabel(f.arrive_label);
     const airlineInfo = splitAirlineLabel(f.airline);
+    const legs = getFlightLegs(f);
+    const layovers =
+      legs.length > 1
+        ? legs.slice(0, -1).map((leg, i) => computeLayoverBetweenLegs(leg, legs[i + 1], f.flight_date))
+        : [];
+    const hasTightOrAirportChange = layovers.some((l) => l.isTight || l.isAirportChange);
+    const heroViaLabel =
+      layovers.length === 1
+        ? layovers[0].durationLabel
+          ? `via ${layovers[0].airportLabel} · ${layovers[0].durationLabel}`
+          : `via ${layovers[0].airportLabel}`
+        : layovers.length > 1
+          ? `via ${layovers.map((l) => l.airportLabel).join(', ')}`
+          : parsed.via.length > 0
+            ? `via ${parsed.via.join(', ')}`
+            : 'Nonstop';
+    const singleStatusUrl = legs.length <= 1 && f.flight_no ? getFlightStatusUrl(f.flight_no) : null;
+    const relationLabel =
+      relation === 'Layover' ? `Layover in ${city.name}` : relation ? `${relation} ${city.name}` : null;
+
     const focusSeat = focusTraveler
       ? f.seats.find((s) => matchesTravelerSeat(s.name, focusTraveler)) ?? null
       : null;
@@ -759,16 +968,34 @@ export function StaysFlightsView({
         <div className="px-3.5 pt-3 pb-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 flex-wrap min-w-0">
             {relationLabel && (
-              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 shrink-0">
+              <span
+                className={`text-[11px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
+                  relation === 'Layover'
+                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                    : 'bg-teal-50 text-teal-800 border-teal-200'
+                }`}
+              >
                 {relationLabel}
               </span>
             )}
             <span className="text-xs font-bold text-slate-900 truncate">{airlineInfo.name}</span>
-            {f.flight_no && (
-              <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">
-                {f.flight_no}
-              </span>
-            )}
+            {f.flight_no &&
+              (singleStatusUrl ? (
+                <a
+                  href={singleStatusUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={`Check live status for ${f.flight_no}`}
+                  className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md bg-slate-100 hover:bg-teal-50 text-slate-700 hover:text-teal-800 transition"
+                >
+                  <span>{f.flight_no}</span>
+                  <ExternalLink className="w-2.5 h-2.5 opacity-70" />
+                </a>
+              ) : (
+                <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">
+                  {f.flight_no}
+                </span>
+              ))}
           </div>
           {canEdit && (
             <button
@@ -800,8 +1027,16 @@ export function StaysFlightsView({
               <Plane className="w-3.5 h-3.5 shrink-0" />
               <span className="h-px flex-1 border-t border-dashed border-slate-300" />
             </div>
-            <span className="text-[11px] font-semibold text-slate-500 mt-1 truncate max-w-full">
-              {parsed.via.length > 0 ? `via ${parsed.via.join(', ')}` : 'Nonstop'}
+            <span
+              className={`text-[11px] font-semibold mt-1 truncate max-w-full ${
+                hasTightOrAirportChange
+                  ? 'text-amber-700'
+                  : layovers.length > 0 || parsed.via.length > 0
+                    ? 'text-teal-800'
+                    : 'text-slate-500'
+              }`}
+            >
+              {heroViaLabel}
             </span>
           </div>
 
@@ -820,6 +1055,79 @@ export function StaysFlightsView({
             </div>
           </div>
         </div>
+
+        {/* Connecting Legs & Layover Breakdown (shown automatically for multi-stop flights) */}
+        {legs.length > 1 && (
+          <div className="mx-3.5 mb-3 rounded-xl bg-slate-50 border border-slate-200/80 p-2.5 space-y-2">
+            {legs.map((leg, idx) => {
+              const legDep = splitTimeLabel(leg.depart_label);
+              const legArr = splitTimeLabel(leg.arrive_label);
+              const legStatusUrl = leg.flight_no ? getFlightStatusUrl(leg.flight_no) : null;
+              const layoverAfter = idx < legs.length - 1 ? layovers[idx] : null;
+              return (
+                <div key={`${f.id}-leg-${idx}`} className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Leg {idx + 1}
+                      </span>
+                      <span className="font-bold text-slate-900">
+                        {leg.from_code || '?'} → {leg.to_code || '?'}
+                      </span>
+                      {leg.flight_no &&
+                        (legStatusUrl ? (
+                          <a
+                            href={legStatusUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={`Check live status for ${leg.flight_no}`}
+                            className="inline-flex items-center gap-0.5 text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-teal-800 hover:border-teal-400 transition"
+                          >
+                            <span>{leg.flight_no}</span>
+                            <ExternalLink className="w-2.5 h-2.5 opacity-70" />
+                          </a>
+                        ) : (
+                          <span className="text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
+                            {leg.flight_no}
+                          </span>
+                        ))}
+                      {leg.depart_terminal && (
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-600">
+                          {leg.depart_terminal}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] font-medium text-slate-600 shrink-0 text-right">
+                      {legDep.timePart || 'TBD'}
+                      {legArr.timePart ? ` – ${legArr.timePart}` : ''}
+                    </div>
+                  </div>
+
+                  {layoverAfter && (
+                    <div className="flex items-center gap-1.5 pl-1">
+                      <span className="h-px flex-1 border-t border-dashed border-slate-300" />
+                      <span
+                        className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                          layoverAfter.isTight || layoverAfter.isAirportChange
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : 'bg-white text-slate-600 border-slate-200'
+                        }`}
+                      >
+                        <Clock className="w-3 h-3 shrink-0" />
+                        {layoverAfter.isAirportChange
+                          ? `Airport change: ${layoverAfter.airportLabel}${layoverAfter.durationLabel ? ` · ${layoverAfter.durationLabel}` : ''}`
+                          : layoverAfter.durationLabel
+                            ? `${layoverAfter.isTight ? 'Tight layover' : 'Layover'} in ${layoverAfter.airportLabel} · ${layoverAfter.durationLabel}`
+                            : `Stop in ${layoverAfter.airportLabel}`}
+                      </span>
+                      <span className="h-px flex-1 border-t border-dashed border-slate-300" />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* Boarding-Pass Dashed Divider */}
         <div className="border-t border-dashed border-slate-200 mx-3.5" />
@@ -1235,7 +1543,7 @@ export function StaysFlightsView({
           ) : (
             <div className="space-y-2.5">
               {cityLinkedFlights.map(({ flight, relation }) =>
-                renderFlightCard(flight, `${relation} ${city.name}`)
+                renderFlightCard(flight, relation)
               )}
               {cityLinkedFlights.length > 0 && otherFlights.length > 0 && (
                 <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 pt-1">
@@ -1431,6 +1739,86 @@ export function StaysFlightsView({
             </button>
           </div>
           <form onSubmit={handleSubmitFlight} className="p-5 overflow-y-auto space-y-3.5">
+            {/* Quick Auto-Fill by Flight # + Date */}
+            <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-3 space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-teal-950">Flight # (1 or connecting)</label>
+                  <input
+                    type="text"
+                    value={fNo}
+                    onChange={(e) => setFNo(e.target.value)}
+                    placeholder="CX873 or TG603 / TG570"
+                    className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-teal-200 bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-teal-950">Flight Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={fDate}
+                    onChange={(e) => setFDate(e.target.value)}
+                    className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-teal-200 bg-white"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] text-teal-900/80 leading-snug">
+                  Enter 1 flight # or connecting #s (e.g. <span className="font-mono font-semibold">TG603 / TG570</span>) to auto-fill route, stops &amp; times.
+                </p>
+                <button
+                  type="button"
+                  disabled={lookingUpFlight || savingFlight}
+                  onClick={handleLookupFlight}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 disabled:opacity-60 transition"
+                >
+                  {lookingUpFlight ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Looking up…
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Auto-fill
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {lookupStatus && (
+                <div
+                  className={`rounded-lg px-2.5 py-2 text-[11px] leading-relaxed border space-y-1 ${
+                    lookupStatus.kind === 'error'
+                      ? 'bg-red-50 border-red-200 text-red-700'
+                      : lookupStatus.kind === 'warning'
+                        ? 'bg-amber-50 border-amber-200 text-amber-800'
+                        : 'bg-white border-teal-200 text-teal-900'
+                  }`}
+                >
+                  <p>{lookupStatus.message}</p>
+                  {lookupStatus.sources && lookupStatus.sources.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {lookupStatus.sources.map((src) => (
+                        <a
+                          key={src.uri}
+                          href={src.uri}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-0.5 text-[10px] font-semibold underline hover:opacity-80"
+                        >
+                          <span>{src.title}</span>
+                          <ExternalLink className="w-2.5 h-2.5" />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-slate-700">Route *</label>
@@ -1439,23 +1827,10 @@ export function StaysFlightsView({
                   required
                   value={fRoute}
                   onChange={(e) => setFRoute(e.target.value)}
-                  placeholder="LPQ → BKK"
+                  placeholder="HKG → BKK → VTE"
                   className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300"
                 />
               </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700">Flight Date *</label>
-                <input
-                  type="date"
-                  required
-                  value={fDate}
-                  onChange={(e) => setFDate(e.target.value)}
-                  className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-slate-700">Airline *</label>
                 <input
@@ -1463,17 +1838,7 @@ export function StaysFlightsView({
                   required
                   value={fAirline}
                   onChange={(e) => setFAirline(e.target.value)}
-                  placeholder="Cathay Pacific"
-                  className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700">Flight #</label>
-                <input
-                  type="text"
-                  value={fNo}
-                  onChange={(e) => setFNo(e.target.value)}
-                  placeholder="CX873"
+                  placeholder="Thai Airways"
                   className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300"
                 />
               </div>
@@ -1486,7 +1851,7 @@ export function StaysFlightsView({
                   type="text"
                   value={fDepart}
                   onChange={(e) => setFDepart(e.target.value)}
-                  placeholder="Mon Jan 4 · 11:55 PM"
+                  placeholder="Mon Jan 11 · 7:55 AM"
                   className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300"
                 />
               </div>
@@ -1496,10 +1861,152 @@ export function StaysFlightsView({
                   type="text"
                   value={fArrive}
                   onChange={(e) => setFArrive(e.target.value)}
-                  placeholder="Wed Jan 6 · 6:20 AM"
+                  placeholder="Mon Jan 11 · 1:05 PM"
                   className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300"
                 />
               </div>
+            </div>
+
+            {/* Connecting Stops / Legs Editor */}
+            <div className="space-y-2 pt-1 border-t border-slate-100">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-slate-700">
+                  Stops &amp; Connecting Legs {fLegs.length > 0 ? `(${fLegs.length})` : ''}
+                </label>
+                <button
+                  type="button"
+                  onClick={handleAddFlightLeg}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  {fLegs.length === 0 ? 'Add Stop' : 'Add Leg'}
+                </button>
+              </div>
+
+              {fLegs.length === 0 ? (
+                <p className="text-[11px] text-slate-400 leading-snug">
+                  Nonstop flight? Leave blank. Have a layover (like BKK)? Tap <strong>Add Stop</strong> or enter both flight #s above and tap <strong>Auto-fill</strong>.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {fLegs.map((leg, idx) => {
+                    const layoverAfter =
+                      idx < fLegs.length - 1
+                        ? computeLayoverBetweenLegs(leg, fLegs[idx + 1], fDate)
+                        : null;
+                    return (
+                      <div key={`edit-leg-${idx}`} className="space-y-1.5">
+                        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-slate-600">Leg {idx + 1}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveFlightLeg(idx)}
+                              aria-label={`Remove leg ${idx + 1}`}
+                              className="p-1 rounded-lg text-slate-400 hover:text-red-600"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-1.5">
+                            <input
+                              type="text"
+                              value={leg.from_code}
+                              onChange={(e) =>
+                                handleUpdateFlightLeg(idx, { from_code: e.target.value.toUpperCase() })
+                              }
+                              placeholder="From (HKG)"
+                              className="px-2 py-1.5 text-base sm:text-xs rounded-lg border border-slate-300 bg-white font-semibold uppercase"
+                            />
+                            <input
+                              type="text"
+                              value={leg.to_code}
+                              onChange={(e) =>
+                                handleUpdateFlightLeg(idx, { to_code: e.target.value.toUpperCase() })
+                              }
+                              placeholder="To (BKK)"
+                              className="px-2 py-1.5 text-base sm:text-xs rounded-lg border border-slate-300 bg-white font-semibold uppercase"
+                            />
+                            <input
+                              type="text"
+                              value={leg.flight_no ?? ''}
+                              onChange={(e) =>
+                                handleUpdateFlightLeg(idx, {
+                                  flight_no: e.target.value.toUpperCase() || null
+                                })
+                              }
+                              placeholder="TG603"
+                              className="px-2 py-1.5 text-base sm:text-xs rounded-lg border border-slate-300 bg-white font-mono uppercase"
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <input
+                              type="text"
+                              value={leg.depart_label}
+                              onChange={(e) =>
+                                handleUpdateFlightLeg(idx, { depart_label: e.target.value })
+                              }
+                              placeholder="Depart (7:55 AM)"
+                              className="px-2 py-1.5 text-base sm:text-xs rounded-lg border border-slate-300 bg-white"
+                            />
+                            <input
+                              type="text"
+                              value={leg.arrive_label}
+                              onChange={(e) =>
+                                handleUpdateFlightLeg(idx, { arrive_label: e.target.value })
+                              }
+                              placeholder="Arrive (9:50 AM)"
+                              className="px-2 py-1.5 text-base sm:text-xs rounded-lg border border-slate-300 bg-white"
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <input
+                              type="text"
+                              value={leg.airline ?? ''}
+                              onChange={(e) =>
+                                handleUpdateFlightLeg(idx, { airline: e.target.value || null })
+                              }
+                              placeholder="Airline (optional)"
+                              className="px-2 py-1.5 text-base sm:text-xs rounded-lg border border-slate-300 bg-white"
+                            />
+                            <input
+                              type="text"
+                              value={leg.depart_terminal ?? ''}
+                              onChange={(e) =>
+                                handleUpdateFlightLeg(idx, { depart_terminal: e.target.value || null })
+                              }
+                              placeholder="Terminal (e.g. T1)"
+                              className="px-2 py-1.5 text-base sm:text-xs rounded-lg border border-slate-300 bg-white"
+                            />
+                          </div>
+                        </div>
+
+                        {layoverAfter && (
+                          <div className="flex items-center justify-center">
+                            <span
+                              className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                                layoverAfter.isTight || layoverAfter.isAirportChange
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : 'bg-slate-100 text-slate-600 border-slate-200'
+                              }`}
+                            >
+                              <Clock className="w-3 h-3 shrink-0" />
+                              {layoverAfter.isAirportChange
+                                ? `Airport change: ${layoverAfter.airportLabel}${layoverAfter.durationLabel ? ` · ${layoverAfter.durationLabel}` : ''}`
+                                : layoverAfter.durationLabel
+                                  ? `${layoverAfter.isTight ? 'Tight layover' : 'Layover'} in ${layoverAfter.airportLabel} · ${layoverAfter.durationLabel}`
+                                  : `Stop in ${layoverAfter.airportLabel}`}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="space-y-1">

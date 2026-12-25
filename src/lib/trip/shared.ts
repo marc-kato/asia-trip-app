@@ -100,3 +100,11 @@ export function isMissingTravelDayOrderColumnError(
     (msg.includes('sort_order') || msg.includes('time_label'))
   );
 }
+
+export function isMissingFlightLegsColumnError(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  const msg = error.message ?? '';
+  return (error.code === '42703' || error.code === 'PGRST204') && msg.includes('legs');
+}
