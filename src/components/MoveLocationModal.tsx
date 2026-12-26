@@ -541,6 +541,7 @@ export function MoveLocationModal({
                 >
                   <option value="activity">Activity</option>
                   <option value="food">Food</option>
+                  <option value="coffee">Coffee / Café</option>
                   <option value="bars">Bars</option>
                   <option value="sight">Sight</option>
                   <option value="transit">Transit</option>

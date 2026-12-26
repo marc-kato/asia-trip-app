@@ -79,7 +79,7 @@ create table if not exists public.itinerary_items (
   sort_order integer not null default 0,
   title text not null,
   category text not null default 'activity'
-    check (category in ('transit', 'food', 'bars', 'sight', 'special', 'activity')),
+    check (category in ('transit', 'food', 'coffee', 'bars', 'sight', 'special', 'activity')),
   transit_mode text
     check (transit_mode is null or transit_mode in ('plane', 'car', 'train', 'boat')),
   status text not null default 'tentative'

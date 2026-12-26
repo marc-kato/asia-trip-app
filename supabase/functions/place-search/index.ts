@@ -454,7 +454,7 @@ const ALLOWED_MAP_HOSTS = new Set([
   'google.com'
 ]);
 
-type ItemCategory = 'food' | 'bars' | 'sight' | 'transit' | 'special' | 'activity';
+type ItemCategory = 'food' | 'coffee' | 'bars' | 'sight' | 'transit' | 'special' | 'activity';
 
 interface GoogleOpeningPoint {
   day?: number;
@@ -512,42 +512,64 @@ interface GooglePlaceItem {
   photos?: GooglePlacePhoto[];
 }
 
+const GOOGLE_BAR_TYPES = new Set([
+  'bar',
+  'pub',
+  'night_club',
+  'cocktail_bar',
+  'wine_bar',
+  'brewery',
+  'karaoke'
+]);
+
+const GOOGLE_COFFEE_TYPES = new Set([
+  'coffee_shop',
+  'cafe',
+  'tea_house',
+  'cat_cafe',
+  'dog_cafe'
+]);
+
+const GOOGLE_FOOD_TYPES = new Set([
+  'restaurant',
+  'bakery',
+  'food_court',
+  'ice_cream_shop',
+  'dessert_shop',
+  'meal_takeaway',
+  'ramen_restaurant',
+  'noodle_shop',
+  'sandwich_shop',
+  'brunch_restaurant',
+  'breakfast_restaurant',
+  'market',
+  'night_market'
+]);
+
+function isGoogleFoodType(t: string): boolean {
+  return t.endsWith('_restaurant') || GOOGLE_FOOD_TYPES.has(t);
+}
+
 function inferGoogleCategory(primaryType?: string, types?: string[]): ItemCategory | null {
+  const primary = typeof primaryType === 'string' ? primaryType.toLowerCase() : '';
   const all = [primaryType, ...(types ?? [])]
     .filter((t): t is string => typeof t === 'string' && t.length > 0)
     .map((t) => t.toLowerCase());
 
-  if (
-    all.some((t) =>
-      ['bar', 'pub', 'night_club', 'cocktail_bar', 'wine_bar', 'brewery', 'karaoke'].includes(t)
-    )
-  ) {
+  // Respect primaryType first so a coffee shop serving wine or a restaurant tagged with 'cafe' isn't misclassified
+  if (primary) {
+    if (GOOGLE_BAR_TYPES.has(primary)) return 'bars';
+    if (GOOGLE_COFFEE_TYPES.has(primary)) return 'coffee';
+    if (isGoogleFoodType(primary)) return 'food';
+  }
+
+  if (all.some((t) => GOOGLE_BAR_TYPES.has(t))) {
     return 'bars';
   }
-  if (
-    all.some(
-      (t) =>
-        t.endsWith('_restaurant') ||
-        [
-          'restaurant',
-          'cafe',
-          'coffee_shop',
-          'bakery',
-          'food_court',
-          'ice_cream_shop',
-          'dessert_shop',
-          'tea_house',
-          'meal_takeaway',
-          'ramen_restaurant',
-          'noodle_shop',
-          'sandwich_shop',
-          'brunch_restaurant',
-          'breakfast_restaurant',
-          'market',
-          'night_market'
-        ].includes(t)
-    )
-  ) {
+  if (all.some((t) => GOOGLE_COFFEE_TYPES.has(t))) {
+    return 'coffee';
+  }
+  if (all.some(isGoogleFoodType)) {
     return 'food';
   }
   if (

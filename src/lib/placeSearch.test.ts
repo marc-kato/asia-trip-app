@@ -154,4 +154,43 @@ describe('searchPlaces OSM fallback, deduplication, and caching', () => {
     expect(second).toEqual(first);
     expect(fetchMock.mock.calls.length).toBe(callCountAfterFirst);
   });
+
+  it('suggests coffee category for cafe places from OSM search', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('photon.komoot.io')) {
+        return new Response(
+          JSON.stringify({
+            features: [
+              {
+                geometry: { coordinates: [139.701, 35.66] },
+                properties: {
+                  osm_id: 2,
+                  name: 'Kurasu Shibuya',
+                  city: 'Tokyo',
+                  country: 'Japan',
+                  osm_key: 'amenity',
+                  osm_value: 'cafe'
+                }
+              }
+            ]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('nominatim.openstreetmap.org')) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const results = await searchPlaces('Kurasu', TOKYO);
+    expect(results).toHaveLength(1);
+    expect(results[0].suggestedCategory).toBe('coffee');
+  });
 });

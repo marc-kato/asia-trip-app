@@ -4,9 +4,11 @@ import type { SavedMapOrigin } from './mapOriginPrefs';
 import { haversineMeters } from './routing';
 import { safeHttpUrl } from './url';
 
+export type MapPinKind = 'hotel' | 'food' | 'coffee' | 'bars' | 'sight' | 'transit' | 'checkin';
+
 export interface MapPinItem {
   key: string;
-  kind: 'hotel' | 'food' | 'sight' | 'transit' | 'checkin';
+  kind: MapPinKind;
   name: string;
   subtitle: string;
   locationNote?: string | null;
@@ -30,13 +32,69 @@ export interface MapOriginPoint {
   isFallbackCenter: boolean;
 }
 
-export const PIN_COLORS: Record<MapPinItem['kind'], string> = {
+export const PIN_COLORS: Record<MapPinKind, string> = {
   hotel: '#0f766e',
   food: '#ea580c',
+  coffee: '#92400e',
+  bars: '#be185d',
   sight: '#7c3aed',
   transit: '#2563eb',
   checkin: '#059669'
 };
+
+export const PIN_LABELS: Record<MapPinKind, string> = {
+  hotel: 'Hotel',
+  food: 'Food',
+  coffee: 'Coffee',
+  bars: 'Bar',
+  sight: 'Sight',
+  transit: 'Transit',
+  checkin: 'Check-In'
+};
+
+const COFFEE_KEYWORD_RE =
+  /\b(coffee|koffee|cafes?|espresso|roaster(?:y|s)?|latte|cappuccino|pour[- ]?over|matcha|tea\s*house|teahouse|tea\s*room|tea\s*bar|boba|bubble\s*tea|milk\s*tea|kissaten|kopitiam)\b/i;
+
+const NON_COFFEE_TITLE_RE =
+  /\b(dinner|lunch|breakfast|brunch|food|eat|eats|restaurant|ramen|noodle|dim\s*sum|sushi|bbq|street\s*food|night\s*market|bars?|drinks|cocktail)\b/i;
+
+function normalizeForKeywordMatch(text: string): string {
+  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+/**
+ * Returns true if any provided text mentions coffee shop / café / tea house keywords.
+ * Used as a fallback for legacy 'food' pins that haven't been re-tagged to 'coffee'.
+ */
+export function isCoffeePlaceText(...parts: Array<string | null | undefined>): boolean {
+  return parts.some((part) => {
+    if (!part) return false;
+    return COFFEE_KEYWORD_RE.test(normalizeForKeywordMatch(part));
+  });
+}
+
+function resolveLocationPinKind(
+  item: ItineraryItem,
+  loc: ItineraryLocation,
+  isMulti: boolean
+): MapPinKind {
+  if (item.category === 'coffee') return 'coffee';
+  if (item.category === 'bars') return 'bars';
+  if (item.category === 'food') {
+    if (isCoffeePlaceText(loc.name, loc.note)) return 'coffee';
+    if (!isMulti && isCoffeePlaceText(item.title, item.notes)) return 'coffee';
+    if (
+      isMulti &&
+      isCoffeePlaceText(item.title) &&
+      !NON_COFFEE_TITLE_RE.test(normalizeForKeywordMatch(item.title))
+    ) {
+      return 'coffee';
+    }
+    return 'food';
+  }
+  if (item.category === 'sight' || item.category === 'special') return 'sight';
+  return 'transit';
+}
 
 export function formatTimeAgo(iso: string, nowMs = Date.now()): string {
   const diffMin = Math.max(0, Math.round((nowMs - new Date(iso).getTime()) / 60000));
@@ -91,17 +149,12 @@ export function buildCityMapPins(params: {
     if (it.city_id !== cityId) continue;
     const locs = getItemLocations(it);
     if (locs.length === 0) continue;
-    const kind: MapPinItem['kind'] =
-      it.category === 'food' || it.category === 'bars'
-        ? 'food'
-        : it.category === 'sight' || it.category === 'special'
-          ? 'sight'
-          : 'transit';
     const dateTimeSubtitle = `${it.item_date ?? 'Anytime Idea'}${it.time_label ? ` · ${it.time_label}` : ''}`;
     const isMulti = locs.length > 1;
 
     locs.forEach((loc, idx) => {
       if (loc.lat === null || loc.lng === null) return;
+      const kind = resolveLocationPinKind(it, loc, isMulti);
       const locationNote = loc.note?.trim() || null;
       const detailParts: string[] = [];
       if (!isMulti && it.title && it.title !== loc.name) {

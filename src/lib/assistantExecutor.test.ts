@@ -14,6 +14,7 @@ import {
 describe('assistantExecutor enum allowlist parsers', () => {
   it('accepts valid categories and rejects invalid or non-string values', () => {
     expect(parseItemCategory('food')).toBe('food');
+    expect(parseItemCategory('coffee')).toBe('coffee');
     expect(parseItemCategory('transit')).toBe('transit');
     expect(parseItemCategory('bars')).toBe('bars');
     expect(parseItemCategory('sight')).toBe('sight');

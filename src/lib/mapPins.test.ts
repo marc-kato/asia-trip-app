@@ -5,6 +5,7 @@ import {
   buildCityMapPins,
   filterRecentCityCheckIns,
   formatTimeAgo,
+  isCoffeePlaceText,
   resolveActiveOrigin,
   resolveAutoBaseOrigin,
   sortPinsByDistance
@@ -100,6 +101,102 @@ describe('mapPins pure helpers', () => {
     expect(spotA?.kind).toBe('food');
     expect(spotA?.url).toBe('https://example.com/fallback'); // unsafe loc url rejected, fell back to safe item url
     expect(spotB?.url).toBe('https://example.com/spot-b');
+  });
+
+  it('distinguishes bars, explicit coffee items, and keyword-detected coffee spots from food', () => {
+    expect(isCoffeePlaceText('Café Kitsuné')).toBe(true);
+    expect(isCoffeePlaceText('Omotesando Koffee')).toBe(true);
+    expect(isCoffeePlaceText('Best Matcha & Boba')).toBe(true);
+    expect(isCoffeePlaceText('Wagyu Steakhouse')).toBe(false);
+
+    const data = createFallbackTripData();
+    const city = data.cities[0];
+    const baseItem = {
+      city_id: city.id,
+      item_date: '2027-03-02',
+      time_label: null,
+      sort_order: 1,
+      status: 'idea' as const,
+      scope: 'all' as const,
+      traveler_ids: [],
+      notes: null,
+      url: null,
+      created_by: 1,
+      updated_at: '2027-03-01T00:00:00Z'
+    };
+
+    const items: ItineraryItem[] = [
+      {
+        ...baseItem,
+        id: 801,
+        title: 'COA Cocktail Bar',
+        category: 'bars',
+        location_name: 'COA',
+        lat: 22.28,
+        lng: 114.15
+      },
+      {
+        ...baseItem,
+        id: 802,
+        title: 'Kurasu',
+        category: 'coffee',
+        location_name: 'Kurasu',
+        lat: 22.281,
+        lng: 114.151
+      },
+      {
+        ...baseItem,
+        id: 803,
+        title: 'Afternoon Pick-Me-Up',
+        category: 'food',
+        location_name: 'Café Kitsuné',
+        lat: 22.282,
+        lng: 114.152
+      },
+      {
+        ...baseItem,
+        id: 804,
+        title: 'Lunch & Coffee',
+        category: 'food',
+        location_name: 'Ichiran Ramen',
+        lat: 22.283,
+        lng: 114.153,
+        locations: [
+          { name: 'Ichiran Ramen', lat: 22.283, lng: 114.153 },
+          { name: '% Arabica Coffee', lat: 22.284, lng: 114.154 }
+        ]
+      },
+      {
+        ...baseItem,
+        id: 805,
+        title: 'Morning Coffee Crawl',
+        category: 'food',
+        location_name: 'Glitch',
+        lat: 22.285,
+        lng: 114.155,
+        locations: [
+          { name: 'Glitch', lat: 22.285, lng: 114.155 },
+          { name: 'Fuglen', lat: 22.286, lng: 114.156 }
+        ]
+      }
+    ];
+
+    const pins = buildCityMapPins({
+      cityId: city.id,
+      stays: [],
+      items,
+      cityCheckIns: [],
+      travelers: data.travelers,
+      currentTravelerId: data.travelers[0].id
+    });
+
+    expect(pins.find((p) => p.name === 'COA')?.kind).toBe('bars');
+    expect(pins.find((p) => p.name === 'Kurasu')?.kind).toBe('coffee');
+    expect(pins.find((p) => p.name === 'Café Kitsuné')?.kind).toBe('coffee');
+    expect(pins.find((p) => p.name === 'Ichiran Ramen')?.kind).toBe('food');
+    expect(pins.find((p) => p.name === '% Arabica Coffee')?.kind).toBe('coffee');
+    expect(pins.find((p) => p.name === 'Glitch')?.kind).toBe('coffee');
+    expect(pins.find((p) => p.name === 'Fuglen')?.kind).toBe('coffee');
   });
 
   it('resolves origin precedence (GPS > custom > saved pin > user hotel > city center) and sorts by distance', () => {

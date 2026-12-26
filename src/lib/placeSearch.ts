@@ -77,7 +77,8 @@ function inferCategory(key?: string, value?: string): ItemCategory | null {
   const v = (value ?? '').toLowerCase();
   const k = (key ?? '').toLowerCase();
   if (['bar', 'pub', 'nightclub', 'biergarten', 'cocktail'].includes(v)) return 'bars';
-  if (['restaurant', 'cafe', 'bakery', 'fast_food', 'food_court', 'ice_cream', 'marketplace'].includes(v)) return 'food';
+  if (['cafe', 'coffee_shop', 'tea'].includes(v)) return 'coffee';
+  if (['restaurant', 'bakery', 'fast_food', 'food_court', 'ice_cream', 'marketplace'].includes(v)) return 'food';
   if (
     [
       'attraction',

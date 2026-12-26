@@ -437,7 +437,7 @@ const ALLOWED_AUDIO_MIME_TYPES = new Set([
   'audio/aac'
 ]);
 
-const VALID_CATEGORIES = new Set(['transit', 'food', 'bars', 'sight', 'special', 'activity']);
+const VALID_CATEGORIES = new Set(['transit', 'food', 'coffee', 'bars', 'sight', 'special', 'activity']);
 const VALID_TRANSIT_MODES = new Set(['plane', 'car', 'train', 'boat']);
 const VALID_STATUSES = new Set(['confirmed', 'tentative', 'idea']);
 const VALID_SCOPES = new Set(['all', 'individual']);
@@ -1139,7 +1139,7 @@ function buildFunctionDeclarations(canEditShared: boolean, hasPlacesSearch: bool
             },
             category: {
               type: 'string',
-              enum: ['food', 'bars', 'sight', 'transit', 'special', 'activity'],
+              enum: ['food', 'coffee', 'bars', 'sight', 'transit', 'special', 'activity'],
               description: 'Best matching itinerary category.'
             },
             transit_mode: {
@@ -1221,7 +1221,7 @@ function buildFunctionDeclarations(canEditShared: boolean, hasPlacesSearch: bool
             },
             category: {
               type: 'string',
-              enum: ['food', 'bars', 'sight', 'transit', 'special', 'activity']
+              enum: ['food', 'coffee', 'bars', 'sight', 'transit', 'special', 'activity']
             },
             transit_mode: {
               type: 'string',

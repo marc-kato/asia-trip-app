@@ -64,6 +64,7 @@ function commitMerged(deps: AssistantExecutorDeps, base: TripData, mutated: Trip
 const VALID_ITEM_CATEGORIES = new Set<ItemCategory>([
   'transit',
   'food',
+  'coffee',
   'bars',
   'sight',
   'special',

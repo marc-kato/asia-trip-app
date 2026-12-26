@@ -1,5 +1,6 @@
 import {
   Car,
+  Coffee,
   Compass,
   Landmark,
   Martini,
@@ -15,6 +16,7 @@ import { resolveTransitMode } from './transitMode';
 
 const CATEGORY_LABELS: Record<ItemCategory, string> = {
   food: 'Food',
+  coffee: 'Coffee',
   bars: 'Bars',
   sight: 'Sight',
   transit: 'Transit',
@@ -34,6 +36,8 @@ export function getCategoryIcon(item: ItineraryItem): LucideIcon {
   switch (item.category) {
     case 'food':
       return Utensils;
+    case 'coffee':
+      return Coffee;
     case 'bars':
       return Martini;
     case 'sight':

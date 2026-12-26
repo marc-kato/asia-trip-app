@@ -1,27 +1,32 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Bed,
   Car,
   Check,
   ChevronDown,
   ChevronUp,
+  Coffee,
   Crosshair,
   Download,
   ExternalLink,
   Flag,
   Footprints,
+  Landmark,
   Lightbulb,
   Loader2,
   LocateFixed,
-  MapPin,
+  Martini,
   Navigation,
   Radio,
   RefreshCw,
   RotateCcw,
+  TrainFront,
+  Utensils,
   Volume2,
   VolumeX,
   X
@@ -52,10 +57,12 @@ import {
   filterRecentCityCheckIns,
   formatTimeAgo,
   PIN_COLORS,
+  PIN_LABELS,
   resolveActiveOrigin,
   resolveAutoBaseOrigin,
   sortPinsByDistance,
-  type MapPinItem
+  type MapPinItem,
+  type MapPinKind
 } from '../lib/mapPins';
 
 export type { MapPinItem };
@@ -75,6 +82,47 @@ interface CityMapViewProps {
 
 const ROUTE_SOURCE_ID = 'active-route-source';
 const ROUTE_LAYER_ID = 'active-route-layer';
+
+const MARKER_ICON_PATHS: Record<Exclude<MapPinKind, 'checkin'>, string> = {
+  hotel:
+    '<path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/>',
+  food:
+    '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/>',
+  coffee:
+    '<path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/><path d="M6 2v2"/>',
+  bars: '<path d="M8 22h8"/><path d="M12 11v11"/><path d="m19 3-7 8-7-8Z"/>',
+  sight:
+    '<line x1="3" x2="21" y1="22" y2="22"/><line x1="6" x2="6" y1="18" y2="11"/><line x1="10" x2="10" y1="18" y2="11"/><line x1="14" x2="14" y1="18" y2="11"/><line x1="18" x2="18" y1="18" y2="11"/><polygon points="12 2 20 7 4 7"/>',
+  transit:
+    '<path d="M8 3.1V7a4 4 0 0 0 8 0V3.1"/><path d="m9 15-1-1"/><path d="m15 15 1-1"/><path d="M9 19c-2.8 0-5-2.2-5-5v-4a8 8 0 0 1 16 0v4c0 2.8-2.2 5-5 5Z"/><path d="m8 19-2 3"/><path d="m16 19 2 3"/>'
+};
+
+function PinKindIcon({
+  kind,
+  className = 'w-3.5 h-3.5',
+  style
+}: {
+  kind: MapPinKind;
+  className?: string;
+  style?: CSSProperties;
+}) {
+  switch (kind) {
+    case 'hotel':
+      return <Bed className={className} style={style} aria-hidden="true" />;
+    case 'food':
+      return <Utensils className={className} style={style} aria-hidden="true" />;
+    case 'coffee':
+      return <Coffee className={className} style={style} aria-hidden="true" />;
+    case 'bars':
+      return <Martini className={className} style={style} aria-hidden="true" />;
+    case 'sight':
+      return <Landmark className={className} style={style} aria-hidden="true" />;
+    case 'transit':
+      return <TrainFront className={className} style={style} aria-hidden="true" />;
+    case 'checkin':
+      return <Radio className={className} style={style} aria-hidden="true" />;
+  }
+}
 
 function TurnIcon({ kind, className = 'w-6 h-6' }: { kind: TurnIconKind; className?: string }) {
   if (kind === 'left') return <ArrowLeft className={className} />;
@@ -763,36 +811,57 @@ export function CityMapView({
   }, [directionsOpen, locatingForDirections, selectedPin?.key, routeOriginKey, travelMode, rerouteTick]);
 
   const applyMarkerStyle = (el: HTMLButtonElement, pin: MapPinItem, isSelected: boolean) => {
+    el.style.padding = '0';
+    el.style.display = 'flex';
+    el.style.alignItems = 'center';
+    el.style.justifyContent = 'center';
+    el.style.borderRadius = '9999px';
+    el.style.color = '#ffffff';
+    el.style.cursor = 'pointer';
+
     if (pin.kind === 'checkin') {
       const isHere = pin.checkInStatus === 'here';
       const bg = isHere ? '#059669' : '#d97706';
       el.textContent = pin.initials ?? '?';
       el.style.width = isSelected ? '34px' : '28px';
       el.style.height = isSelected ? '34px' : '28px';
-      el.style.borderRadius = '9999px';
       el.style.backgroundColor = bg;
-      el.style.color = '#ffffff';
       el.style.fontSize = '11px';
       el.style.fontWeight = '700';
-      el.style.display = 'flex';
-      el.style.alignItems = 'center';
-      el.style.justifyContent = 'center';
       el.style.border = isHere ? '3px solid #ffffff' : '2.5px dashed #fef3c7';
       el.style.boxShadow = isSelected
         ? `0 0 0 5px ${isHere ? 'rgba(5,150,105,0.35)' : 'rgba(217,119,6,0.35)'}, 0 4px 10px rgba(0,0,0,0.3)`
         : '0 2px 8px rgba(0,0,0,0.28)';
     } else {
-      el.style.width = isSelected ? '26px' : '18px';
-      el.style.height = isSelected ? '26px' : '18px';
-      el.style.borderRadius = '9999px';
+      const size = isSelected ? 34 : 26;
+      const iconSize = isSelected ? 17 : 13;
+      el.style.width = `${size}px`;
+      el.style.height = `${size}px`;
+      el.style.lineHeight = '0';
       el.style.backgroundColor = PIN_COLORS[pin.kind];
-      el.style.border = '3px solid #ffffff';
+      el.style.border = isSelected ? '3px solid #ffffff' : '2.5px solid #ffffff';
       el.style.boxShadow = isSelected
-        ? '0 0 0 4px rgba(15, 118, 110, 0.28), 0 4px 10px rgba(0,0,0,0.28)'
-        : '0 2px 6px rgba(0,0,0,0.25)';
+        ? '0 0 0 4px rgba(15, 118, 110, 0.3), 0 4px 12px rgba(0,0,0,0.32)'
+        : '0 2px 6px rgba(0,0,0,0.28)';
+
+      let svg = el.querySelector('svg');
+      if (!svg) {
+        svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '2.25');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.style.pointerEvents = 'none';
+        svg.innerHTML = MARKER_ICON_PATHS[pin.kind];
+        el.replaceChildren(svg);
+      }
+      svg.setAttribute('width', String(iconSize));
+      svg.setAttribute('height', String(iconSize));
     }
     el.style.zIndex = isSelected ? '20' : pin.kind === 'checkin' ? '10' : '1';
-    el.style.cursor = 'pointer';
   };
 
   // Create/update MapLibre markers only when visiblePins changes (reusing DOM nodes across taps)
@@ -806,8 +875,9 @@ export function CityMapView({
     for (const pin of visiblePins) {
       const el = document.createElement('button');
       el.type = 'button';
-      el.title = pin.name;
-      el.setAttribute('aria-label', pin.name);
+      const kindLabel = PIN_LABELS[pin.kind];
+      el.title = `${pin.name} (${kindLabel})`;
+      el.setAttribute('aria-label', `${pin.name}, ${kindLabel}`);
       applyMarkerStyle(el, pin, selectedPin?.key === pin.key);
 
       el.addEventListener('click', () => {
@@ -1080,31 +1150,46 @@ export function CityMapView({
       {/* Filter & GPS bar (hidden while actively navigating for cleaner screen) */}
       {!navigating && (
         <div className="space-y-2 min-w-0">
-          {/* Row 1: Full-width Pin Category Filters (never squished by action buttons) */}
+          {/* Row 1: Full-width Pin Category Filters (also serves as color + icon pin legend) */}
           <div className="flex gap-1.5 overflow-x-auto max-w-full pb-0.5">
             {(
               [
                 ['all', 'All'],
                 ['hotel', 'Hotels'],
-                ['food', 'Food/Bars'],
+                ['food', 'Food'],
+                ['coffee', 'Coffee'],
+                ['bars', 'Bars'],
                 ['sight', 'Sights'],
                 ['transit', 'Transit'],
                 ...(cityCheckIns.length > 0 ? ([['checkin', 'Check-Ins']] as const) : [])
               ] as const
-            ).map(([val, label]) => (
-              <button
-                key={val}
-                type="button"
-                onClick={() => setFilterKind(val)}
-                className={`px-3 py-1.5 rounded-full text-xs font-medium border whitespace-nowrap shrink-0 transition ${
-                  filterKind === val
-                    ? 'bg-teal-700 text-white border-teal-700'
-                    : 'bg-white text-slate-600 border-slate-200'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+            ).map(([val, label]) => {
+              const isActive = filterKind === val;
+              return (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setFilterKind(val)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium border whitespace-nowrap shrink-0 transition ${
+                    isActive
+                      ? 'bg-teal-700 text-white border-teal-700'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  {val !== 'all' && (
+                    <span
+                      className={`w-4 h-4 rounded-full inline-flex items-center justify-center text-white shrink-0 ${
+                        isActive ? 'ring-1 ring-white/75' : ''
+                      }`}
+                      style={{ backgroundColor: PIN_COLORS[val] }}
+                    >
+                      <PinKindIcon kind={val} className="w-2.5 h-2.5" />
+                    </span>
+                  )}
+                  {label}
+                </button>
+              );
+            })}
           </div>
 
           {/* Row 2: Dedicated Map Actions (Check-In / Mark Left + Cache + GPS) */}
@@ -1390,7 +1475,7 @@ export function CityMapView({
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 flex-wrap">
                 <span
-                  className="w-2.5 h-2.5 rounded-full inline-block shrink-0"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold text-white shrink-0"
                   style={{
                     backgroundColor:
                       selectedPin.kind === 'checkin'
@@ -1399,13 +1484,13 @@ export function CityMapView({
                           : '#059669'
                         : PIN_COLORS[selectedPin.kind]
                   }}
-                />
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                >
+                  <PinKindIcon kind={selectedPin.kind} className="w-3 h-3" />
                   {selectedPin.kind === 'checkin'
                     ? selectedPin.checkInStatus === 'left'
                       ? 'Left'
                       : 'Here Now'
-                    : selectedPin.kind}
+                    : PIN_LABELS[selectedPin.kind]}
                 </span>
                 {activeOrigin.key === selectedPin.key ? (
                   <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-full">
@@ -1697,18 +1782,25 @@ export function CityMapView({
                 active ? 'bg-white border-teal-600 ring-1 ring-teal-600' : 'bg-white border-slate-200'
               }`}
             >
-              <span className="flex items-center gap-2 min-w-0">
-                <MapPin
-                  className="w-4 h-4 shrink-0"
+              <span className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className="w-6 h-6 rounded-full inline-flex items-center justify-center text-white shrink-0 text-[10px] font-bold"
+                  title={PIN_LABELS[pin.kind]}
                   style={{
-                    color:
+                    backgroundColor:
                       pin.kind === 'checkin'
                         ? pin.checkInStatus === 'left'
                           ? '#d97706'
                           : '#059669'
                         : PIN_COLORS[pin.kind]
                   }}
-                />
+                >
+                  {pin.kind === 'checkin' ? (
+                    pin.initials ?? '?'
+                  ) : (
+                    <PinKindIcon kind={pin.kind} className="w-3.5 h-3.5" />
+                  )}
+                </span>
                 <span className="truncate font-medium text-slate-900">{pin.name}</span>
               </span>
               <span className="text-[11px] text-slate-500 shrink-0 font-medium">

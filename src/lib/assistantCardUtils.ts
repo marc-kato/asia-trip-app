@@ -525,15 +525,17 @@ function defaultGroupedPlanTitle(
   const categoryLabel =
     category === 'bars'
       ? 'Bars'
-      : category === 'food'
-        ? 'Food Spots'
-        : category === 'sight'
-          ? 'Sights'
-          : category === 'transit'
-            ? 'Transit Stops'
-            : category === 'special'
-              ? 'Special Spots'
-              : 'Ideas';
+      : category === 'coffee'
+        ? 'Coffee Spots'
+        : category === 'food'
+          ? 'Food Spots'
+          : category === 'sight'
+            ? 'Sights'
+            : category === 'transit'
+              ? 'Transit Stops'
+              : category === 'special'
+                ? 'Special Spots'
+                : 'Ideas';
   return cityName ? `${cityName} ${categoryLabel}` : `Trip ${categoryLabel}`;
 }
 
