@@ -56,6 +56,44 @@ export function formatDuration(seconds: number): string {
   return rem === 0 ? `${h} hr` : `${h} hr ${rem} min`;
 }
 
+export interface ExternalDirectionsParams {
+  to: { lat: number; lng: number };
+  /** Omit or pass null to let the native maps app start from the device's live current location. */
+  from?: { lat: number; lng: number } | null;
+  mode: TravelMode;
+}
+
+/**
+ * Builds a Google Maps turn-by-turn directions URL.
+ * Omitting `from` tells Google Maps to route from the user's live current location.
+ */
+export function buildGoogleMapsDirectionsUrl({ to, from, mode }: ExternalDirectionsParams): string {
+  const params = new URLSearchParams({
+    api: '1',
+    destination: `${to.lat},${to.lng}`,
+    travelmode: mode
+  });
+  if (from) {
+    params.set('origin', `${from.lat},${from.lng}`);
+  }
+  return `https://www.google.com/maps/dir/?${params.toString()}`;
+}
+
+/**
+ * Builds an Apple Maps turn-by-turn directions URL.
+ * Omitting `from` tells Apple Maps to route from the user's live current location.
+ */
+export function buildAppleMapsDirectionsUrl({ to, from, mode }: ExternalDirectionsParams): string {
+  const params = new URLSearchParams({
+    daddr: `${to.lat},${to.lng}`,
+    dirflg: mode === 'walking' ? 'w' : 'd'
+  });
+  if (from) {
+    params.set('saddr', `${from.lat},${from.lng}`);
+  }
+  return `https://maps.apple.com/?${params.toString()}`;
+}
+
 interface OsrmStep {
   distance?: number;
   name?: string;

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  buildAppleMapsDirectionsUrl,
+  buildGoogleMapsDirectionsUrl,
   buildOfflineEstimate,
   fetchDirections,
   formatDistance,
@@ -51,6 +53,34 @@ describe('routing distance and duration utilities', () => {
     expect(formatDuration(900)).toBe('15 min');
     expect(formatDuration(3600)).toBe('1 hr');
     expect(formatDuration(5400)).toBe('1 hr 30 min');
+  });
+
+  it('builds Google Maps and Apple Maps directions URLs with optional origin', () => {
+    const to = { lat: 35.658, lng: 139.7016 };
+    const from = { lat: 35.6812, lng: 139.7671 };
+
+    // Live GPS handoff (omits origin/saddr so native maps uses current location)
+    const gmapsGps = new URL(buildGoogleMapsDirectionsUrl({ to, from: null, mode: 'walking' }));
+    expect(gmapsGps.origin + gmapsGps.pathname).toBe('https://www.google.com/maps/dir/');
+    expect(gmapsGps.searchParams.get('api')).toBe('1');
+    expect(gmapsGps.searchParams.get('destination')).toBe('35.658,139.7016');
+    expect(gmapsGps.searchParams.get('travelmode')).toBe('walking');
+    expect(gmapsGps.searchParams.has('origin')).toBe(false);
+
+    const appleGps = new URL(buildAppleMapsDirectionsUrl({ to, from: null, mode: 'walking' }));
+    expect(appleGps.origin).toBe('https://maps.apple.com');
+    expect(appleGps.searchParams.get('daddr')).toBe('35.658,139.7016');
+    expect(appleGps.searchParams.get('dirflg')).toBe('w');
+    expect(appleGps.searchParams.has('saddr')).toBe(false);
+
+    // Explicit origin (hotel / custom area) with driving mode
+    const gmapsExplicit = new URL(buildGoogleMapsDirectionsUrl({ to, from, mode: 'driving' }));
+    expect(gmapsExplicit.searchParams.get('origin')).toBe('35.6812,139.7671');
+    expect(gmapsExplicit.searchParams.get('travelmode')).toBe('driving');
+
+    const appleExplicit = new URL(buildAppleMapsDirectionsUrl({ to, from, mode: 'driving' }));
+    expect(appleExplicit.searchParams.get('saddr')).toBe('35.6812,139.7671');
+    expect(appleExplicit.searchParams.get('dirflg')).toBe('d');
   });
 
   it('builds realistic straight-line offline estimates for walking and driving', () => {
