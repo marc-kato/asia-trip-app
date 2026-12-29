@@ -358,7 +358,7 @@ export function AssistantActionEditor({
             setTitle(e.target.value);
           }}
           placeholder={isTravelDay ? 'Travel day title…' : 'Plan title…'}
-          className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-teal-600"
+          className="w-full h-8 px-2.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-teal-600"
         />
       </div>
 
@@ -374,7 +374,7 @@ export function AssistantActionEditor({
               setFormError(null);
               setCityId(e.target.value === '' ? null : Number(e.target.value));
             }}
-            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-teal-600"
+            className="w-full h-8 px-2.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-teal-600"
           >
             <option value="">Travel / Transit (No City)</option>
             {tripData.cities.map((c) => (
@@ -386,15 +386,15 @@ export function AssistantActionEditor({
         </div>
       )}
 
-      {/* Date + Time side by side */}
-      <div className="grid grid-cols-2 gap-2">
-        <div className="space-y-1">
-          <div className="flex items-center justify-between gap-1">
+      {/* Date + Time */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-2">
+        <div className="min-w-0 space-y-1">
+          <div className="flex items-center justify-between gap-2 min-h-4">
             <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
               Date
             </label>
             {!isTravelDay && (
-              <label className="inline-flex items-center gap-1 text-[10px] font-semibold text-teal-700 cursor-pointer">
+              <label className="inline-flex items-center gap-1 text-[10px] font-semibold text-teal-700 cursor-pointer shrink-0">
                 <input
                   type="checkbox"
                   checked={isUnscheduled}
@@ -416,20 +416,22 @@ export function AssistantActionEditor({
               setFormError(null);
               setDateValue(e.target.value);
             }}
-            className="w-full px-2 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:border-teal-600"
+            className="w-full min-w-0 max-w-full h-8 px-2.5 appearance-none rounded-xl border border-slate-300 bg-white text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:border-teal-600"
           />
         </div>
 
-        <div className="space-y-1">
-          <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-            Time
-          </label>
+        <div className="min-w-0 space-y-1">
+          <div className="flex items-center min-h-4">
+            <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+              Time
+            </label>
+          </div>
           <input
             type="text"
             value={timeLabel}
             onChange={(e) => setTimeLabel(e.target.value)}
             placeholder={isTravelDay ? 'e.g. 9:30 AM' : 'e.g. 7:00 PM'}
-            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-teal-600"
+            className="w-full min-w-0 max-w-full h-8 px-2.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-teal-600"
           />
         </div>
       </div>
