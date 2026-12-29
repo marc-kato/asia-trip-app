@@ -111,4 +111,24 @@ describe('checkIns lifecycle helpers', () => {
     );
     expect(ordered.map((c) => c.traveler_id)).toEqual([3, 2, 1]);
   });
+
+  it('does not add +1 minute to 5m or 30m ETAs when clock tick is slightly stale or skewed', () => {
+    const savedAt = Date.parse('2027-03-02T10:45:20Z');
+    const fiveMin = makeCheckIn({
+      updated_at: new Date(savedAt).toISOString(),
+      arriving_at: buildArrivingAtIso(5, savedAt)
+    });
+    // Stale 30s clock tick from 10:45:00 should still show 5m, not 6m
+    expect(getCheckInState(fiveMin, Date.parse('2027-03-02T10:45:00Z')).etaMinutes).toBe(5);
+
+    // Minor server clock skew (updated_at 2s earlier than client Date.now()) should still show 30m, not 31m
+    const thirtyMin = makeCheckIn({
+      updated_at: new Date(savedAt - 2000).toISOString(),
+      arriving_at: buildArrivingAtIso(30, savedAt)
+    });
+    expect(getCheckInState(thirtyMin, savedAt - 2000).etaMinutes).toBe(30);
+
+    // Final seconds before arrival still show 1m until arriving_at is reached
+    expect(getCheckInState(fiveMin, savedAt + 4 * 60_000 + 45_000).etaMinutes).toBe(1);
+  });
 });

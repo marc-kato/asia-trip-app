@@ -4,12 +4,26 @@ import { getCheckInState } from '../lib/checkIns';
 
 /**
  * Returns a reactive `nowMs` timestamp that ticks every 30s while any visible
- * check-ins exist, and updates immediately when the app returns to the foreground.
+ * check-ins exist, refreshes whenever check-ins change, and updates immediately
+ * when the app returns to the foreground.
  * This lets `on_the_way -> here -> last_seen -> expired` update smoothly offline.
  */
 export function useCheckInClock(checkIns: CheckIn[]): number {
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const hasVisibleCheckIns = checkIns.some((ci) => getCheckInState(ci, nowMs).isVisible);
+
+  let latestCheckInMs = 0;
+  for (const ci of checkIns) {
+    const ms = Date.parse(ci.updated_at);
+    if (Number.isFinite(ms) && ms > latestCheckInMs) {
+      latestCheckInMs = ms;
+    }
+  }
+  const effectiveNowMs = Math.max(nowMs, latestCheckInMs);
+  const hasVisibleCheckIns = checkIns.some((ci) => getCheckInState(ci, effectiveNowMs).isVisible);
+
+  useEffect(() => {
+    setNowMs(Date.now());
+  }, [checkIns]);
 
   useEffect(() => {
     if (!hasVisibleCheckIns) return;
@@ -25,5 +39,5 @@ export function useCheckInClock(checkIns: CheckIn[]): number {
     };
   }, [hasVisibleCheckIns]);
 
-  return nowMs;
+  return effectiveNowMs;
 }

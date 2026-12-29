@@ -107,9 +107,10 @@ export function getCheckInState(ci: CheckIn, nowMs = Date.now()): CheckInDerived
   }
 
   const arrivalMs = getCheckInArrivalMs(ci) ?? updatedMs;
+  const effectiveNowMs = Math.max(nowMs, updatedMs);
 
-  if (nowMs < arrivalMs) {
-    const etaMinutes = Math.max(1, Math.ceil((arrivalMs - nowMs) / 60_000));
+  if (effectiveNowMs < arrivalMs) {
+    const etaMinutes = Math.max(1, Math.round((arrivalMs - effectiveNowMs) / 60_000));
     return {
       phase: 'on_the_way',
       etaMinutes,
