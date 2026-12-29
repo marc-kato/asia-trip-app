@@ -6,7 +6,6 @@ import {
   Building2,
   CalendarDays,
   Car,
-  ChevronDown,
   ChevronRight,
   MapPin,
   Pencil,
@@ -148,7 +147,6 @@ export function TripOverviewView({
   const [scopeMode, setScopeMode] = useState<'mine' | 'everyone'>('mine');
   const [showCalendar, setShowCalendar] = useState(true);
   const [reorderMode, setReorderMode] = useState(false);
-  const [collapsedChapters, setCollapsedChapters] = useState<Record<string, boolean>>({});
 
   const cityById = useMemo(() => new Map(cities.map((c) => [c.id, c])), [cities]);
   const travelerName = travelers.find((t) => t.id === currentTravelerId)?.display_name ?? 'You';
@@ -473,8 +471,6 @@ export function TripOverviewView({
       const uniqueStays = Array.from(stayMap.values());
       const hasMidChapterStayChange = nightStayKeys.size > 1;
 
-      const planCount = run.days.reduce((acc, d) => acc + d.dayPlans.length, 0);
-
       // Build visual transit connector between chapters from the incoming chapter's first day
       let connector: ChapterConnector | null = null;
       if (idx > 0) {
@@ -529,42 +525,15 @@ export function TripOverviewView({
         days: run.days,
         uniqueStays,
         hasMidChapterStayChange,
-        planCount,
         connector
       };
     });
   }, [daySummaries, cityById]);
 
-  const chapterKeyByIso = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const ch of chapters) {
-      for (const d of ch.days) {
-        map.set(d.iso, ch.key);
-      }
-    }
-    return map;
-  }, [chapters]);
-
-  function toggleChapter(key: string) {
-    setCollapsedChapters((prev) => ({ ...prev, [key]: !prev[key] }));
-  }
-
   function scrollToDay(iso: string) {
-    const chapterKey = chapterKeyByIso.get(iso);
-    const wasCollapsed = chapterKey ? Boolean(collapsedChapters[chapterKey]) : false;
-    if (chapterKey && wasCollapsed) {
-      setCollapsedChapters((prev) => ({ ...prev, [chapterKey]: false }));
-    }
-    const doScroll = () => {
-      const el = document.getElementById(`overview-day-${iso}`);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    };
-    if (wasCollapsed) {
-      window.setTimeout(doScroll, 45);
-    } else {
-      doScroll();
+    const el = document.getElementById(`overview-day-${iso}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   }
 
@@ -748,7 +717,6 @@ export function TripOverviewView({
       {/* Chaptered Journey Full Trip Timeline */}
       <div className="space-y-2.5">
         {chapters.map((chapter) => {
-          const isCollapsed = Boolean(collapsedChapters[chapter.key]);
           const connector = chapter.connector;
 
           return (
@@ -841,75 +809,72 @@ export function TripOverviewView({
                 </div>
               )}
 
-              {/* Collapsible Chapter Card */}
+              {/* Chapter Card */}
               <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
                 {/* Chapter Header */}
-                <div
-                  className="px-3.5 py-2.5 flex items-start justify-between gap-2"
-                  style={{ borderLeft: `4px solid ${chapter.accentColor}` }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => toggleChapter(chapter.key)}
-                    aria-expanded={!isCollapsed}
-                    className="flex-1 min-w-0 text-left space-y-0.5 group"
-                  >
-                    <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5">
-                      <span className="text-sm font-bold text-slate-900 group-hover:text-teal-700 transition">
-                        {chapter.title}
-                      </span>
-                      {chapter.city?.scope === 'individual' && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold">
-                          Side
+                {(() => {
+                  const headerBody = (
+                    <div className="flex-1 min-w-0 text-left space-y-0.5">
+                      <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5">
+                        <span
+                          className={`text-sm font-bold text-slate-900 ${
+                            chapter.city ? 'group-hover:text-teal-700 transition' : ''
+                          }`}
+                        >
+                          {chapter.title}
                         </span>
-                      )}
-                      <span className="text-xs text-slate-500">{chapter.subtitle}</span>
-                    </div>
-                    {chapter.uniqueStays.length > 0 && (
-                      <div className="flex items-center gap-1.5 text-xs text-slate-600 min-w-0">
-                        <Building2
-                          className="w-3 h-3 shrink-0"
-                          style={{ color: chapter.accentColor }}
-                        />
-                        <span className="truncate font-medium">
-                          {chapter.uniqueStays.map((s) => s.name).join(' · ')}
-                        </span>
+                        {chapter.city?.scope === 'individual' && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold">
+                            Side
+                          </span>
+                        )}
+                        <span className="text-xs text-slate-500">{chapter.subtitle}</span>
                       </div>
-                    )}
-                  </button>
+                      {chapter.uniqueStays.length > 0 && (
+                        <div className="flex items-center gap-1.5 text-xs text-slate-600 min-w-0">
+                          <Building2
+                            className="w-3 h-3 shrink-0"
+                            style={{ color: chapter.accentColor }}
+                          />
+                          <span className="truncate font-medium">
+                            {chapter.uniqueStays.map((s) => s.name).join(' · ')}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
 
-                  <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
-                    {chapter.city && (
+                  if (chapter.city) {
+                    const targetCity = chapter.city;
+                    return (
                       <button
                         type="button"
-                        onClick={() => onOpenCity(chapter.city!.id)}
-                        title={`Open ${chapter.city.name} itinerary`}
-                        className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg border border-slate-200 bg-slate-50 hover:border-teal-600 hover:text-teal-700 text-[11px] font-semibold text-slate-700 transition"
+                        onClick={() => onOpenCity(targetCity.id)}
+                        title={`Open ${targetCity.name} itinerary`}
+                        className="w-full px-3.5 py-2.5 flex items-start justify-between gap-2 text-left hover:bg-slate-50/70 transition group"
+                        style={{ borderLeft: `4px solid ${chapter.accentColor}` }}
                       >
-                        Open
-                        <ChevronRight className="w-3 h-3" />
+                        {headerBody}
+                        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 mt-0.5 rounded-lg border border-slate-200 bg-slate-50 group-hover:border-teal-600 group-hover:text-teal-700 text-[11px] font-semibold text-slate-700 shrink-0 transition">
+                          Open
+                          <ChevronRight className="w-3 h-3" />
+                        </span>
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => toggleChapter(chapter.key)}
-                      aria-label={isCollapsed ? `Expand ${chapter.title}` : `Collapse ${chapter.title}`}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 hover:bg-slate-200/70 text-[11px] font-semibold text-slate-600 transition"
-                      title={`${chapter.planCount} ${chapter.planCount === 1 ? 'plan' : 'plans'} — tap to ${isCollapsed ? 'expand' : 'collapse'}`}
+                    );
+                  }
+
+                  return (
+                    <div
+                      className="px-3.5 py-2.5 flex items-start justify-between gap-2"
+                      style={{ borderLeft: `4px solid ${chapter.accentColor}` }}
                     >
-                      <span>{chapter.planCount}</span>
-                      {isCollapsed ? (
-                        <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
-                      )}
-                    </button>
-                  </div>
-                </div>
+                      {headerBody}
+                    </div>
+                  );
+                })()}
 
                 {/* Chapter Day Rows */}
-                {!isCollapsed && (
-                  <div className="border-t border-slate-200/70 divide-y divide-slate-200/70">
+                <div className="border-t border-slate-200/70 divide-y divide-slate-200/70">
                     {chapter.days.map((day, dayIdx) => {
                       const {
                         iso,
@@ -1389,8 +1354,7 @@ export function TripOverviewView({
                         </div>
                       );
                     })}
-                  </div>
-                )}
+                </div>
               </section>
             </div>
           );
