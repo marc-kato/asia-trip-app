@@ -329,6 +329,39 @@ export function rebuildActionSummary(action: AssistantAction, tripData: TripData
     return isUpdate ? `Update travel day "${title}"` : `Add travel day "${title}"`;
   }
 
+  if (action.tool === 'save_transport_booking') {
+    const existing =
+      typeof args.booking_id === 'number'
+        ? (tripData.transportBookings ?? []).find((tb) => tb.id === args.booking_id)
+        : null;
+    const title =
+      typeof args.title === 'string' && args.title.trim()
+        ? args.title.trim()
+        : existing?.title || 'Transit booking';
+    const kind = typeof args.kind === 'string' ? args.kind : existing?.kind;
+    const kindLabel =
+      kind === 'boat'
+        ? 'boat/ferry'
+        : kind === 'car_rental'
+          ? 'car rental'
+          : kind === 'train'
+            ? 'train'
+            : kind === 'bus'
+              ? 'bus'
+              : 'transit booking';
+    return typeof args.booking_id === 'number'
+      ? `Update ${kindLabel} "${title}"`
+      : `Add ${kindLabel} "${title}"`;
+  }
+
+  if (action.tool === 'delete_transport_booking') {
+    const existing =
+      typeof args.booking_id === 'number'
+        ? (tripData.transportBookings ?? []).find((tb) => tb.id === args.booking_id)
+        : null;
+    return existing ? `Delete "${existing.title}"` : 'Delete transit booking';
+  }
+
   return action.summary;
 }
 

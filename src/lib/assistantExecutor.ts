@@ -7,9 +7,11 @@ import type {
   ItineraryItem,
   ItineraryLocation,
   TransitMode,
+  TransportKind,
   Traveler
 } from '../data/types';
 import type { AssistantActionExecutionResult } from '../components/TripAssistantModal';
+import type { StaysSectionTab } from '../components/StaysFlightsView';
 import {
   extractLocationInputs,
   resolveLocationForAssistant,
@@ -24,12 +26,15 @@ import {
   clearCheckIn,
   deleteItineraryItem,
   deleteShoppingItem,
+  deleteTransportBooking,
+  saveTransportBooking,
   saveTravelDay,
   toggleDocCheck,
   toggleItineraryRsvp,
   updateItineraryItem,
   upsertCheckIn,
   type NewItineraryInput,
+  type NewTransportBookingInput,
   type NewTravelDayInput
 } from './tripService';
 import { safeHttpUrl } from './url';
@@ -45,6 +50,7 @@ export interface AssistantExecutorDeps {
   useRemote: boolean;
   onNavigate: (target: {
     tab?: 'itinerary' | 'map' | 'stays' | 'docs';
+    section?: StaysSectionTab;
     cityId?: number;
     itemId?: number;
     showOverview?: boolean;
@@ -73,6 +79,13 @@ const VALID_ITEM_CATEGORIES = new Set<ItemCategory>([
 const VALID_TRANSIT_MODES = new Set<TransitMode>(['plane', 'car', 'train', 'boat']);
 const VALID_ITEM_STATUSES = new Set<ItemStatus>(['confirmed', 'tentative', 'idea']);
 const VALID_ITEM_SCOPES = new Set<ItemScope>(['all', 'individual']);
+const VALID_TRANSPORT_KINDS = new Set<TransportKind>(['bus', 'boat', 'car_rental', 'train']);
+
+export function parseTransportKind(val: unknown): TransportKind | null {
+  return typeof val === 'string' && VALID_TRANSPORT_KINDS.has(val as TransportKind)
+    ? (val as TransportKind)
+    : null;
+}
 
 export function parseItemCategory(val: unknown): ItemCategory | null {
   return typeof val === 'string' && VALID_ITEM_CATEGORIES.has(val as ItemCategory)
@@ -423,16 +436,31 @@ export async function executeAssistantAction(
         args.tab === 'itinerary' || args.tab === 'map' || args.tab === 'stays' || args.tab === 'docs'
           ? args.tab
           : undefined;
+      const section: StaysSectionTab | undefined =
+        args.section === 'all' ||
+        args.section === 'stays' ||
+        args.section === 'flights' ||
+        args.section === 'transport'
+          ? args.section
+          : undefined;
       const cityId = typeof args.city_id === 'number' ? args.city_id : undefined;
       const itemId = typeof args.item_id === 'number' ? args.item_id : undefined;
       const showOverview = typeof args.show_overview === 'boolean' ? args.show_overview : undefined;
 
-      deps.onNavigate({ tab, cityId, itemId, showOverview });
+      deps.onNavigate({ tab, section, cityId, itemId, showOverview });
 
       const cityName =
         cityId !== undefined ? latest.cities.find((c) => c.id === cityId)?.name : undefined;
+      const tabLabel =
+        tab === 'stays'
+          ? section === 'transport'
+            ? 'Travel → Transit'
+            : 'Travel tab'
+          : tab
+            ? `${tab.charAt(0).toUpperCase()}${tab.slice(1)} tab`
+            : null;
       const parts = [
-        tab ? `${tab.charAt(0).toUpperCase()}${tab.slice(1)} tab` : null,
+        tabLabel,
         cityName ?? (showOverview ? 'All Trip overview' : null)
       ].filter(Boolean);
 
@@ -830,6 +858,201 @@ export async function executeAssistantAction(
         error: null,
         detailText: editingId ? `Updated travel day "${title}".` : `Added travel day "${title}".`,
         savedTravelDayId: savedDay?.id
+      };
+    }
+
+    case 'save_transport_booking': {
+      if (!canEditShared) {
+        return { error: 'Only editors and admins can add or edit Travel → Transit bookings.' };
+      }
+
+      const editingId = typeof args.booking_id === 'number' ? args.booking_id : null;
+      const existingBookings = latest.transportBookings ?? [];
+      const existing =
+        editingId !== null ? (existingBookings.find((tb) => tb.id === editingId) ?? null) : null;
+
+      if (editingId !== null && !existing) {
+        return { error: 'Could not find that transit booking.' };
+      }
+
+      const kind = parseTransportKind(args.kind) ?? existing?.kind ?? null;
+      const title =
+        typeof args.title === 'string' && args.title.trim()
+          ? args.title.trim()
+          : (existing?.title ?? '');
+      const startDate =
+        typeof args.start_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.start_date.trim())
+          ? args.start_date.trim()
+          : (existing?.start_date ?? '');
+
+      if (!kind || !title || !startDate) {
+        return { error: 'Transport booking requires a type, title, and valid date.' };
+      }
+
+      let endDate: string | null = existing?.end_date ?? null;
+      if (args.end_date === null || args.end_date === '') {
+        endDate = null;
+      } else if (
+        typeof args.end_date === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(args.end_date.trim())
+      ) {
+        endDate = args.end_date.trim();
+      }
+      if (endDate && endDate < startDate) {
+        return { error: 'End / drop-off date must be on or after the start date.' };
+      }
+
+      const cityId: number | null =
+        args.city_id === null
+          ? null
+          : typeof args.city_id === 'number' && latest.cities.some((c) => c.id === args.city_id)
+            ? args.city_id
+            : existing
+              ? existing.city_id
+              : null;
+
+      const targetCity =
+        cityId !== null ? (latest.cities.find((c) => c.id === cityId) ?? null) : null;
+
+      const resolveOptionalText = (key: string, prev: string | null): string | null => {
+        if (args[key] === null) return null;
+        if (typeof args[key] === 'string') return args[key].trim() || null;
+        return prev;
+      };
+
+      const originLabel = resolveOptionalText('origin_label', existing?.origin_label ?? null);
+      let originLat: number | null = existing?.origin_lat ?? null;
+      let originLng: number | null = existing?.origin_lng ?? null;
+
+      const originChanged =
+        originLabel !== null &&
+        originLabel.toLowerCase() !== (existing?.origin_label ?? '').toLowerCase();
+      if (originLabel === null) {
+        originLat = null;
+        originLng = null;
+      } else if (originChanged || (originLat === null && originLng === null)) {
+        try {
+          const { location } = await resolveLocationForAssistant(originLabel, targetCity, latest);
+          if (location.lat !== null && location.lng !== null) {
+            originLat = location.lat;
+            originLng = location.lng;
+          } else if (originChanged) {
+            originLat = null;
+            originLng = null;
+          }
+        } catch {
+          if (originChanged) {
+            originLat = null;
+            originLng = null;
+          }
+        }
+      }
+
+      const travelerIds = Array.isArray(args.traveler_ids)
+        ? args.traveler_ids.filter(
+            (id): id is number =>
+              typeof id === 'number' && latest.travelers.some((t) => t.id === id)
+          )
+        : (existing?.traveler_ids ?? []);
+
+      const nextUrl =
+        args.url === null
+          ? null
+          : typeof args.url === 'string'
+            ? safeHttpUrl(args.url)
+            : (existing?.url ?? null);
+
+      const input: NewTransportBookingInput = {
+        kind,
+        city_id: cityId,
+        title,
+        provider: resolveOptionalText('provider', existing?.provider ?? null),
+        reference_no: resolveOptionalText('reference_no', existing?.reference_no ?? null),
+        start_date: startDate,
+        end_date: endDate,
+        start_time_label: resolveOptionalText(
+          'start_time_label',
+          existing?.start_time_label ?? null
+        ),
+        end_time_label: resolveOptionalText('end_time_label', existing?.end_time_label ?? null),
+        origin_label: originLabel,
+        destination_label: resolveOptionalText(
+          'destination_label',
+          existing?.destination_label ?? null
+        ),
+        origin_lat: originLat !== null && originLng !== null ? originLat : null,
+        origin_lng: originLat !== null && originLng !== null ? originLng : null,
+        seat_or_vehicle: resolveOptionalText('seat_or_vehicle', existing?.seat_or_vehicle ?? null),
+        traveler_ids: travelerIds,
+        url: nextUrl,
+        notes: resolveOptionalText('notes', existing?.notes ?? null),
+        sort_order: existing?.sort_order ?? 0
+      };
+
+      const prevIds = new Set(existingBookings.map((tb) => tb.id));
+      const { nextData, error } = await saveTransportBooking(input, editingId, latest, deps.useRemote);
+      if (error) return { error };
+      commitMerged(deps, latest, nextData);
+      void deps.syncPendingCount();
+      deps.onNotify?.(
+        editingId !== null ? `Updated "${title}" in Travel → Transit.` : `Added "${title}" to Travel → Transit.`
+      );
+
+      const savedBooking =
+        editingId !== null
+          ? (nextData.transportBookings ?? []).find((tb) => tb.id === editingId)
+          : (nextData.transportBookings ?? []).find((tb) => !prevIds.has(tb.id));
+
+      return {
+        error: null,
+        detailText:
+          editingId !== null
+            ? `Updated "${title}" in Travel → Transit.`
+            : `Added "${title}" to Travel → Transit.`,
+        savedTransportBookingId: savedBooking?.id,
+        undoLabel: editingId !== null ? 'Revert' : 'Undo',
+        undoFn: savedBooking
+          ? async () => {
+              const cur = deps.getLatestData();
+              if (!cur) return 'Trip data not loaded.';
+              if (editingId !== null && existing) {
+                const { id: _ignored, ...restoreInput } = existing;
+                const res = await saveTransportBooking(restoreInput, existing.id, cur, deps.useRemote);
+                if (res.error) return res.error;
+                commitMerged(deps, cur, res.nextData);
+                void deps.syncPendingCount();
+                return null;
+              }
+              const res = await deleteTransportBooking(savedBooking.id, cur, deps.useRemote);
+              if (res.error) return res.error;
+              commitMerged(deps, cur, res.nextData);
+              void deps.syncPendingCount();
+              return null;
+            }
+          : undefined
+      };
+    }
+
+    case 'delete_transport_booking': {
+      if (!canEditShared) {
+        return { error: 'Only editors and admins can delete Travel → Transit bookings.' };
+      }
+      const bookingId = typeof args.booking_id === 'number' ? args.booking_id : null;
+      const existing =
+        bookingId !== null
+          ? ((latest.transportBookings ?? []).find((tb) => tb.id === bookingId) ?? null)
+          : null;
+      if (!existing) return { error: 'Could not find that transit booking.' };
+
+      const { nextData, error } = await deleteTransportBooking(existing.id, latest, deps.useRemote);
+      if (error) return { error };
+      commitMerged(deps, latest, nextData);
+      void deps.syncPendingCount();
+      deps.onNotify?.(`Deleted "${existing.title}".`);
+
+      return {
+        error: null,
+        detailText: `Deleted "${existing.title}" from Travel → Transit.`
       };
     }
 

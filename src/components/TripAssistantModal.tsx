@@ -11,6 +11,7 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
+  Bus,
   Calendar,
   Check,
   CheckCircle2,
@@ -42,7 +43,8 @@ import {
 } from 'lucide-react';
 import { safeHttpUrl } from '../lib/url';
 import type { TripData } from '../data/fallbackSeed';
-import type { City, Traveler } from '../data/types';
+import type { City, TransportKind, Traveler } from '../data/types';
+import { TRANSPORT_KIND_META } from '../lib/transportBookings';
 import {
   canCombinePendingPlanCards,
   combinePendingPlanCards,
@@ -91,6 +93,7 @@ export interface AssistantActionExecutionResult {
   undoFn?: () => Promise<string | null>;
   savedItemId?: number;
   savedTravelDayId?: number;
+  savedTransportBookingId?: number;
 }
 
 interface TripAssistantModalProps {
@@ -110,6 +113,7 @@ interface TripAssistantModalProps {
   ) => Promise<AssistantActionExecutionResult>;
   onEditSavedItem?: (itemId: number) => void;
   onEditSavedTravelDay?: (travelDayId: number) => void;
+  onOpenSavedTransportBooking?: (bookingId: number) => void;
   onClose: () => void;
 }
 
@@ -131,6 +135,7 @@ function getActionIcon(tool: string) {
       return Pencil;
     case 'delete_plan':
     case 'delete_shopping_item':
+    case 'delete_transport_booking':
       return Trash2;
     case 'toggle_rsvp':
       return CheckCircle2;
@@ -143,6 +148,8 @@ function getActionIcon(tool: string) {
       return MapPin;
     case 'save_travel_day':
       return Calendar;
+    case 'save_transport_booking':
+      return Bus;
     case 'navigate_app':
       return Compass;
     default:
@@ -163,6 +170,7 @@ export function TripAssistantModal({
   onExecuteAction,
   onEditSavedItem,
   onEditSavedTravelDay,
+  onOpenSavedTransportBooking,
   onClose
 }: TripAssistantModalProps) {
   const [input, setInput] = useState('');
@@ -350,7 +358,8 @@ export function TripAssistantModal({
         undoLabel: result.undoLabel,
         undoFn: result.undoFn,
         savedItemId: result.savedItemId,
-        savedTravelDayId: result.savedTravelDayId
+        savedTravelDayId: result.savedTravelDayId,
+        savedTransportBookingId: result.savedTransportBookingId
       }));
     } catch (err) {
       if (!mountedRef.current) return;
@@ -1205,6 +1214,137 @@ export function TripAssistantModal({
       );
     }
 
+    if (action.tool === 'save_transport_booking') {
+      const existing =
+        typeof args.booking_id === 'number'
+          ? (tripData.transportBookings ?? []).find((tb) => tb.id === args.booking_id) ?? null
+          : null;
+      const resolvedKind: TransportKind | null =
+        args.kind === 'bus' ||
+        args.kind === 'boat' ||
+        args.kind === 'car_rental' ||
+        args.kind === 'train'
+          ? args.kind
+          : (existing?.kind ?? null);
+      const kindMeta = resolvedKind ? TRANSPORT_KIND_META[resolvedKind] : null;
+      const resolvedCityId =
+        typeof args.city_id === 'number' ? args.city_id : (existing?.city_id ?? null);
+      const cityName =
+        resolvedCityId !== null
+          ? (tripData.cities.find((c) => c.id === resolvedCityId)?.name ?? null)
+          : null;
+      const startDate =
+        typeof args.start_date === 'string' ? args.start_date : (existing?.start_date ?? null);
+      const endDate =
+        typeof args.end_date === 'string' ? args.end_date : (existing?.end_date ?? null);
+      const startTime =
+        typeof args.start_time_label === 'string'
+          ? args.start_time_label
+          : (existing?.start_time_label ?? null);
+      const endTime =
+        typeof args.end_time_label === 'string'
+          ? args.end_time_label
+          : (existing?.end_time_label ?? null);
+      const provider =
+        typeof args.provider === 'string' ? args.provider : (existing?.provider ?? null);
+      const referenceNo =
+        typeof args.reference_no === 'string'
+          ? args.reference_no
+          : (existing?.reference_no ?? null);
+      const originLabel =
+        typeof args.origin_label === 'string'
+          ? args.origin_label
+          : (existing?.origin_label ?? null);
+      const destinationLabel =
+        typeof args.destination_label === 'string'
+          ? args.destination_label
+          : (existing?.destination_label ?? null);
+      const seatOrVehicle =
+        typeof args.seat_or_vehicle === 'string'
+          ? args.seat_or_vehicle
+          : (existing?.seat_or_vehicle ?? null);
+      const notesStr = typeof args.notes === 'string' ? args.notes : (existing?.notes ?? null);
+
+      return (
+        <div className="space-y-1.5 text-[11px] text-slate-700">
+          <div className="flex flex-wrap gap-1.5">
+            {kindMeta && (
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-semibold ${kindMeta.badgeClass}`}
+              >
+                {kindMeta.label}
+              </span>
+            )}
+            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium">
+              {cityName ?? 'Trip-wide'}
+            </span>
+            {startDate && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium">
+                <Calendar className="w-3 h-3 shrink-0 opacity-75" />
+                {formatIsoDateShort(startDate)}
+                {endDate && endDate !== startDate ? ` → ${formatIsoDateShort(endDate)}` : ''}
+              </span>
+            )}
+            {(startTime || endTime) && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium">
+                <Clock className="w-3 h-3 shrink-0 opacity-75" />
+                {startTime ?? ''}
+                {startTime && endTime ? ' – ' : ''}
+                {endTime ?? ''}
+              </span>
+            )}
+            {referenceNo && (
+              <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-mono font-semibold">
+                {referenceNo}
+              </span>
+            )}
+          </div>
+          {provider && (
+            <div className="text-slate-600 font-medium">{provider}</div>
+          )}
+          {(originLabel || destinationLabel) && (
+            <div className="flex items-start gap-1 text-slate-600">
+              <MapPin className="w-3 h-3 shrink-0 mt-0.5 opacity-75" />
+              <span>
+                {originLabel && destinationLabel
+                  ? `${originLabel} → ${destinationLabel}`
+                  : originLabel || destinationLabel}
+              </span>
+            </div>
+          )}
+          {seatOrVehicle && <div className="text-slate-600">{seatOrVehicle}</div>}
+          {notesStr && <div className="text-slate-600">{notesStr}</div>}
+        </div>
+      );
+    }
+
+    if (action.tool === 'delete_transport_booking') {
+      const target =
+        typeof args.booking_id === 'number'
+          ? (tripData.transportBookings ?? []).find((tb) => tb.id === args.booking_id) ?? null
+          : null;
+      if (!target) return null;
+      const kindMeta = TRANSPORT_KIND_META[target.kind];
+      return (
+        <div className="space-y-1 text-[11px] text-red-800">
+          <div>
+            Delete <strong>{target.title}</strong> ({kindMeta.label}) from Travel → Transit
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium">
+              <Calendar className="w-3 h-3 shrink-0 opacity-75" />
+              {formatIsoDateShort(target.start_date)}
+            </span>
+            {target.provider && (
+              <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium">
+                {target.provider}
+              </span>
+            )}
+          </div>
+        </div>
+      );
+    }
+
     if (action.tool === 'toggle_doc_check') {
       const doc =
         typeof args.doc_id === 'number' ? tripData.docs.find((d) => d.id === args.doc_id) : null;
@@ -1786,6 +1926,13 @@ export function TripAssistantModal({
                                 (td) => td.id === card.savedTravelDayId
                               )
                           );
+                          const canOpenSavedTransport = Boolean(
+                            card.savedTransportBookingId &&
+                              onOpenSavedTransportBooking &&
+                              (tripData.transportBookings ?? []).some(
+                                (tb) => tb.id === card.savedTransportBookingId
+                              )
+                          );
 
                           return (
                             <div
@@ -1798,7 +1945,10 @@ export function TripAssistantModal({
                                   {card.detailText || 'Update saved to trip.'}
                                 </span>
                               </span>
-                              {(canEditSavedItem || canEditSavedTravelDay || card.undoFn) && (
+                              {(canEditSavedItem ||
+                                canEditSavedTravelDay ||
+                                canOpenSavedTransport ||
+                                card.undoFn) && (
                                 <div className="flex items-center gap-1.5 shrink-0">
                                   {canEditSavedItem && card.savedItemId && onEditSavedItem && (
                                     <button
@@ -1822,6 +1972,20 @@ export function TripAssistantModal({
                                       >
                                         <Pencil className="w-3 h-3" />
                                         Edit
+                                      </button>
+                                    )}
+                                  {canOpenSavedTransport &&
+                                    card.savedTransportBookingId &&
+                                    onOpenSavedTransportBooking && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onOpenSavedTransportBooking(card.savedTransportBookingId!)
+                                        }
+                                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 hover:text-emerald-900 px-2 py-1 rounded-lg bg-white/80 hover:bg-white border border-emerald-200/80 shrink-0 transition"
+                                      >
+                                        <ExternalLink className="w-3 h-3" />
+                                        View
                                       </button>
                                     )}
                                   {card.undoFn && (

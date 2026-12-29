@@ -397,7 +397,7 @@ export default function App() {
         currentTraveler,
         activeCity,
         useRemote,
-        onNavigate: ({ tab, cityId, itemId, showOverview: nextOverview }) => {
+        onNavigate: ({ tab, section, cityId, itemId, showOverview: nextOverview }) => {
           const targetTab = tab ?? activeTab;
           if (cityId !== undefined) {
             if (!myCities.some((c) => c.id === cityId)) {
@@ -416,6 +416,9 @@ export default function App() {
             } else {
               setItineraryOverview(nextOverview);
             }
+          }
+          if (section && targetTab === 'stays') {
+            setStaysSectionRequest({ section, nonce: Date.now() });
           }
           if (itemId !== undefined) {
             const latest = tripDataRef.current;
@@ -543,6 +546,27 @@ export default function App() {
     setTravelDaySuggestedTitle(day.title);
     setTravelDaySuggestedIcon(day.icon);
     setTravelDayModalOpen(true);
+  }
+
+  function handleOpenSavedAssistantTransportBooking(bookingId: number) {
+    const latest = tripDataRef.current;
+    const booking = (latest?.transportBookings ?? []).find((tb) => tb.id === bookingId) ?? null;
+    if (!booking) {
+      showErrorNotice('That transit booking no longer exists.');
+      return;
+    }
+    setAssistantOpen(false);
+    if (booking.city_id !== null) {
+      if (!myCities.some((c) => c.id === booking.city_id)) {
+        setShowAllSideCities(true);
+      }
+      setActiveCityId(booking.city_id);
+      setStaysOverview(false);
+    } else {
+      setStaysOverview(true);
+    }
+    setStaysSectionRequest({ section: 'transport', nonce: Date.now() });
+    setActiveTab('stays');
   }
 
   const todayIso = getLocalTodayIso();
@@ -1289,6 +1313,7 @@ export default function App() {
             onExecuteAction={handleExecuteAssistantAction}
             onEditSavedItem={handleEditSavedAssistantItem}
             onEditSavedTravelDay={handleEditSavedAssistantTravelDay}
+            onOpenSavedTransportBooking={handleOpenSavedAssistantTransportBooking}
             onClose={() => setAssistantOpen(false)}
           />
         )}

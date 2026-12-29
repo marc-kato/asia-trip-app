@@ -18,7 +18,9 @@ export type AssistantToolName =
   | 'add_plan'
   | 'update_plan'
   | 'delete_plan'
-  | 'save_travel_day';
+  | 'save_travel_day'
+  | 'save_transport_booking'
+  | 'delete_transport_booking';
 
 export interface AssistantLocationInput {
   name: string;
@@ -48,6 +50,7 @@ export interface ActionCardState {
   undoFn?: () => Promise<string | null>;
   savedItemId?: number;
   savedTravelDayId?: number;
+  savedTransportBookingId?: number;
 }
 
 export function extractLocationInputs(raw: unknown): AssistantLocationInput[] {

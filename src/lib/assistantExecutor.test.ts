@@ -228,4 +228,131 @@ describe('executeAssistantAction RBAC, navigation, and concurrent merge safety',
       deps.currentTraveler.id
     );
   });
+
+  it('adds, updates, undoes, and deletes Travel -> Transit bookings', async () => {
+    const initialCount = (state.transportBookings ?? []).length;
+    const deps = makeDeps();
+
+    // 1. Add a new car rental booking
+    const addRes = await executeAssistantAction(
+      {
+        id: 'tb-add-1',
+        tool: 'save_transport_booking',
+        tier: 'confirm',
+        summary: 'Add car rental "Chiang Mai SUV"',
+        args: {
+          kind: 'car_rental',
+          title: 'Chiang Mai SUV',
+          provider: 'Avis',
+          reference_no: 'AVS-9012',
+          start_date: '2027-01-19',
+          end_date: '2027-01-21',
+          start_time_label: '10:00 AM',
+          end_time_label: '5:00 PM',
+          destination_label: 'Same as pickup',
+          seat_or_vehicle: 'Toyota Fortuner SUV',
+          traveler_ids: [1, 2],
+          notes: 'Bring IDP'
+        }
+      },
+      deps
+    );
+
+    expect(addRes.error).toBeNull();
+    expect(addRes.savedTransportBookingId).toBeDefined();
+    expect(state.transportBookings).toHaveLength(initialCount + 1);
+    const created = (state.transportBookings ?? []).find(
+      (tb) => tb.id === addRes.savedTransportBookingId
+    );
+    expect(created?.kind).toBe('car_rental');
+    expect(created?.provider).toBe('Avis');
+    expect(created?.reference_no).toBe('AVS-9012');
+    expect(created?.end_date).toBe('2027-01-21');
+
+    // 2. Partial update preserves existing fields
+    const updateRes = await executeAssistantAction(
+      {
+        id: 'tb-upd-1',
+        tool: 'save_transport_booking',
+        tier: 'confirm',
+        summary: 'Update car rental "Chiang Mai SUV"',
+        args: {
+          booking_id: created!.id,
+          reference_no: 'AVS-9999'
+        }
+      },
+      deps
+    );
+    expect(updateRes.error).toBeNull();
+    const updated = (state.transportBookings ?? []).find((tb) => tb.id === created!.id);
+    expect(updated?.reference_no).toBe('AVS-9999');
+    expect(updated?.provider).toBe('Avis');
+    expect(updated?.title).toBe('Chiang Mai SUV');
+
+    // 3. Revert update via undoFn
+    expect(updateRes.undoFn).toBeDefined();
+    const revertErr = await updateRes.undoFn!();
+    expect(revertErr).toBeNull();
+    expect(
+      (state.transportBookings ?? []).find((tb) => tb.id === created!.id)?.reference_no
+    ).toBe('AVS-9012');
+
+    // 4. Delete booking
+    const delRes = await executeAssistantAction(
+      {
+        id: 'tb-del-1',
+        tool: 'delete_transport_booking',
+        tier: 'confirm',
+        summary: 'Delete transit booking',
+        args: { booking_id: created!.id }
+      },
+      deps
+    );
+    expect(delRes.error).toBeNull();
+    expect(state.transportBookings).toHaveLength(initialCount);
+  });
+
+  it('blocks viewers from saving transport bookings and supports navigating to Travel -> Transit', async () => {
+    const viewer = state.travelers.find((t) => t.role === 'viewer')!;
+    const navSpy = vi.fn();
+    const deps = makeDeps({
+      currentTraveler: viewer,
+      onNavigate: navSpy
+    });
+
+    const denied = await executeAssistantAction(
+      {
+        id: 'tb-deny-1',
+        tool: 'save_transport_booking',
+        tier: 'confirm',
+        summary: 'Add bus "Airport Shuttle"',
+        args: {
+          kind: 'bus',
+          title: 'Airport Shuttle',
+          start_date: '2027-01-08'
+        }
+      },
+      deps
+    );
+    expect(denied.error).toContain('Only editors and admins');
+
+    const navRes = await executeAssistantAction(
+      {
+        id: 'nav-transit-1',
+        tool: 'navigate_app',
+        tier: 'auto',
+        summary: 'Open Travel → Transit',
+        args: { tab: 'stays', section: 'transport', show_overview: true }
+      },
+      deps
+    );
+    expect(navRes.error).toBeNull();
+    expect(navSpy).toHaveBeenCalledWith({
+      tab: 'stays',
+      section: 'transport',
+      cityId: undefined,
+      itemId: undefined,
+      showOverview: true
+    });
+  });
 });
