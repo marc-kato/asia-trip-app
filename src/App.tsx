@@ -771,8 +771,8 @@ export default function App() {
             <button
               type="button"
               onClick={() => setCurrencyModalOpen(true)}
-              aria-label="Open currency converter"
-              title={`Currency converter (${activeCity.name})`}
+              aria-label="Open currency and weight converter"
+              title={`Currency & weight converter (${activeCity.name})`}
               className="p-1.5 rounded-full text-slate-500 hover:text-teal-700 hover:bg-slate-100"
             >
               <Coins className="w-4 h-4" />
