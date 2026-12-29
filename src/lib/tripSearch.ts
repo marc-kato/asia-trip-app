@@ -1,8 +1,16 @@
 import type { TripData } from '../data/fallbackSeed';
-import type { DocItem, Flight, ItineraryItem, Stay, TravelDay } from '../data/types';
+import type {
+  DocItem,
+  Flight,
+  ItineraryItem,
+  Stay,
+  TransportBooking,
+  TravelDay
+} from '../data/types';
 import { getItemLocations } from './itineraryLocations';
+import { TRANSPORT_KIND_META } from './transportBookings';
 
-export type SearchResultKind = 'plan' | 'stay' | 'flight' | 'doc' | 'travel_day';
+export type SearchResultKind = 'plan' | 'stay' | 'flight' | 'transport' | 'doc' | 'travel_day';
 
 export interface TripSearchResult {
   key: string;
@@ -16,6 +24,7 @@ export interface TripSearchResult {
   plan?: ItineraryItem;
   stay?: Stay;
   flight?: Flight;
+  transport?: TransportBooking;
   doc?: DocItem;
   travelDay?: TravelDay;
 }
@@ -196,6 +205,62 @@ export function searchTripData(
         badge: 'Flight',
         score,
         flight
+      });
+    }
+  }
+
+  // 3b. Ground & Water Transport (Bus, Boat / Ferry, Car Rental, Train)
+  if (kindFilter === 'all' || kindFilter === 'transport') {
+    for (const tb of tripData.transportBookings ?? []) {
+      const meta = TRANSPORT_KIND_META[tb.kind];
+      const city = tb.city_id !== null ? cityById.get(tb.city_id) ?? null : null;
+      const riders = (tb.traveler_ids ?? [])
+        .map((id) => travelerById.get(id)?.display_name)
+        .filter(Boolean) as string[];
+      const dateStr = formatShortIso(tb.start_date);
+      const primary = [tb.title, tb.provider, tb.reference_no].filter(Boolean).join(' · ');
+      const secondary = [
+        meta.label,
+        tb.origin_label,
+        tb.destination_label,
+        tb.seat_or_vehicle,
+        city?.name,
+        city?.country,
+        dateStr,
+        riders.join(' ')
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const extra = [tb.notes, tb.start_date, tb.end_date, meta.searchKeywords]
+        .filter(Boolean)
+        .join(' ');
+
+      const score = scoreFields(tokens, primary, secondary, extra);
+      if (score === null) continue;
+
+      const subtitleParts: string[] = [];
+      if (tb.provider) subtitleParts.push(tb.provider);
+      if (dateStr) {
+        subtitleParts.push(
+          tb.start_time_label ? `${dateStr} · ${tb.start_time_label}` : dateStr
+        );
+      }
+      if (tb.origin_label && tb.destination_label) {
+        subtitleParts.push(`${tb.origin_label} → ${tb.destination_label}`);
+      } else if (tb.origin_label) {
+        subtitleParts.push(tb.origin_label);
+      }
+
+      results.push({
+        key: `transport-${tb.id}`,
+        kind: 'transport',
+        title: tb.reference_no ? `${tb.title} (${tb.reference_no})` : tb.title,
+        subtitle: subtitleParts.join(' · ') || meta.label,
+        badge: meta.shortLabel,
+        cityId: tb.city_id,
+        cityName: city?.name ?? null,
+        score,
+        transport: tb
       });
     }
   }

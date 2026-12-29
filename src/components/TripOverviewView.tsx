@@ -776,7 +776,7 @@ export function TripOverviewView({
                         <button
                           type="button"
                           onClick={onOpenFlights}
-                          title="View or edit flight in Stays & Flights"
+                          title="View or edit flight in Travel"
                           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition max-w-[85%] ${pillClass}`}
                         >
                           {content}
@@ -1085,7 +1085,7 @@ export function TripOverviewView({
                                     key={`inflight-${f.id}`}
                                     type="button"
                                     onClick={onOpenFlights}
-                                    title="View or edit flight in Stays & Flights"
+                                    title="View or edit flight in Travel"
                                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold transition max-w-full"
                                   >
                                     <Plane className="w-3 h-3 shrink-0 text-teal-700" />
@@ -1208,7 +1208,7 @@ export function TripOverviewView({
                                           key={`flight-${f.id}`}
                                           type="button"
                                           onClick={onOpenFlights}
-                                          title="View or edit flight in Stays & Flights"
+                                          title="View or edit flight in Travel"
                                           className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold transition text-left"
                                         >
                                           <span className="inline-flex items-center gap-1.5 min-w-0">

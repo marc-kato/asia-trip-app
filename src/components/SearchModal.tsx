@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
+  Bus,
   Calendar,
   CalendarDays,
+  Car,
   FileText,
   Plane,
   Search,
+  Ship,
+  TrainFront,
   X
 } from 'lucide-react';
 import type { TripData } from '../data/fallbackSeed';
@@ -29,14 +33,22 @@ const FILTER_OPTIONS: Array<[FilterOption, string]> = [
   ['plan', 'Plans'],
   ['stay', 'Stays'],
   ['flight', 'Flights'],
+  ['transport', 'Transit'],
   ['doc', 'Docs']
 ];
 
-function ResultIcon({ kind }: { kind: SearchResultKind }) {
-  if (kind === 'stay') return <Building2 className="w-4 h-4 text-teal-700 shrink-0" />;
-  if (kind === 'flight') return <Plane className="w-4 h-4 text-teal-700 shrink-0" />;
-  if (kind === 'doc') return <FileText className="w-4 h-4 text-teal-700 shrink-0" />;
-  if (kind === 'travel_day') return <CalendarDays className="w-4 h-4 text-teal-700 shrink-0" />;
+function ResultIcon({ result }: { result: TripSearchResult }) {
+  if (result.kind === 'stay') return <Building2 className="w-4 h-4 text-teal-700 shrink-0" />;
+  if (result.kind === 'flight') return <Plane className="w-4 h-4 text-teal-700 shrink-0" />;
+  if (result.kind === 'transport') {
+    const tKind = result.transport?.kind;
+    if (tKind === 'boat') return <Ship className="w-4 h-4 text-teal-700 shrink-0" />;
+    if (tKind === 'car_rental') return <Car className="w-4 h-4 text-teal-700 shrink-0" />;
+    if (tKind === 'train') return <TrainFront className="w-4 h-4 text-teal-700 shrink-0" />;
+    return <Bus className="w-4 h-4 text-teal-700 shrink-0" />;
+  }
+  if (result.kind === 'doc') return <FileText className="w-4 h-4 text-teal-700 shrink-0" />;
+  if (result.kind === 'travel_day') return <CalendarDays className="w-4 h-4 text-teal-700 shrink-0" />;
   return <Calendar className="w-4 h-4 text-teal-700 shrink-0" />;
 }
 
@@ -77,7 +89,7 @@ export function SearchModal({ tripData, onSelectResult, onClose }: SearchModalPr
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search plans, spots, hotels, flights, docs…"
+              placeholder="Search plans, hotels, flights, buses, boats, rentals…"
               aria-label="Search trip offline"
               className="w-full pl-9 pr-8 py-2 text-base sm:text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-teal-600"
             />
@@ -137,7 +149,7 @@ export function SearchModal({ tripData, onSelectResult, onClose }: SearchModalPr
               Search everything in your trip—works 100% offline.
             </p>
             <p className="text-[11px] text-slate-400">
-              Try a restaurant, hotel, flight number, traveler name, or visa.
+              Try a restaurant, hotel, flight, ferry, bus, car rental, or visa.
             </p>
           </div>
         ) : visibleResults.length === 0 ? (
@@ -157,7 +169,7 @@ export function SearchModal({ tripData, onSelectResult, onClose }: SearchModalPr
                 className="w-full text-left px-2.5 py-2.5 hover:bg-slate-50 rounded-xl flex items-start gap-2.5 transition"
               >
                 <div className="mt-0.5">
-                  <ResultIcon kind={result.kind} />
+                  <ResultIcon result={result} />
                 </div>
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <div className="flex items-center justify-between gap-2">

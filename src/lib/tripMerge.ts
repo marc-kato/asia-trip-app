@@ -108,6 +108,12 @@ export function mergeTripDataMutation(
       (it) => it.id
     ),
     flights: mergeCollectionByKey(base.flights, mutated.flights, current.flights, (f) => f.id),
+    transportBookings: mergeCollectionByKey(
+      base.transportBookings ?? [],
+      mutated.transportBookings ?? [],
+      current.transportBookings ?? [],
+      (tb) => tb.id
+    ),
     docs: mergeCollectionByKey(base.docs, mutated.docs, current.docs, (d) => d.id),
     checkIns: mergeCollectionByKey(
       base.checkIns ?? [],

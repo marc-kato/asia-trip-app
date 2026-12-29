@@ -5,6 +5,7 @@ import type {
   Flight,
   ItineraryItem,
   Stay,
+  TransportBooking,
   TravelDay
 } from '../../data/types';
 
@@ -12,6 +13,7 @@ export type NewCityInput = Omit<City, 'id'>;
 export type NewItineraryInput = Omit<ItineraryItem, 'id' | 'updated_at'>;
 export type NewStayInput = Omit<Stay, 'id'>;
 export type NewFlightInput = Omit<Flight, 'id'>;
+export type NewTransportBookingInput = Omit<TransportBooking, 'id'>;
 export type NewDocInput = Omit<DocItem, 'id'>;
 export type UpsertCheckInInput = Omit<CheckIn, 'updated_at'>;
 export type NewTravelDayInput = Omit<TravelDay, 'id' | 'updated_at'>;
@@ -107,4 +109,19 @@ export function isMissingFlightLegsColumnError(
   if (!error) return false;
   const msg = error.message ?? '';
   return (error.code === '42703' || error.code === 'PGRST204') && msg.includes('legs');
+}
+
+export function isMissingTransportBookingsTableError(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  const msg = error.message ?? '';
+  return (
+    error.code === '42P01' ||
+    error.code === 'PGRST205' ||
+    (msg.includes('transport_bookings') &&
+      (msg.includes('does not exist') ||
+        msg.includes('Could not find the table') ||
+        msg.includes('schema cache')))
+  );
 }

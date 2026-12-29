@@ -109,6 +109,30 @@ export interface Flight {
   sort_order: number;
 }
 
+export type TransportKind = 'bus' | 'boat' | 'car_rental' | 'train';
+
+export interface TransportBooking {
+  id: number;
+  kind: TransportKind;
+  city_id: number | null;
+  title: string;
+  provider: string | null;
+  reference_no: string | null;
+  start_date: string;
+  end_date: string | null;
+  start_time_label: string | null;
+  end_time_label: string | null;
+  origin_label: string | null;
+  destination_label: string | null;
+  origin_lat: number | null;
+  origin_lng: number | null;
+  seat_or_vehicle: string | null;
+  traveler_ids: number[];
+  url: string | null;
+  notes: string | null;
+  sort_order: number;
+}
+
 export interface DocItem {
   id: number;
   kind: DocKind;

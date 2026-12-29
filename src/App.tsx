@@ -2,12 +2,12 @@ import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import {
   AlertCircle,
   Bell,
-  Building2,
   Calendar,
   CheckCircle2,
   CloudOff,
   Coins,
   FileText,
+  Luggage,
   Map as MapIcon,
   Palette,
   Plus,
@@ -240,6 +240,8 @@ export default function App() {
     handleDeleteStay,
     handleSaveFlight,
     handleDeleteFlight,
+    handleSaveTransportBooking,
+    handleDeleteTransportBooking,
     handleToggleRsvp,
     handleToggleDoc,
     handleAddShopping,
@@ -474,6 +476,21 @@ export default function App() {
     if (result.kind === 'flight') {
       setStaysOverview(true);
       setStaysSectionRequest({ section: 'flights', nonce: Date.now() });
+      setActiveTab('stays');
+      return;
+    }
+
+    if (result.kind === 'transport' && result.transport) {
+      if (result.transport.city_id !== null) {
+        if (!myCities.some((c) => c.id === result.transport!.city_id)) {
+          setShowAllSideCities(true);
+        }
+        setActiveCityId(result.transport.city_id);
+        setStaysOverview(false);
+      } else {
+        setStaysOverview(true);
+      }
+      setStaysSectionRequest({ section: 'transport', nonce: Date.now() });
       setActiveTab('stays');
       return;
     }
@@ -741,7 +758,7 @@ export default function App() {
               type="button"
               onClick={() => setSearchOpen(true)}
               aria-label="Search trip"
-              title="Search plans, hotels, flights & docs (offline)"
+              title="Search plans, hotels, flights, transit & docs (offline)"
               className="p-1.5 rounded-full text-slate-500 hover:text-teal-700 hover:bg-slate-100"
             >
               <Search className="w-4 h-4" />
@@ -1001,7 +1018,7 @@ export default function App() {
           <Suspense
             fallback={
               <div className="py-12 text-center text-xs text-slate-500">
-                Loading stays &amp; flights…
+                Loading travel &amp; stays…
               </div>
             }
           >
@@ -1012,6 +1029,7 @@ export default function App() {
               showAllTrip={staysOverview}
               stays={tripData.stays}
               flights={tripData.flights}
+              transportBookings={tripData.transportBookings ?? []}
               travelers={tripData.travelers}
               currentTravelerId={currentTraveler.id}
               canEdit={canAddCity}
@@ -1030,6 +1048,8 @@ export default function App() {
               onDeleteStay={handleDeleteStay}
               onSaveFlight={handleSaveFlight}
               onDeleteFlight={handleDeleteFlight}
+              onSaveTransportBooking={handleSaveTransportBooking}
+              onDeleteTransportBooking={handleDeleteTransportBooking}
             />
           </Suspense>
         )}
@@ -1071,7 +1091,7 @@ export default function App() {
           [
             ['itinerary', 'Itinerary', Calendar],
             ['map', 'Map', MapIcon],
-            ['stays', 'Stays', Building2],
+            ['stays', 'Travel', Luggage],
             ['docs', 'Docs', FileText]
           ] as const
         ).map(([id, label, Icon]) => {

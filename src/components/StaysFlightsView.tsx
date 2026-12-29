@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Building2,
+  Bus,
   Calendar,
   Car,
   Check,
@@ -22,7 +23,16 @@ import {
   Users,
   X
 } from 'lucide-react';
-import type { City, Flight, FlightLeg, FlightSeat, Stay, Traveler } from '../data/types';
+import type {
+  City,
+  Flight,
+  FlightLeg,
+  FlightSeat,
+  Stay,
+  TransportBooking,
+  TransportKind,
+  Traveler
+} from '../data/types';
 import { getCityStyle } from '../lib/cityColors';
 import {
   buildSummaryFromLegs,
@@ -37,13 +47,22 @@ import { lookupFlightByNumber, type FlightLookupSource } from '../lib/flightLook
 import { compareFlights } from '../lib/itinerarySort';
 import type { PlaceResult } from '../lib/placeSearch';
 import { formatDistance, formatDuration, haversineMeters } from '../lib/routing';
+import {
+  bookingAppliesToTraveler,
+  bookingMatchesCity,
+  compareTransportBookings,
+  TRANSPORT_KIND_META,
+  TRANSPORT_KINDS
+} from '../lib/transportBookings';
 import { matchesTravelerSeat } from '../lib/travelerMatch';
-import type { NewFlightInput, NewStayInput } from '../lib/tripService';
+import type { NewFlightInput, NewStayInput, NewTransportBookingInput } from '../lib/tripService';
 import { ModalShell } from './ModalShell';
 import { PlaceSearchBox } from './PlaceSearchBox';
 import { TaxiCardModal, type TaxiCardTarget } from './TaxiCardModal';
+import { TransportBookingCard, TransportKindIcon } from './TransportBookingCard';
+import { TransportBookingModal } from './TransportBookingModal';
 
-export type StaysSectionTab = 'all' | 'stays' | 'flights';
+export type StaysSectionTab = 'all' | 'stays' | 'flights' | 'transport';
 
 interface StaysFlightsViewProps {
   city: City;
@@ -52,6 +71,7 @@ interface StaysFlightsViewProps {
   showAllTrip: boolean;
   stays: Stay[];
   flights: Flight[];
+  transportBookings: TransportBooking[];
   travelers: Traveler[];
   currentTravelerId: number;
   canEdit: boolean;
@@ -62,6 +82,11 @@ interface StaysFlightsViewProps {
   onDeleteStay: (stay: Stay) => Promise<boolean>;
   onSaveFlight: (input: NewFlightInput, editingId: number | null) => Promise<string | null>;
   onDeleteFlight: (flight: Flight) => Promise<boolean>;
+  onSaveTransportBooking: (
+    input: NewTransportBookingInput,
+    editingId: number | null
+  ) => Promise<string | null>;
+  onDeleteTransportBooking: (booking: TransportBooking) => Promise<boolean>;
 }
 
 const CITY_AIRPORT_CODES: Record<string, string[]> = {
@@ -209,6 +234,7 @@ export function StaysFlightsView({
   showAllTrip,
   stays,
   flights,
+  transportBookings,
   travelers,
   currentTravelerId,
   canEdit,
@@ -218,15 +244,24 @@ export function StaysFlightsView({
   onSaveStay,
   onDeleteStay,
   onSaveFlight,
-  onDeleteFlight
+  onDeleteFlight,
+  onSaveTransportBooking,
+  onDeleteTransportBooking
 }: StaysFlightsViewProps) {
   const [sectionTab, setSectionTab] = useState<StaysSectionTab>('all');
+  const [transportKindFilter, setTransportKindFilter] = useState<'all' | TransportKind>('all');
   const [scopeMode, setScopeMode] = useState<'mine' | 'everyone'>('everyone');
   const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
   const [travelerPickerOpen, setTravelerPickerOpen] = useState(false);
   const [expandedSeatFlightIds, setExpandedSeatFlightIds] = useState<Record<number, boolean>>({});
   const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [taxiTarget, setTaxiTarget] = useState<TaxiCardTarget | null>(null);
+
+  // Transport booking editor modal state
+  const [transportModalOpen, setTransportModalOpen] = useState(false);
+  const [editingTransport, setEditingTransport] = useState<TransportBooking | null>(null);
+  const [transportInitialKind, setTransportInitialKind] = useState<TransportKind>('bus');
 
   // Stay editor modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -374,6 +409,35 @@ export function StaysFlightsView({
     } catch {
       // Clipboard unavailable
     }
+  }
+
+  async function handleCopyText(key: string, value: string) {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedKey(null);
+        copyTimerRef.current = null;
+      }, 1800);
+    } catch {
+      // Clipboard unavailable
+    }
+  }
+
+  function openAddTransport(kind: TransportKind = 'bus') {
+    setEditingTransport(null);
+    setTransportInitialKind(kind);
+    setTransportModalOpen(true);
+  }
+
+  function openEditTransport(booking: TransportBooking) {
+    setEditingTransport(booking);
+    setTransportInitialKind(booking.kind);
+    setTransportModalOpen(true);
   }
 
   function toggleGuest(id: number) {
@@ -710,6 +774,54 @@ export function StaysFlightsView({
     }
     return { cityLinkedFlights: linked, otherFlights: rest };
   }, [filteredFlights, showAllTrip, city]);
+
+  // Ground & water transport bookings (bus, boat/ferry, car rental, train)
+  const sortedTransportBookings = useMemo(
+    () => [...transportBookings].sort(compareTransportBookings),
+    [transportBookings]
+  );
+
+  const travelerFilteredTransport = useMemo(() => {
+    if (!isFilteringToSinglePerson || !focusTraveler) return sortedTransportBookings;
+    return sortedTransportBookings.filter((tb) => bookingAppliesToTraveler(tb, focusTraveler.id));
+  }, [sortedTransportBookings, isFilteringToSinglePerson, focusTraveler]);
+
+  const transportKindCounts = useMemo(() => {
+    const counts: Record<TransportKind, number> = {
+      bus: 0,
+      boat: 0,
+      car_rental: 0,
+      train: 0
+    };
+    for (const tb of travelerFilteredTransport) {
+      counts[tb.kind] = (counts[tb.kind] ?? 0) + 1;
+    }
+    return counts;
+  }, [travelerFilteredTransport]);
+
+  const filteredTransportBookings = useMemo(() => {
+    if (transportKindFilter === 'all') return travelerFilteredTransport;
+    return travelerFilteredTransport.filter((tb) => tb.kind === transportKindFilter);
+  }, [travelerFilteredTransport, transportKindFilter]);
+
+  const { cityLinkedTransport, otherTransport } = useMemo(() => {
+    if (showAllTrip) {
+      return {
+        cityLinkedTransport: [] as TransportBooking[],
+        otherTransport: filteredTransportBookings
+      };
+    }
+    const linked: TransportBooking[] = [];
+    const rest: TransportBooking[] = [];
+    for (const tb of filteredTransportBookings) {
+      if (bookingMatchesCity(tb, city)) {
+        linked.push(tb);
+      } else {
+        rest.push(tb);
+      }
+    }
+    return { cityLinkedTransport: linked, otherTransport: rest };
+  }, [filteredTransportBookings, showAllTrip, city]);
 
   const cityNights = nightsBetween(city.start_date, city.end_date);
 
@@ -1240,11 +1352,11 @@ export function StaysFlightsView({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
             <h2 className="text-sm font-bold text-slate-900 truncate">
-              {showAllTrip ? 'Trip Stays & Flights' : `${city.name} Stays & Flights`}
+              {showAllTrip ? 'Trip Travel & Stays' : `${city.name} Travel & Stays`}
             </h2>
             <p className="text-xs text-slate-500 truncate mt-0.5">
               {showAllTrip
-                ? `${visibleStaysCount} ${visibleStaysCount === 1 ? 'stay' : 'stays'} · ${cities.length} cities · ${flights.length} ${flights.length === 1 ? 'flight' : 'flights'}`
+                ? `${visibleStaysCount} ${visibleStaysCount === 1 ? 'stay' : 'stays'} · ${flights.length} ${flights.length === 1 ? 'flight' : 'flights'} · ${transportBookings.length} transit`
                 : `${formatShortDate(city.start_date)} – ${formatShortDate(city.end_date)}${
                     cityNights > 0 ? ` · ${cityNights} ${cityNights === 1 ? 'night' : 'nights'}` : ''
                   }`}
@@ -1252,7 +1364,15 @@ export function StaysFlightsView({
           </div>
 
           {canEdit && (
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+              <button
+                type="button"
+                onClick={() => openAddTransport(transportKindFilter === 'all' ? 'bus' : transportKindFilter)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Transit
+              </button>
               <button
                 type="button"
                 onClick={openAddFlight}
@@ -1273,13 +1393,14 @@ export function StaysFlightsView({
           )}
         </div>
 
-        {/* Sub-tab Jump Bar: All | Hotels | Flights */}
-        <div className="grid grid-cols-3 rounded-xl bg-slate-200/70 p-0.5 text-xs font-semibold">
+        {/* Sub-tab Jump Bar: All | Hotels | Flights | Transit */}
+        <div className="grid grid-cols-4 rounded-xl bg-slate-200/70 p-0.5 text-xs font-semibold">
           {(
             [
               ['all', 'All'],
               ['stays', 'Hotels'],
-              ['flights', 'Flights']
+              ['flights', 'Flights'],
+              ['transport', 'Transit']
             ] as const
           ).map(([id, label]) => (
             <button
@@ -1398,7 +1519,7 @@ export function StaysFlightsView({
       </div>
 
       {/* All-Trip Lodging Chain Strip */}
-      {showAllTrip && sectionTab !== 'flights' && cities.length > 0 && focusTraveler && (
+      {showAllTrip && (sectionTab === 'all' || sectionTab === 'stays') && cities.length > 0 && focusTraveler && (
         <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5 shadow-2xs">
           <div className="min-w-0">
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -1436,7 +1557,7 @@ export function StaysFlightsView({
       )}
 
       {/* Hotels / Stays Section */}
-      {sectionTab !== 'flights' && (
+      {(sectionTab === 'all' || sectionTab === 'stays') && (
         <section className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
@@ -1509,7 +1630,7 @@ export function StaysFlightsView({
       )}
 
       {/* Flights Section */}
-      {sectionTab !== 'stays' && (
+      {(sectionTab === 'all' || sectionTab === 'flights') && (
         <section className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
@@ -1551,6 +1672,162 @@ export function StaysFlightsView({
                 </div>
               )}
               {otherFlights.map((f) => renderFlightCard(f, null))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Ground & Water Transport Section: Bus, Boat / Ferry, Car Rental & Train */}
+      {(sectionTab === 'all' || sectionTab === 'transport') && (
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+              <Bus className="w-4 h-4 text-teal-700 shrink-0" />
+              {isFilteringToSinglePerson && focusTraveler
+                ? `${focusTraveler.display_name}'s Bus, Boat, Car & Train (${filteredTransportBookings.length})`
+                : `Bus, Boat, Car Rental & Train (${filteredTransportBookings.length})`}
+            </h3>
+          </div>
+
+          {/* Transport Type Filter Pills */}
+          {(travelerFilteredTransport.length > 0 || sectionTab === 'transport') && (
+            <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+              <button
+                type="button"
+                onClick={() => setTransportKindFilter('all')}
+                className={`px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap border transition ${
+                  transportKindFilter === 'all'
+                    ? 'bg-teal-700 text-white border-teal-700'
+                    : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                All ({travelerFilteredTransport.length})
+              </button>
+              {TRANSPORT_KINDS.map((k) => {
+                const active = transportKindFilter === k;
+                const count = transportKindCounts[k];
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setTransportKindFilter(k)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap border transition ${
+                      active
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <TransportKindIcon kind={k} className="w-3.5 h-3.5 shrink-0" />
+                    <span>{TRANSPORT_KIND_META[k].shortLabel}</span>
+                    {count > 0 && <span className="opacity-80">({count})</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {filteredTransportBookings.length === 0 ? (
+            <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-4 text-center space-y-2.5">
+              <div className="text-xs font-semibold text-slate-800">
+                {transportKindFilter !== 'all'
+                  ? `No ${TRANSPORT_KIND_META[transportKindFilter].label.toLowerCase()} bookings yet`
+                  : isFilteringToSinglePerson && focusTraveler
+                    ? `No bus, boat, car rental, or train bookings for ${focusTraveler.display_name}`
+                    : 'No bus, boat, car rental, or train bookings yet'}
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Track ferries, shuttle buses, train tickets, and car rental pickup details offline.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5">
+                {transportKindFilter !== 'all' && travelerFilteredTransport.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setTransportKindFilter('all')}
+                    className="px-3 py-1 rounded-xl text-xs font-semibold bg-teal-50 text-teal-800 border border-teal-200"
+                  >
+                    Show all ({travelerFilteredTransport.length})
+                  </button>
+                )}
+                {isFilteringToSinglePerson && sortedTransportBookings.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScopeMode('everyone');
+                      setSelectedPersonId(null);
+                    }}
+                    className="px-3 py-1 rounded-xl text-xs font-semibold bg-teal-50 text-teal-800 border border-teal-200"
+                  >
+                    Show all {sortedTransportBookings.length} group bookings
+                  </button>
+                )}
+                {canEdit &&
+                  (transportKindFilter !== 'all' ? (
+                    <button
+                      type="button"
+                      onClick={() => openAddTransport(transportKindFilter)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-teal-700 hover:bg-teal-800 text-white"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add {TRANSPORT_KIND_META[transportKindFilter].shortLabel}
+                    </button>
+                  ) : (
+                    TRANSPORT_KINDS.map((k) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => openAddTransport(k)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-teal-50 text-slate-700 hover:text-teal-800 border border-slate-200 hover:border-teal-200 transition"
+                      >
+                        <Plus className="w-3 h-3" />
+                        {TRANSPORT_KIND_META[k].shortLabel}
+                      </button>
+                    ))
+                  ))}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {cityLinkedTransport.map((booking) => (
+                <TransportBookingCard
+                  key={booking.id}
+                  booking={booking}
+                  activeCity={city}
+                  cityById={cityById}
+                  travelerById={travelerById}
+                  focusTraveler={focusTraveler}
+                  currentTravelerId={currentTravelerId}
+                  showCityBadge={showAllTrip}
+                  canEdit={canEdit}
+                  copiedKey={copiedKey}
+                  onCopyText={handleCopyText}
+                  onSelectCity={onSelectCity}
+                  onEdit={openEditTransport}
+                  onOpenTaxiCard={setTaxiTarget}
+                />
+              ))}
+              {cityLinkedTransport.length > 0 && otherTransport.length > 0 && (
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 pt-1">
+                  Other Trip Transport
+                </div>
+              )}
+              {otherTransport.map((booking) => (
+                <TransportBookingCard
+                  key={booking.id}
+                  booking={booking}
+                  activeCity={city}
+                  cityById={cityById}
+                  travelerById={travelerById}
+                  focusTraveler={focusTraveler}
+                  currentTravelerId={currentTravelerId}
+                  showCityBadge={showAllTrip}
+                  canEdit={canEdit}
+                  copiedKey={copiedKey}
+                  onCopyText={handleCopyText}
+                  onSelectCity={onSelectCity}
+                  onEdit={openEditTransport}
+                  onOpenTaxiCard={setTaxiTarget}
+                />
+              ))}
             </div>
           )}
         </section>
@@ -2139,6 +2416,24 @@ export function StaysFlightsView({
             </div>
           </form>
         </ModalShell>
+      )}
+
+      {transportModalOpen && (
+        <TransportBookingModal
+          activeCity={city}
+          allCities={allCities}
+          travelers={travelers}
+          editingBooking={editingTransport}
+          initialKind={transportInitialKind}
+          initialCityId={showAllTrip ? null : city.id}
+          canEdit={canEdit}
+          onClose={() => {
+            setTransportModalOpen(false);
+            setEditingTransport(null);
+          }}
+          onSave={onSaveTransportBooking}
+          onDelete={onDeleteTransportBooking}
+        />
       )}
 
       {taxiTarget && (

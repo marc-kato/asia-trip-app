@@ -4,6 +4,7 @@ export type {
   NewFlightInput,
   NewItineraryInput,
   NewStayInput,
+  NewTransportBookingInput,
   NewTravelDayInput,
   UpsertCheckInInput
 } from './trip/shared';
@@ -27,7 +28,14 @@ export {
   type MoveLocationRequest
 } from './trip/itinerary';
 
-export { deleteFlight, deleteStay, saveFlight, saveStay } from './trip/staysAndFlights';
+export {
+  deleteFlight,
+  deleteStay,
+  deleteTransportBooking,
+  saveFlight,
+  saveStay,
+  saveTransportBooking
+} from './trip/staysAndFlights';
 
 export {
   addShoppingItem,

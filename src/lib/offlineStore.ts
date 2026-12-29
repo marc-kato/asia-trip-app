@@ -12,6 +12,9 @@ export type PendingMutation =
   | { id: string; seq?: number; table: 'flights'; action: 'insert'; payload: Record<string, unknown>; tempId: number; createdAt: string }
   | { id: string; seq?: number; table: 'flights'; action: 'update'; rowId: number; payload: Record<string, unknown>; createdAt: string }
   | { id: string; seq?: number; table: 'flights'; action: 'delete'; rowId: number; createdAt: string }
+  | { id: string; seq?: number; table: 'transport_bookings'; action: 'insert'; payload: Record<string, unknown>; tempId: number; createdAt: string }
+  | { id: string; seq?: number; table: 'transport_bookings'; action: 'update'; rowId: number; payload: Record<string, unknown>; createdAt: string }
+  | { id: string; seq?: number; table: 'transport_bookings'; action: 'delete'; rowId: number; createdAt: string }
   | { id: string; seq?: number; table: 'docs_and_lists'; action: 'insert'; payload: Record<string, unknown>; tempId: number; createdAt: string }
   | { id: string; seq?: number; table: 'docs_and_lists'; action: 'update'; rowId: number; payload: Record<string, unknown>; createdAt: string }
   | { id: string; seq?: number; table: 'docs_and_lists'; action: 'delete'; rowId: number; createdAt: string }

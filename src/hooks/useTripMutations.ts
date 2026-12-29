@@ -6,6 +6,7 @@ import type {
   Flight,
   ItineraryItem,
   Stay,
+  TransportBooking,
   TravelDay,
   Traveler,
   TravelerRole
@@ -24,11 +25,13 @@ import {
   deleteItineraryItem,
   deleteShoppingItem,
   deleteStay,
+  deleteTransportBooking,
   deleteTravelDay,
   moveItineraryLocation,
   saveFlight,
   saveStay,
   saveTicketDoc,
+  saveTransportBooking,
   saveTravelDay,
   toggleDocCheck,
   toggleItineraryRsvp,
@@ -42,6 +45,7 @@ import {
   type NewFlightInput,
   type NewItineraryInput,
   type NewStayInput,
+  type NewTransportBookingInput,
   type NewTravelDayInput,
   type SaveTicketInput,
   type UpsertCheckInInput
@@ -194,6 +198,33 @@ export function useTripMutations({
     if (!latest) return false;
     if (!window.confirm(`Delete flight "${flight.route}"?`)) return false;
     const { nextData, error } = await deleteFlight(flight.id, latest, useRemote);
+    if (error) {
+      showErrorNotice(error);
+      return false;
+    }
+    commitMutation(latest, nextData);
+    void syncPendingCount();
+    return true;
+  }
+
+  async function handleSaveTransportBooking(
+    input: NewTransportBookingInput,
+    editId: number | null
+  ): Promise<string | null> {
+    const latest = tripDataRef.current;
+    if (!latest) return 'Trip data not loaded.';
+    const { nextData, error } = await saveTransportBooking(input, editId, latest, useRemote);
+    if (error) return error;
+    commitMutation(latest, nextData);
+    void syncPendingCount();
+    return null;
+  }
+
+  async function handleDeleteTransportBooking(booking: TransportBooking): Promise<boolean> {
+    const latest = tripDataRef.current;
+    if (!latest) return false;
+    if (!window.confirm(`Delete "${booking.title}"?`)) return false;
+    const { nextData, error } = await deleteTransportBooking(booking.id, latest, useRemote);
     if (error) {
       showErrorNotice(error);
       return false;
@@ -384,6 +415,8 @@ export function useTripMutations({
     handleDeleteStay,
     handleSaveFlight,
     handleDeleteFlight,
+    handleSaveTransportBooking,
+    handleDeleteTransportBooking,
     handleToggleRsvp,
     handleToggleDoc,
     handleAddShopping,

@@ -140,6 +140,9 @@ export async function deleteCity(
     checkIns: (currentData.checkIns ?? []).map((ci) =>
       ci.city_id === cityId ? { ...ci, city_id: null } : ci
     ),
+    transportBookings: (currentData.transportBookings ?? []).map((tb) =>
+      tb.city_id === cityId ? { ...tb, city_id: null } : tb
+    ),
     lastSyncedAt: useRemote ? new Date().toISOString() : currentData.lastSyncedAt
   };
   await saveCachedTrip(nextData);

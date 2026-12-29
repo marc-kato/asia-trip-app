@@ -197,7 +197,8 @@ export async function fetchTripData(
         flightsRes,
         docsRes,
         checkInsRes,
-        travelDaysRes
+        travelDaysRes,
+        transportRes
       ] = await Promise.all([
         supabase.from('travelers').select('*').order('id'),
         supabase.from('cities').select('*').order('start_date').order('sort_order'),
@@ -211,7 +212,8 @@ export async function fetchTripData(
         supabase.from('flights').select('*').order('flight_date').order('sort_order').order('id'),
         supabase.from('docs_and_lists').select('*').order('sort_order').order('id'),
         supabase.from('check_ins').select('*').order('updated_at', { ascending: false }),
-        supabase.from('travel_days').select('*').order('day_date')
+        supabase.from('travel_days').select('*').order('day_date'),
+        supabase.from('transport_bookings').select('*').order('start_date').order('sort_order').order('id')
       ]);
 
       const firstError =
@@ -229,8 +231,9 @@ export async function fetchTripData(
           stays: staysRes.data ?? [],
           itineraryItems: itemsRes.data ?? [],
           flights: flightsRes.data ?? [],
-          docs: docsRes.data ?? [],
           // Gracefully default to [] if optional migrations haven't been run yet
+          transportBookings: transportRes.error ? [] : (transportRes.data ?? []),
+          docs: docsRes.data ?? [],
           checkIns: checkInsRes.error ? [] : (checkInsRes.data ?? []),
           travelDays: travelDaysRes.error ? [] : (travelDaysRes.data ?? []),
           lastSyncedAt: new Date().toISOString()
@@ -248,7 +251,12 @@ export async function fetchTripData(
   const cached = await loadCachedTrip(ownerUserId);
   if (cached) {
     return {
-      data: { ...cached, checkIns: cached.checkIns ?? [], travelDays: cached.travelDays ?? [] },
+      data: {
+        ...cached,
+        transportBookings: cached.transportBookings ?? [],
+        checkIns: cached.checkIns ?? [],
+        travelDays: cached.travelDays ?? []
+      },
       fromCache: true,
       pendingCount,
       droppedCount

@@ -1,4 +1,14 @@
-import type { CheckIn, City, DocItem, Flight, ItineraryItem, Stay, TravelDay, Traveler } from './types';
+import type {
+  CheckIn,
+  City,
+  DocItem,
+  Flight,
+  ItineraryItem,
+  Stay,
+  TransportBooking,
+  TravelDay,
+  Traveler
+} from './types';
 
 export interface TripData {
   travelers: Traveler[];
@@ -6,6 +16,7 @@ export interface TripData {
   stays: Stay[];
   itineraryItems: ItineraryItem[];
   flights: Flight[];
+  transportBookings?: TransportBooking[];
   docs: DocItem[];
   checkIns: CheckIn[];
   travelDays: TravelDay[];
@@ -161,6 +172,93 @@ export const FALLBACK_DOCS: DocItem[] = [
   { id: 4, kind: 'shopping', city_id: null, title: 'Local snacks & souvenirs', due_date: null, url: null, notes: null, checked_by: [], sort_order: 11, created_by: 1 }
 ];
 
+export const FALLBACK_TRANSPORT_BOOKINGS: TransportBooking[] = [
+  {
+    id: 1,
+    kind: 'boat',
+    city_id: 1,
+    title: 'Hong Kong → Macau Ferry',
+    provider: 'Cotai Water Jet',
+    reference_no: 'CWJ-1042',
+    start_date: '2027-01-06',
+    end_date: null,
+    start_time_label: '8:30 AM',
+    end_time_label: '9:30 AM',
+    origin_label: 'Hong Kong Macau Ferry Terminal (Sheung Wan)',
+    destination_label: 'Taipa Ferry Terminal, Macau',
+    origin_lat: 22.2886,
+    origin_lng: 114.1518,
+    seat_or_vehicle: 'Cotai Class · Upper Deck',
+    traveler_ids: [1, 2, 3, 4],
+    url: null,
+    notes: 'Direct ferry after landing at HKG. Keep passports handy for Macau immigration.',
+    sort_order: 1
+  },
+  {
+    id: 2,
+    kind: 'bus',
+    city_id: 2,
+    title: 'HZMB Shuttle Bus (Macau → Hong Kong)',
+    provider: 'HZMB Golden Bus',
+    reference_no: 'HZMB-DAY',
+    start_date: '2027-01-08',
+    end_date: null,
+    start_time_label: '10:00 AM',
+    end_time_label: '10:45 AM',
+    origin_label: 'HZMB Macau Port',
+    destination_label: 'HZMB Hong Kong Port',
+    origin_lat: 22.2043,
+    origin_lng: 113.5718,
+    seat_or_vehicle: 'Frequent departures every 10–15 min',
+    traveler_ids: [1, 2, 3, 4, 5],
+    url: null,
+    notes: 'Cross-bridge shuttle option if ferries are delayed or sold out.',
+    sort_order: 2
+  },
+  {
+    id: 3,
+    kind: 'train',
+    city_id: 4,
+    title: 'Vientiane → Luang Prabang',
+    provider: 'Laos–China Railway (LCR)',
+    reference_no: 'C82',
+    start_date: '2027-01-14',
+    end_date: null,
+    start_time_label: '12:00 PM',
+    end_time_label: '2:00 PM',
+    origin_label: 'Vientiane Railway Station',
+    destination_label: 'Luang Prabang Railway Station',
+    origin_lat: 18.0468,
+    origin_lng: 102.7073,
+    seat_or_vehicle: 'First Class · Car 4',
+    traveler_ids: [1, 2, 3, 4],
+    url: null,
+    notes: 'Arrive 45 min early for passport & baggage security screening.',
+    sort_order: 3
+  },
+  {
+    id: 4,
+    kind: 'car_rental',
+    city_id: 5,
+    title: 'Group Van Rental (Day Excursions)',
+    provider: 'Bangkok Demo Rentals',
+    reference_no: 'BKK-VAN-77',
+    start_date: '2027-01-19',
+    end_date: '2027-01-20',
+    start_time_label: '9:00 AM',
+    end_time_label: '6:00 PM',
+    origin_label: 'Lumpini Park Demo Hotel Lobby',
+    destination_label: 'Same as pickup',
+    origin_lat: 13.7294,
+    origin_lng: 100.5332,
+    seat_or_vehicle: 'Toyota Commuter 9-Seater Van',
+    traveler_ids: [1, 2, 3, 4, 5],
+    url: null,
+    notes: 'Sample car rental preview card — edit or replace with your booking confirmation.',
+    sort_order: 4
+  }
+];
+
 export function createFallbackTripData(): TripData {
   return {
     travelers: FALLBACK_TRAVELERS,
@@ -168,6 +266,7 @@ export function createFallbackTripData(): TripData {
     stays: FALLBACK_STAYS,
     itineraryItems: FALLBACK_ITINERARY,
     flights: FALLBACK_FLIGHTS,
+    transportBookings: FALLBACK_TRANSPORT_BOOKINGS,
     docs: FALLBACK_DOCS,
     checkIns: [],
     travelDays: [],

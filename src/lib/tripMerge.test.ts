@@ -153,4 +153,27 @@ describe('mergeTripDataMutation', () => {
     const merged = mergeTripDataMutation(base, mutated, current);
     expect(merged.lastSyncedAt).toBe('2027-03-01T10:05:00.000Z');
   });
+
+  it('merges concurrent transportBookings edits without clobbering stays', () => {
+    const base = makeBase();
+    const firstTransport = (base.transportBookings ?? [])[0];
+    const firstStay = base.stays[0];
+
+    const current: TripData = {
+      ...base,
+      stays: base.stays.map((s) => (s.id === firstStay.id ? { ...s, notes: 'Early check-in' } : s))
+    };
+    const mutated: TripData = {
+      ...base,
+      transportBookings: (base.transportBookings ?? []).map((tb) =>
+        tb.id === firstTransport.id ? { ...tb, reference_no: 'NEW-REF-99' } : tb
+      )
+    };
+
+    const merged = mergeTripDataMutation(base, mutated, current);
+    expect(merged.stays.find((s) => s.id === firstStay.id)?.notes).toBe('Early check-in');
+    expect(merged.transportBookings?.find((tb) => tb.id === firstTransport.id)?.reference_no).toBe(
+      'NEW-REF-99'
+    );
+  });
 });

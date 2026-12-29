@@ -42,4 +42,19 @@ describe('searchTripData (offline global search)', () => {
     expect(hits.length).toBeGreaterThanOrEqual(2);
     expect(hits[0].title.toLowerCase()).toContain('railway');
   });
+
+  it('searches bus, boat/ferry, car rental, and train transport bookings', () => {
+    const ferryHits = searchTripData(trip, 'cotai water jet', { kind: 'transport' });
+    expect(ferryHits).toHaveLength(1);
+    expect(ferryHits[0].kind).toBe('transport');
+    expect(ferryHits[0].transport?.kind).toBe('boat');
+
+    const rentalHits = searchTripData(trip, 'van rental', { kind: 'transport' });
+    expect(rentalHits).toHaveLength(1);
+    expect(rentalHits[0].transport?.kind).toBe('car_rental');
+
+    const busHits = searchTripData(trip, 'hzmb bus', { kind: 'transport' });
+    expect(busHits).toHaveLength(1);
+    expect(busHits[0].transport?.kind).toBe('bus');
+  });
 });

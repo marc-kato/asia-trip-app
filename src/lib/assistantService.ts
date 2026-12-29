@@ -207,6 +207,23 @@ export function buildCompactTripContext(
       baggage: truncateText(f.baggage_note, 100),
       notes: truncateText(f.notes, 140)
     })),
+    transportBookings: (tripData.transportBookings ?? []).map((tb) => ({
+      id: tb.id,
+      kind: tb.kind,
+      city_id: tb.city_id,
+      title: tb.title,
+      provider: tb.provider,
+      reference_no: tb.reference_no,
+      start_date: tb.start_date,
+      end_date: tb.end_date,
+      start_time: tb.start_time_label,
+      end_time: tb.end_time_label,
+      origin: truncateText(tb.origin_label, 120),
+      destination: truncateText(tb.destination_label, 120),
+      seat_or_vehicle: truncateText(tb.seat_or_vehicle, 100),
+      traveler_ids: tb.traveler_ids,
+      notes: truncateText(tb.notes, 140)
+    })),
     itineraryItems: tripData.itineraryItems.map((it) => {
       const locs = getItemLocations(it);
       return {

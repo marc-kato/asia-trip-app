@@ -1564,7 +1564,7 @@ function serializeSafeTripContext(rawContext: unknown): string {
 
   // Keep valid JSON by trimming large arrays proportionally instead of slicing mid-JSON
   const copy: Record<string, unknown> = { ...(rawContext as Record<string, unknown>) };
-  for (const key of ['itineraryItems', 'docs', 'stays', 'flights', 'travelDays']) {
+  for (const key of ['itineraryItems', 'docs', 'stays', 'flights', 'transportBookings', 'travelDays']) {
     const val = copy[key];
     if (Array.isArray(val) && val.length > 20) {
       copy[key] = val.slice(0, Math.ceil(val.length / 2));
