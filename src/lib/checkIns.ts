@@ -12,9 +12,9 @@ export const CHECKIN_VISIBLE_DURATION_MS = CHECKIN_HERE_DURATION_MS + CHECKIN_LA
 export const DEFAULT_ON_THE_WAY_MINUTES = 10;
 export const DEFAULT_HERE_DURATION_MINUTES = 120;
 export const CHECKIN_MAX_ETA_MINUTES = 12 * 60;
-export const CHECKIN_MAX_HERE_DURATION_MINUTES = 24 * 60;
+export const CHECKIN_MAX_HERE_DURATION_MINUTES = 12 * 60;
 export const ON_THE_WAY_PRESET_MINUTES = [5, 10, 15, 20, 30] as const;
-export const HERE_DURATION_PRESET_MINUTES = [60, 120, 240] as const;
+export const HERE_DURATION_PRESET_MINUTES = [15, 30, 60, 120, 240] as const;
 
 export type VisibleCheckInPhase = Exclude<CheckInPhase, 'expired'>;
 

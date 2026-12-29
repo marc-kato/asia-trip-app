@@ -13,17 +13,16 @@ import type { CheckIn, City } from '../data/types';
 import {
   buildArrivingAtIso,
   CHECKIN_MAX_ETA_MINUTES,
+  CHECKIN_MAX_HERE_DURATION_MINUTES,
   clampEtaMinutes,
   DEFAULT_HERE_DURATION_MINUTES,
   DEFAULT_ON_THE_WAY_MINUTES,
   formatCheckInPinSubtitle,
   formatEtaMinutes,
-  formatLocalTimeInput,
   formatShortClockTime,
   getCheckInState,
   HERE_DURATION_PRESET_MINUTES,
-  ON_THE_WAY_PRESET_MINUTES,
-  resolveUntilTimeToIso
+  ON_THE_WAY_PRESET_MINUTES
 } from '../lib/checkIns';
 import type { UpsertCheckInInput } from '../lib/tripService';
 import { ModalShell } from './ModalShell';
@@ -38,8 +37,8 @@ interface QuickPlace {
 
 type CheckInMode = 'here' | 'on_the_way';
 
-const ETA_HOUR_OPTIONS = Array.from({ length: 13 }, (_, i) => i); // 0..12 hr
-const ETA_MINUTE_OPTIONS = Array.from({ length: 60 }, (_, i) => i); // 0..59 min
+const HOUR_OPTIONS = Array.from({ length: 13 }, (_, i) => i); // 0..12 hr
+const MINUTE_OPTIONS = Array.from({ length: 60 }, (_, i) => i); // 0..59 min
 
 interface CheckInModalProps {
   city: City;
@@ -66,10 +65,17 @@ export function CheckInModal({
   const myState = myCheckIn ? getCheckInState(myCheckIn, resolvedNowMs) : null;
   const visibleCheckIn = myCheckIn && myState?.isVisible ? myCheckIn : null;
 
-  const existingCustomExpiresMs =
-    visibleCheckIn?.expires_at && Number.isFinite(Date.parse(visibleCheckIn.expires_at))
-      ? Date.parse(visibleCheckIn.expires_at)
-      : null;
+  const existingCustomHereMinutes = (() => {
+    if (!visibleCheckIn?.expires_at || !myState) return null;
+    const expiresMs = Date.parse(visibleCheckIn.expires_at);
+    const refMs =
+      myState.phase === 'on_the_way' && myState.arrivalMs ? myState.arrivalMs : resolvedNowMs;
+    if (!Number.isFinite(expiresMs) || expiresMs <= refMs) return null;
+    return Math.min(
+      CHECKIN_MAX_HERE_DURATION_MINUTES,
+      Math.max(1, Math.round((expiresMs - refMs) / 60_000))
+    );
+  })();
 
   const [placeName, setPlaceName] = useState(visibleCheckIn?.place_name ?? '');
   const [lat, setLat] = useState<number | null>(visibleCheckIn?.lat ?? null);
@@ -83,15 +89,7 @@ export function CheckInModal({
       : DEFAULT_ON_THE_WAY_MINUTES
   );
   const [hereDurationMinutes, setHereDurationMinutes] = useState<number>(
-    DEFAULT_HERE_DURATION_MINUTES
-  );
-  const [useCustomUntilTime, setUseCustomUntilTime] = useState<boolean>(
-    existingCustomExpiresMs !== null && existingCustomExpiresMs > resolvedNowMs
-  );
-  const [customUntilTime, setCustomUntilTime] = useState<string>(() =>
-    existingCustomExpiresMs !== null && existingCustomExpiresMs > resolvedNowMs
-      ? formatLocalTimeInput(existingCustomExpiresMs)
-      : formatLocalTimeInput(resolvedNowMs + DEFAULT_HERE_DURATION_MINUTES * 60_000)
+    existingCustomHereMinutes ?? DEFAULT_HERE_DURATION_MINUTES
   );
   const [note, setNote] = useState(visibleCheckIn?.note ?? '');
   const [locating, setLocating] = useState(false);
@@ -108,12 +106,11 @@ export function CheckInModal({
 
   const etaHours = Math.floor(etaMinutes / 60);
   const etaMinsRemainder = etaMinutes % 60;
+  const hereHours = Math.floor(hereDurationMinutes / 60);
+  const hereMinsRemainder = hereDurationMinutes % 60;
   const previewArrivalMs =
     mode === 'on_the_way' ? resolvedNowMs + etaMinutes * 60_000 : resolvedNowMs;
-  const displayedUntilTime = useCustomUntilTime
-    ? customUntilTime
-    : formatLocalTimeInput(previewArrivalMs + hereDurationMinutes * 60_000);
-  const isTonightActive = useCustomUntilTime && customUntilTime === '23:59';
+  const previewFadeMs = previewArrivalMs + hereDurationMinutes * 60_000;
 
   function handleChangeEtaHours(nextHours: number) {
     if (nextHours >= 12) {
@@ -132,24 +129,25 @@ export function CheckInModal({
     setEtaMinutes(clampEtaMinutes(etaHours * 60 + nextMins));
   }
 
-  function handleSelectHerePreset(minutes: number) {
-    setUseCustomUntilTime(false);
-    setHereDurationMinutes(minutes);
-  }
-
-  function handleSelectTonight() {
-    setUseCustomUntilTime(true);
-    setCustomUntilTime('23:59');
-  }
-
-  function handleChangeUntilTime(nextVal: string) {
-    if (!nextVal) {
-      setUseCustomUntilTime(false);
-      setHereDurationMinutes(DEFAULT_HERE_DURATION_MINUTES);
+  function handleChangeHereHours(nextHours: number) {
+    if (nextHours >= 12) {
+      setHereDurationMinutes(CHECKIN_MAX_HERE_DURATION_MINUTES);
       return;
     }
-    setUseCustomUntilTime(true);
-    setCustomUntilTime(nextVal);
+    const nextMins = nextHours === 0 && hereMinsRemainder === 0 ? 15 : hereMinsRemainder;
+    setHereDurationMinutes(
+      Math.min(CHECKIN_MAX_HERE_DURATION_MINUTES, Math.max(1, nextHours * 60 + nextMins))
+    );
+  }
+
+  function handleChangeHereMins(nextMins: number) {
+    if (hereHours === 0 && nextMins === 0) {
+      setHereDurationMinutes(1);
+      return;
+    }
+    setHereDurationMinutes(
+      Math.min(CHECKIN_MAX_HERE_DURATION_MINUTES, Math.max(1, hereHours * 60 + nextMins))
+    );
   }
 
   function handleUseGps() {
@@ -233,18 +231,10 @@ export function CheckInModal({
     const saveNowMs = Date.now();
     const arrivalMs =
       mode === 'on_the_way' ? saveNowMs + clampEtaMinutes(etaMinutes) * 60_000 : saveNowMs;
-
-    let expiresAt: string | null = null;
-    if (useCustomUntilTime) {
-      const resolved = resolveUntilTimeToIso(customUntilTime, arrivalMs);
-      if (!resolved) {
-        setError('Please pick a valid end time.');
-        return;
-      }
-      expiresAt = resolved;
-    } else if (hereDurationMinutes !== DEFAULT_HERE_DURATION_MINUTES) {
-      expiresAt = new Date(arrivalMs + hereDurationMinutes * 60_000).toISOString();
-    }
+    const expiresAt =
+      hereDurationMinutes === DEFAULT_HERE_DURATION_MINUTES
+        ? null
+        : new Date(arrivalMs + hereDurationMinutes * 60_000).toISOString();
 
     setSaving(true);
     try {
@@ -390,7 +380,7 @@ export function CheckInModal({
                     onChange={(e) => handleChangeEtaHours(Number(e.target.value))}
                     className="bg-transparent text-base font-semibold text-slate-900 focus:outline-none text-right"
                   >
-                    {ETA_HOUR_OPTIONS.map((h) => (
+                    {HOUR_OPTIONS.map((h) => (
                       <option key={h} value={h}>
                         {h} hr
                       </option>
@@ -406,7 +396,7 @@ export function CheckInModal({
                     onChange={(e) => handleChangeEtaMins(Number(e.target.value))}
                     className="bg-transparent text-base font-semibold text-slate-900 focus:outline-none text-right disabled:opacity-50"
                   >
-                    {ETA_MINUTE_OPTIONS.map((m) => (
+                    {MINUTE_OPTIONS.map((m) => (
                       <option key={m} value={m}>
                         {m} min
                       </option>
@@ -422,59 +412,71 @@ export function CheckInModal({
             </div>
           )}
 
-          {/* Stay "Here" Until (Duration presets + exact end time picker) */}
-          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2">
+          {/* Stay "Here" For: Quick Chips (15m..4h) + Hour/Minute Picker */}
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-[11px] font-semibold text-slate-700">
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-700">
+                <Clock className="w-3.5 h-3.5 text-emerald-600" />
                 Stay &ldquo;Here&rdquo; for
               </span>
               <div className="flex items-center gap-1 flex-wrap">
                 {HERE_DURATION_PRESET_MINUTES.map((mins) => {
-                  const active = !useCustomUntilTime && hereDurationMinutes === mins;
+                  const active = hereDurationMinutes === mins;
                   return (
                     <button
                       key={mins}
                       type="button"
-                      onClick={() => handleSelectHerePreset(mins)}
+                      onClick={() => setHereDurationMinutes(mins)}
                       className={`px-2 py-1 rounded-lg text-[11px] font-semibold border transition ${
                         active
                           ? 'bg-emerald-600 text-white border-emerald-600'
                           : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-400'
                       }`}
                     >
-                      {mins / 60}h
+                      {formatEtaMinutes(mins)}
                     </button>
                   );
                 })}
-                <button
-                  type="button"
-                  onClick={handleSelectTonight}
-                  className={`px-2 py-1 rounded-lg text-[11px] font-semibold border transition ${
-                    isTonightActive
-                      ? 'bg-emerald-600 text-white border-emerald-600'
-                      : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-400'
-                  }`}
-                >
-                  Tonight
-                </button>
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2 bg-white rounded-xl border border-slate-200 px-2.5 py-1.5">
-              <label htmlFor="checkin-until-time" className="text-[11px] font-semibold text-slate-700">
-                Or pick exact end time
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex items-center justify-between gap-2 bg-white rounded-xl border border-slate-200 px-2.5 py-1.5">
+                <span className="text-[11px] font-semibold text-slate-700">Hours</span>
+                <select
+                  aria-label="Stay here hours"
+                  value={hereHours}
+                  onChange={(e) => handleChangeHereHours(Number(e.target.value))}
+                  className="bg-transparent text-base font-semibold text-slate-900 focus:outline-none text-right"
+                >
+                  {HOUR_OPTIONS.map((h) => (
+                    <option key={h} value={h}>
+                      {h} hr
+                    </option>
+                  ))}
+                </select>
               </label>
-              <input
-                id="checkin-until-time"
-                type="time"
-                value={displayedUntilTime}
-                onChange={(e) => handleChangeUntilTime(e.target.value)}
-                className="text-base font-semibold text-slate-900 bg-transparent focus:outline-none"
-              />
+              <label className="flex items-center justify-between gap-2 bg-white rounded-xl border border-slate-200 px-2.5 py-1.5">
+                <span className="text-[11px] font-semibold text-slate-700">Minutes</span>
+                <select
+                  aria-label="Stay here minutes"
+                  value={hereMinsRemainder}
+                  disabled={hereHours >= 12}
+                  onChange={(e) => handleChangeHereMins(Number(e.target.value))}
+                  className="bg-transparent text-base font-semibold text-slate-900 focus:outline-none text-right disabled:opacity-50"
+                >
+                  {MINUTE_OPTIONS.map((m) => (
+                    <option key={m} value={m}>
+                      {m} min
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
 
             <p className="text-[11px] text-slate-500 leading-snug">
-              Fades to Last seen automatically after this time — no need to check out.
+              Fades to Last seen around <strong>{formatShortClockTime(previewFadeMs)}</strong> — no
+              need to check out.
             </p>
           </div>
         </div>
