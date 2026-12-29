@@ -1,3 +1,5 @@
+import { markdownToPlainText } from './assistantMarkdown';
+
 export interface CapturedVoiceClip {
   data: string; // raw base64 (without data: prefix)
   mimeType: string;
@@ -271,11 +273,7 @@ export function speakAssistantReply(text: string): void {
   if (!isSpeechSynthesisSupported()) return;
   try {
     window.speechSynthesis.cancel();
-    const cleaned = text
-      .replace(/[*_`#>-]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 600);
+    const cleaned = markdownToPlainText(text).slice(0, 600);
     if (!cleaned) return;
     const utterance = new SpeechSynthesisUtterance(cleaned);
     utterance.rate = 1.03;

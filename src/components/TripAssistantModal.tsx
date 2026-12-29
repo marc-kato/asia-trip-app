@@ -81,6 +81,7 @@ import {
   type CapturedVoiceClip
 } from '../lib/voiceInput';
 import { AssistantActionEditor } from './AssistantActionEditor';
+import { AssistantMarkdown } from './AssistantMarkdown';
 import { ModalShell } from './ModalShell';
 
 export interface AssistantActionExecutionResult {
@@ -1365,9 +1366,9 @@ export function TripAssistantModal({
               className={`flex flex-col gap-2 ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
             >
               <div
-                className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap break-words ${
+                className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed break-words ${
                   msg.role === 'user'
-                    ? 'bg-teal-700 text-white rounded-br-md'
+                    ? 'bg-teal-700 text-white rounded-br-md whitespace-pre-wrap'
                     : msg.error
                       ? 'bg-red-50 border border-red-200 text-red-800 rounded-bl-md'
                       : msg.setupHint
@@ -1375,7 +1376,11 @@ export function TripAssistantModal({
                         : 'bg-white border border-slate-200 text-slate-800 rounded-bl-md shadow-2xs'
                 }`}
               >
-                <div>{msg.text}</div>
+                {msg.role === 'user' ? (
+                  <div>{msg.text}</div>
+                ) : (
+                  <AssistantMarkdown text={msg.text} />
+                )}
 
                 {msg.role === 'assistant' &&
                   !msg.error &&
