@@ -1309,48 +1309,58 @@ export function CityMapView({
           </div>
 
           {/* Row 2: Dedicated Map Actions (Check-In + Clear + Cache + GPS) */}
-          <div className="flex items-center justify-between gap-2 min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <button
-                type="button"
-                onClick={() => setCheckInModalOpen(true)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs font-semibold whitespace-nowrap transition ${
-                  myCheckInState?.phase === 'on_the_way'
-                    ? 'border-indigo-600 bg-indigo-600 text-white'
-                    : myCheckInState?.phase === 'here'
-                      ? 'border-emerald-600 bg-emerald-600 text-white'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-teal-600'
-                }`}
-                title="Check in, set On the way, or update your pin"
-              >
-                {myCheckInState?.phase === 'on_the_way' ? (
-                  <Footprints className="w-3.5 h-3.5 shrink-0" />
-                ) : (
-                  <Radio className="w-3.5 h-3.5 shrink-0" />
-                )}
-                {myCheckInState?.phase === 'on_the_way'
-                  ? `On the way · ~${myCheckInState.etaMinutes ?? 1}m`
-                  : myCheckInState?.phase === 'here'
-                    ? 'Here'
-                    : 'Check In'}
-              </button>
-
-              {myCheckInState?.isActive && (
+          <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+            <div className="flex items-center gap-1.5 shrink-0">
+              {myCheckInState?.isActive ? (
+                <div
+                  className={`inline-flex items-stretch rounded-full border text-xs font-semibold whitespace-nowrap overflow-hidden transition ${
+                    myCheckInState.phase === 'on_the_way'
+                      ? 'border-indigo-600 bg-indigo-600 text-white'
+                      : 'border-emerald-600 bg-emerald-600 text-white'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setCheckInModalOpen(true)}
+                    className="inline-flex items-center gap-1 pl-2.5 pr-2 py-1.5 hover:bg-black/10 transition"
+                    title="Update your check-in"
+                  >
+                    {myCheckInState.phase === 'on_the_way' ? (
+                      <Footprints className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <Radio className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    {myCheckInState.phase === 'on_the_way'
+                      ? `On the way · ${myCheckInState.etaMinutes ?? 1}m`
+                      : 'Here'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const err = await onClearCheckIn();
+                      if (err) window.alert(err);
+                    }}
+                    aria-label="Clear check-in"
+                    title="Clear your check-in pin"
+                    className="inline-flex items-center justify-center px-2 py-1.5 border-l border-white/25 hover:bg-black/15 transition"
+                  >
+                    <X className="w-3.5 h-3.5 shrink-0" />
+                  </button>
+                </div>
+              ) : (
                 <button
                   type="button"
-                  onClick={async () => {
-                    const err = await onClearCheckIn();
-                    if (err) window.alert(err);
-                  }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-slate-200 bg-white text-slate-600 text-xs font-semibold whitespace-nowrap hover:border-red-300 hover:text-red-600 transition"
-                  title="Clear your check-in pin"
+                  onClick={() => setCheckInModalOpen(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-slate-200 bg-white text-slate-700 hover:border-teal-600 text-xs font-semibold whitespace-nowrap transition"
+                  title="Check in, set On the way, or update your pin"
                 >
-                  Clear
+                  <Radio className="w-3.5 h-3.5 shrink-0" />
+                  Check In
                 </button>
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5">
               {(() => {
                 const totalCities = cities.length;
                 const cachedCount = cities.filter((c) => cachedCityIds.includes(c.id)).length;
