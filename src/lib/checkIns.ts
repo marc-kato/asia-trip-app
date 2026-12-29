@@ -4,9 +4,9 @@ import type { CheckIn, CheckInPhase } from '../data/types';
 export const CHECKIN_HERE_DURATION_MS = 2 * 60 * 60 * 1000;
 
 /** How long a check-in remains visible as muted "Last seen" after "Here" ends. */
-export const CHECKIN_LAST_SEEN_DURATION_MS = 6 * 60 * 60 * 1000;
+export const CHECKIN_LAST_SEEN_DURATION_MS = 1 * 60 * 60 * 1000;
 
-/** Default total visibility window (2h Here + 6h Last seen = 8h). */
+/** Default total visibility window (2h Here + 1h Last seen = 3h). */
 export const CHECKIN_VISIBLE_DURATION_MS = CHECKIN_HERE_DURATION_MS + CHECKIN_LAST_SEEN_DURATION_MS;
 
 export const DEFAULT_ON_THE_WAY_MINUTES = 10;

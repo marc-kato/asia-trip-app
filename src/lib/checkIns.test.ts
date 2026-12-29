@@ -61,12 +61,12 @@ describe('checkIns lifecycle helpers', () => {
     expect(faded.phase).toBe('last_seen');
     expect(faded.isActive).toBe(false);
     expect(faded.isVisible).toBe(true);
-    expect(formatCheckInPinSubtitle(ci, Date.parse('2027-03-02T13:10:00Z'))).toBe(
+    expect(formatCheckInPinSubtitle(ci, Date.parse('2027-03-02T12:55:00Z'))).toBe(
       'Last seen at Glitch Coffee · 3h ago'
     );
 
-    // 8h + 1m after arrival (18:11) -> automatically expires and disappears
-    const expired = getCheckInState(ci, Date.parse('2027-03-02T18:11:00Z'));
+    // 3h + 1m after arrival (13:11) -> automatically expires and disappears (2h Here + 1h Last seen)
+    const expired = getCheckInState(ci, Date.parse('2027-03-02T13:11:00Z'));
     expect(expired.phase).toBe('expired');
     expect(expired.isActive).toBe(false);
     expect(expired.isVisible).toBe(false);
@@ -83,7 +83,7 @@ describe('checkIns lifecycle helpers', () => {
     expect(recent.isVisible).toBe(true);
     expect(recent.isActive).toBe(false);
 
-    const old = getCheckInState(legacyLeft, Date.parse('2027-03-02T19:00:00Z'));
+    const old = getCheckInState(legacyLeft, Date.parse('2027-03-02T13:05:00Z'));
     expect(old.phase).toBe('expired');
     expect(old.isVisible).toBe(false);
   });
@@ -101,7 +101,7 @@ describe('checkIns lifecycle helpers', () => {
 
   it('sorts here first, then on_the_way, then last_seen', () => {
     const now = Date.parse('2027-03-02T12:00:00Z');
-    const lastSeen = makeCheckIn({ traveler_id: 1, updated_at: '2027-03-02T09:00:00Z' });
+    const lastSeen = makeCheckIn({ traveler_id: 1, updated_at: '2027-03-02T09:30:00Z' });
     const onTheWay = makeCheckIn({
       traveler_id: 2,
       updated_at: '2027-03-02T11:55:00Z',
@@ -165,12 +165,12 @@ describe('checkIns lifecycle helpers', () => {
     expect(getCheckInState(fourHourStay, Date.parse('2027-03-02T14:01:00Z')).phase).toBe(
       'last_seen'
     );
-    // Still Last seen 5h after expires_at
-    expect(getCheckInState(fourHourStay, Date.parse('2027-03-02T19:00:00Z')).phase).toBe(
+    // Still Last seen 45m after expires_at
+    expect(getCheckInState(fourHourStay, Date.parse('2027-03-02T14:45:00Z')).phase).toBe(
       'last_seen'
     );
-    // Auto-hides 6h+ after expires_at
-    expect(getCheckInState(fourHourStay, Date.parse('2027-03-02T20:01:00Z')).phase).toBe(
+    // Auto-hides 1h+ after expires_at
+    expect(getCheckInState(fourHourStay, Date.parse('2027-03-02T15:01:00Z')).phase).toBe(
       'expired'
     );
 

@@ -52,7 +52,7 @@ describe('mapPins pure helpers', () => {
         lng: 139.763,
         status: 'here',
         note: null,
-        updated_at: '2027-03-02T08:00:00Z'
+        updated_at: '2027-03-02T09:30:00Z'
       },
       {
         traveler_id: 2,
@@ -62,7 +62,7 @@ describe('mapPins pure helpers', () => {
         lng: 139.76,
         status: 'here',
         note: null,
-        updated_at: '2027-03-02T02:00:00Z'
+        updated_at: '2027-03-02T08:00:00Z'
       },
       {
         traveler_id: 3,

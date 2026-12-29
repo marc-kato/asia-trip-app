@@ -1448,6 +1448,7 @@ export function CityMapView({
                 if (!state.isVisible || state.phase === 'expired') return null;
                 const isOnTheWay = state.phase === 'on_the_way';
                 const isHere = state.phase === 'here';
+                const isMine = ci.traveler_id === currentTravelerId;
                 const pinKey = `checkin-${ci.traveler_id}`;
                 const isSelected = selectedPin?.key === pinKey;
                 const isLocatingThis = locatingForDirections && locatingPinKey === pinKey;
@@ -1486,31 +1487,52 @@ export function CityMapView({
                         {formatCheckInStripText(ci, checkInNowMs)}
                       </span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDirectionsFromCurrentLocation(pinKey)}
-                      aria-label={`Directions from current location to ${t.display_name} at ${ci.place_name}`}
-                      title={`Directions from current location to ${ci.place_name}`}
-                      className={`inline-flex items-center justify-center px-2 py-1 border-l transition ${
-                        isRoutingThis
-                          ? isOnTheWay
-                            ? 'bg-indigo-600 text-white border-indigo-600'
+                    {isMine ? (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const err = await onClearCheckIn();
+                          if (err) window.alert(err);
+                        }}
+                        aria-label="Clear my check-in pin"
+                        title="Clear my check-in pin"
+                        className={`inline-flex items-center justify-center px-2 py-1 border-l transition ${
+                          isOnTheWay
+                            ? 'border-indigo-200 hover:bg-indigo-100 hover:text-red-600'
                             : isHere
-                              ? 'bg-emerald-600 text-white border-emerald-600'
-                              : 'bg-slate-600 text-white border-slate-600'
-                          : isOnTheWay
-                            ? 'border-indigo-200 hover:bg-indigo-100'
-                            : isHere
-                              ? 'border-emerald-200 hover:bg-emerald-100'
-                              : 'border-slate-200 hover:bg-slate-200'
-                      }`}
-                    >
-                      {isLocatingThis ? (
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                      ) : (
-                        <Navigation className="w-3 h-3" />
-                      )}
-                    </button>
+                              ? 'border-emerald-200 hover:bg-emerald-100 hover:text-red-600'
+                              : 'border-slate-200 hover:bg-slate-200 hover:text-red-600'
+                        }`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleDirectionsFromCurrentLocation(pinKey)}
+                        aria-label={`Directions from current location to ${t.display_name} at ${ci.place_name}`}
+                        title={`Directions from current location to ${ci.place_name}`}
+                        className={`inline-flex items-center justify-center px-2 py-1 border-l transition ${
+                          isRoutingThis
+                            ? isOnTheWay
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : isHere
+                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                : 'bg-slate-600 text-white border-slate-600'
+                            : isOnTheWay
+                              ? 'border-indigo-200 hover:bg-indigo-100'
+                              : isHere
+                                ? 'border-emerald-200 hover:bg-emerald-100'
+                                : 'border-slate-200 hover:bg-slate-200'
+                        }`}
+                      >
+                        {isLocatingThis ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Navigation className="w-3 h-3" />
+                        )}
+                      </button>
+                    )}
                   </div>
                 );
               })}
@@ -1738,6 +1760,36 @@ export function CityMapView({
               </div>
             )}
           </div>
+
+          {!navigating && selectedPin.key === `checkin-${currentTravelerId}` && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setCheckInModalOpen(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold transition"
+              >
+                <Radio className="w-3.5 h-3.5 text-teal-700" />
+                Update Check-In
+              </button>
+              <button
+                type="button"
+                disabled={quickCheckInBusy !== null}
+                onClick={async () => {
+                  setQuickCheckInBusy('clear');
+                  try {
+                    const err = await onClearCheckIn();
+                    if (err) window.alert(err);
+                  } finally {
+                    setQuickCheckInBusy(null);
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-red-600 hover:border-red-300 text-xs font-semibold transition disabled:opacity-60"
+              >
+                <X className="w-3.5 h-3.5" />
+                {quickCheckInBusy === 'clear' ? 'Clearing…' : 'Clear My Pin'}
+              </button>
+            </div>
+          )}
 
           {!navigating && selectedPin.kind !== 'checkin' && (() => {
             const isCheckedInAtSelected =
