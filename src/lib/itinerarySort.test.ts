@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Flight, ItineraryItem, TravelDay } from '../data/types';
+import type { Flight, ItineraryItem, TransportBooking, TravelDay } from '../data/types';
 import {
   CUSTOM_SORT_BASE,
   compareDayEntries,
@@ -10,6 +10,7 @@ import {
   tryParseTimeSlot,
   type DayEntry
 } from './itinerarySort';
+import { resolveDayTransitModes } from './transitMode';
 
 function makeItem(overrides: Partial<ItineraryItem> = {}): ItineraryItem {
   return {
@@ -161,5 +162,56 @@ describe('cross-table DayEntry sorting & reordering', () => {
     expect(updates).toHaveLength(1);
     expect(updates[0].kind).toBe('plan');
     expect(updates[0].id).toBe(3);
+  });
+
+  it('interleaves booked transport entries chronologically, reorders them, and resolves calendar transit icons', () => {
+    const train: TransportBooking = {
+      id: 9,
+      kind: 'train',
+      city_id: 3,
+      title: 'Vientiane → Luang Prabang',
+      provider: 'Laos-China Railway',
+      reference_no: 'C82',
+      start_date: '2027-01-14',
+      end_date: null,
+      start_time_label: '12:00 PM',
+      end_time_label: '2:00 PM',
+      origin_label: 'Vientiane Station',
+      destination_label: 'Luang Prabang Station',
+      origin_lat: null,
+      origin_lng: null,
+      seat_or_vehicle: 'Car 4',
+      traveler_ids: [],
+      url: null,
+      notes: null,
+      sort_order: 0
+    };
+    const breakfast = makeItem({ id: 10, item_date: '2027-01-14', time_label: '8:30 AM', title: 'Breakfast' });
+    const dinner = makeItem({ id: 11, item_date: '2027-01-14', time_label: '6:30 PM', title: 'Dinner' });
+
+    const unsorted: DayEntry[] = [
+      { kind: 'plan', id: 11, item: dinner },
+      { kind: 'transport', id: 9, booking: train },
+      { kind: 'plan', id: 10, item: breakfast }
+    ];
+    const entries = unsorted.sort(compareDayEntries);
+
+    expect(entries.map((e) => e.kind)).toEqual(['plan', 'transport', 'plan']);
+    expect(entries[0].id).toBe(10);
+    expect(entries[1].id).toBe(9);
+    expect(entries[2].id).toBe(11);
+
+    const modes = resolveDayTransitModes({
+      inFlightFlights: [],
+      dayEntries: entries,
+      headerTravelDay: null
+    });
+    expect(modes).toEqual(['train']);
+
+    const updates = computeReorderedDayEntryUpdates(entries, 1, 0);
+    expect(updates).toHaveLength(1);
+    expect(updates[0].kind).toBe('transport');
+    expect(updates[0].id).toBe(9);
+    expect(updates[0].sort_order).toBeGreaterThanOrEqual(CUSTOM_SORT_BASE);
   });
 });

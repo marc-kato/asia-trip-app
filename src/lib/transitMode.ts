@@ -1,4 +1,4 @@
-import type { Flight, ItineraryItem, TransitMode, TravelDay } from '../data/types';
+import type { Flight, ItineraryItem, TransitMode, TransportKind, TravelDay } from '../data/types';
 import {
   getDayEntryEffectiveSortSlot,
   getTravelDayEffectiveSortSlot,
@@ -6,6 +6,12 @@ import {
 } from './itinerarySort';
 
 const MAX_CALENDAR_TRANSIT_MODES = 2;
+
+export function transportKindToTransitMode(kind: TransportKind): TransitMode {
+  if (kind === 'boat') return 'boat';
+  if (kind === 'train') return 'train';
+  return 'car';
+}
 
 /**
  * Infers a default transport icon ('plane' | 'car' | 'train' | 'boat') from a plan's
@@ -70,6 +76,8 @@ export function resolveDayTransitModes({
     let mode: TransitMode | null = null;
     if (entry.kind === 'flight') {
       mode = 'plane';
+    } else if (entry.kind === 'transport') {
+      mode = transportKindToTransitMode(entry.booking.kind);
     } else if (entry.kind === 'travel_day') {
       mode = entry.travelDay.icon;
     } else {

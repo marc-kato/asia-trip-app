@@ -4,6 +4,7 @@ import {
   ArrowUp,
   ArrowUpDown,
   Building2,
+  Bus,
   CalendarDays,
   Car,
   ChevronRight,
@@ -14,9 +15,21 @@ import {
   RotateCcw,
   Ship,
   Sparkles,
-  TrainFront
+  TrainFront,
+  Users,
+  X
 } from 'lucide-react';
-import type { City, Flight, ItineraryItem, Stay, TransitMode, TravelDay, Traveler } from '../data/types';
+import type {
+  City,
+  Flight,
+  ItineraryItem,
+  Stay,
+  TransitMode,
+  TransportBooking,
+  TransportKind,
+  TravelDay,
+  Traveler
+} from '../data/types';
 import {
   compareDayEntries,
   compareItineraryItems,
@@ -28,7 +41,13 @@ import {
 } from '../lib/itinerarySort';
 import { getItemLocations } from '../lib/itineraryLocations';
 import { getCategoryIcon, getCategoryLabel } from '../lib/categoryIcon';
-import { resolveDayTransitModes, resolveTransitMode } from '../lib/transitMode';
+import {
+  resolveDayTransitModes,
+  resolveTransitMode,
+  transportKindToTransitMode
+} from '../lib/transitMode';
+import { bookingAppliesToTraveler, TRANSPORT_KIND_META } from '../lib/transportBookings';
+import { matchesTravelerSeat } from '../lib/travelerMatch';
 import { getCityStyle } from '../lib/cityColors';
 
 export interface OpenTravelDayRequest {
@@ -43,6 +62,7 @@ interface TripOverviewViewProps {
   stays: Stay[];
   items: ItineraryItem[];
   flights: Flight[];
+  transportBookings?: TransportBooking[];
   travelDays: TravelDay[];
   travelers: Traveler[];
   currentTravelerId: number;
@@ -52,6 +72,7 @@ interface TripOverviewViewProps {
   onOpenPlan: (item: ItineraryItem) => void;
   onEditPlan: (item: ItineraryItem) => void;
   onOpenFlights: () => void;
+  onOpenTransport?: (booking: TransportBooking) => void;
   onAddTravelDay: (suggestedDate: string) => void;
   onOpenTravelDay: (req: OpenTravelDayRequest) => void;
   onReorderDayEntries: (updates: DayEntrySortUpdate[]) => Promise<void>;
@@ -103,6 +124,13 @@ function getTravelDayIcon(icon: TransitMode | null) {
   return CalendarDays;
 }
 
+function getTransportBookingIcon(kind: TransportKind) {
+  if (kind === 'boat') return Ship;
+  if (kind === 'car_rental') return Car;
+  if (kind === 'train') return TrainFront;
+  return Bus;
+}
+
 function formatDateRangeLabel(startIso: string, endIso: string): string {
   if (!isValidIsoDate(startIso)) return startIso;
   if (!isValidIsoDate(endIso) || startIso === endIso) {
@@ -122,6 +150,7 @@ function formatDateRangeLabel(startIso: string, endIso: string): string {
 
 type ChapterConnector =
   | { kind: 'flight'; icon: TransitMode; label: string; flight: Flight }
+  | { kind: 'transport'; icon: TransitMode; label: string; booking: TransportBooking }
   | { kind: 'travel_day'; icon: TransitMode | null; label: string; dateIso: string; travelDay: TravelDay }
   | { kind: 'plan'; icon: TransitMode | null; label: string; item: ItineraryItem }
   | { kind: 'city_link'; icon: null; label: string };
@@ -131,6 +160,7 @@ export function TripOverviewView({
   stays,
   items,
   flights,
+  transportBookings = [],
   travelDays,
   travelers,
   currentTravelerId,
@@ -140,41 +170,62 @@ export function TripOverviewView({
   onOpenPlan,
   onEditPlan,
   onOpenFlights,
+  onOpenTransport,
   onAddTravelDay,
   onOpenTravelDay,
   onReorderDayEntries
 }: TripOverviewViewProps) {
   const [scopeMode, setScopeMode] = useState<'mine' | 'everyone'>('mine');
+  const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+  const [travelerPickerOpen, setTravelerPickerOpen] = useState(false);
   const [showCalendar, setShowCalendar] = useState(true);
   const [reorderMode, setReorderMode] = useState(false);
 
   const cityById = useMemo(() => new Map(cities.map((c) => [c.id, c])), [cities]);
-  const travelerName = travelers.find((t) => t.id === currentTravelerId)?.display_name ?? 'You';
+  const travelerById = useMemo(() => new Map(travelers.map((t) => [t.id, t])), [travelers]);
+  const currentTraveler = travelerById.get(currentTravelerId) ?? null;
+  const selectedPerson = selectedPersonId !== null ? travelerById.get(selectedPersonId) ?? null : null;
+  const focusTraveler = selectedPerson ?? currentTraveler;
+  const focusTravelerId = focusTraveler?.id ?? currentTravelerId;
+  const isFilteringToSinglePerson = selectedPerson !== null || scopeMode === 'mine';
+  const travelerName = currentTraveler?.display_name ?? 'You';
 
   const scopedCities = useMemo(() => {
-    if (scopeMode === 'everyone') return cities;
+    if (!isFilteringToSinglePerson) return cities;
     return cities.filter(
-      (c) => (c.scope ?? 'all') === 'all' || (c.traveler_ids ?? []).includes(currentTravelerId)
+      (c) => (c.scope ?? 'all') === 'all' || (c.traveler_ids ?? []).includes(focusTravelerId)
     );
-  }, [cities, scopeMode, currentTravelerId]);
+  }, [cities, isFilteringToSinglePerson, focusTravelerId]);
 
-  function matchesCurrentTraveler(item: ItineraryItem): boolean {
+  function matchesFocusTraveler(item: ItineraryItem): boolean {
     if (item.scope === 'all') return true;
-    if (item.traveler_ids.length > 0) return item.traveler_ids.includes(currentTravelerId);
-    return item.created_by === currentTravelerId;
+    if (item.traveler_ids.length > 0) return item.traveler_ids.includes(focusTravelerId);
+    return item.created_by === focusTravelerId;
   }
 
-  function matchesCurrentTravelerDay(day: TravelDay): boolean {
+  function matchesFocusTravelerDay(day: TravelDay): boolean {
     if (day.scope === 'all') return true;
-    if (day.traveler_ids.length > 0) return day.traveler_ids.includes(currentTravelerId);
-    return day.created_by === currentTravelerId;
+    if (day.traveler_ids.length > 0) return day.traveler_ids.includes(focusTravelerId);
+    return day.created_by === focusTravelerId;
   }
+
+  const scopedFlights = useMemo(() => {
+    if (!isFilteringToSinglePerson || !focusTraveler) return flights;
+    return flights.filter(
+      (f) => f.seats.length === 0 || f.seats.some((s) => matchesTravelerSeat(s.name, focusTraveler))
+    );
+  }, [flights, isFilteringToSinglePerson, focusTraveler]);
+
+  const scopedTransportBookings = useMemo(() => {
+    if (!isFilteringToSinglePerson) return transportBookings;
+    return transportBookings.filter((tb) => bookingAppliesToTraveler(tb, focusTravelerId));
+  }, [transportBookings, isFilteringToSinglePerson, focusTravelerId]);
 
   const scopedTravelDays = useMemo(() => {
-    if (scopeMode === 'everyone') return travelDays;
-    return travelDays.filter(matchesCurrentTravelerDay);
+    if (!isFilteringToSinglePerson) return travelDays;
+    return travelDays.filter(matchesFocusTravelerDay);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [travelDays, scopeMode, currentTravelerId]);
+  }, [travelDays, isFilteringToSinglePerson, focusTravelerId]);
 
   const travelDayByIso = useMemo(
     () => new Map(scopedTravelDays.map((td) => [td.day_date, td])),
@@ -188,7 +239,7 @@ export function TripOverviewView({
       if (isValidIsoDate(c.start_date)) allDates.push(c.start_date);
       if (isValidIsoDate(c.end_date)) allDates.push(c.end_date);
     }
-    for (const f of flights) {
+    for (const f of scopedFlights) {
       if (isValidIsoDate(f.flight_date)) {
         allDates.push(f.flight_date);
         const span = getFlightSpanDays(f);
@@ -197,11 +248,15 @@ export function TripOverviewView({
         }
       }
     }
+    for (const tb of scopedTransportBookings) {
+      if (isValidIsoDate(tb.start_date)) allDates.push(tb.start_date);
+      if (isValidIsoDate(tb.end_date)) allDates.push(tb.end_date);
+    }
     for (const td of scopedTravelDays) {
       if (isValidIsoDate(td.day_date)) allDates.push(td.day_date);
     }
     for (const it of items) {
-      if (isValidIsoDate(it.item_date) && (scopeMode === 'everyone' || matchesCurrentTraveler(it))) {
+      if (isValidIsoDate(it.item_date) && (!isFilteringToSinglePerson || matchesFocusTraveler(it))) {
         allDates.push(it.item_date);
       }
     }
@@ -220,7 +275,7 @@ export function TripOverviewView({
     }
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scopedCities, scopedTravelDays, flights, items, scopeMode, currentTravelerId]);
+  }, [scopedCities, scopedTravelDays, scopedFlights, scopedTransportBookings, items, isFilteringToSinglePerson, focusTravelerId]);
 
   // Build per-day summary records
   const daySummaries = useMemo(() => {
@@ -233,8 +288,9 @@ export function TripOverviewView({
         null;
 
       const travelDay = travelDayByIso.get(iso) ?? null;
-      const dayFlights = flights.filter((f) => f.flight_date === iso);
-      const inFlightFlights = flights.filter((f) => {
+      const dayFlights = scopedFlights.filter((f) => f.flight_date === iso);
+      const dayTransports = scopedTransportBookings.filter((tb) => tb.start_date === iso);
+      const inFlightFlights = scopedFlights.filter((f) => {
         const span = getFlightSpanDays(f);
         if (span < 2) return false;
         const arrivalIso = addDaysIso(f.flight_date, span);
@@ -243,17 +299,18 @@ export function TripOverviewView({
 
       // Night's hotel: check_in <= iso < check_out
       const nightStays = stays.filter((s) => iso >= s.check_in && iso < s.check_out);
-      const myStays = nightStays.filter((s) => s.traveler_ids.includes(currentTravelerId));
-      const shownStays = scopeMode === 'mine' && myStays.length > 0 ? myStays : nightStays;
+      const focusStays = nightStays.filter((s) => s.traveler_ids.includes(focusTravelerId));
+      const shownStays = isFilteringToSinglePerson && focusStays.length > 0 ? focusStays : nightStays;
 
       const dayPlans = items
         .filter((it) => it.item_date === iso)
-        .filter((it) => (scopeMode === 'everyone' ? true : matchesCurrentTraveler(it)))
+        .filter((it) => (!isFilteringToSinglePerson ? true : matchesFocusTraveler(it)))
         .sort(compareItineraryItems);
 
       const targetCityId =
         city?.id ??
         dayPlans.find((p) => p.city_id !== null)?.city_id ??
+        dayTransports.find((tb) => tb.city_id !== null)?.city_id ??
         shownStays[0]?.city_id ??
         null;
       const isNonCityDay = targetCityId === null;
@@ -262,6 +319,9 @@ export function TripOverviewView({
       const dayEntries: DayEntry[] = [];
       for (const f of dayFlights) {
         dayEntries.push({ kind: 'flight', id: f.id, flight: f });
+      }
+      for (const tb of dayTransports) {
+        dayEntries.push({ kind: 'transport', id: tb.id, booking: tb });
       }
       if (!isNonCityDay && travelDay) {
         dayEntries.push({ kind: 'travel_day', id: travelDay.id, travelDay });
@@ -316,6 +376,7 @@ export function TripOverviewView({
         travelDay,
         dayCities: orderedCities,
         dayFlights,
+        dayTransports,
         inFlightFlights,
         dayEntries,
         transitModes,
@@ -324,7 +385,7 @@ export function TripOverviewView({
       };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tripDates, scopedCities, travelDayByIso, flights, stays, items, scopeMode, currentTravelerId]);
+  }, [tripDates, scopedCities, travelDayByIso, scopedFlights, scopedTransportBookings, stays, items, isFilteringToSinglePerson, focusTravelerId]);
 
   const summaryByIso = useMemo(
     () => new Map(daySummaries.map((d) => [d.iso, d])),
@@ -347,19 +408,19 @@ export function TripOverviewView({
     () =>
       items
         .filter((it) => it.item_date === null)
-        .filter((it) => (scopeMode === 'everyone' ? true : matchesCurrentTraveler(it))).length,
+        .filter((it) => (!isFilteringToSinglePerson ? true : matchesFocusTraveler(it))).length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [items, scopeMode, currentTravelerId]
+    [items, isFilteringToSinglePerson, focusTravelerId]
   );
 
   const unscheduledTravelPlans = useMemo(
     () =>
       items
         .filter((it) => it.item_date === null && it.city_id === null)
-        .filter((it) => (scopeMode === 'everyone' ? true : matchesCurrentTraveler(it)))
+        .filter((it) => (!isFilteringToSinglePerson ? true : matchesFocusTraveler(it)))
         .sort(compareItineraryItems),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [items, scopeMode, currentTravelerId]
+    [items, isFilteringToSinglePerson, focusTravelerId]
   );
 
   const chapters = useMemo(() => {
@@ -483,6 +544,14 @@ export function TripOverviewView({
             label: `${f.route}${f.flight_no ? ` · ${f.flight_no}` : ''}${departTime ? ` · ${departTime}` : ''}`,
             flight: f
           };
+        } else if (firstDay.dayTransports.length > 0) {
+          const tb = firstDay.dayTransports[0];
+          connector = {
+            kind: 'transport',
+            icon: transportKindToTransitMode(tb.kind),
+            label: `${tb.title}${tb.start_time_label ? ` · ${tb.start_time_label}` : ''}`,
+            booking: tb
+          };
         } else {
           const transitEntry = firstDay.dayEntries.find(
             (e) =>
@@ -530,6 +599,8 @@ export function TripOverviewView({
     });
   }, [daySummaries, cityById]);
 
+  const hasTodayInTrip = tripDates.includes(todayIso);
+
   function scrollToDay(iso: string) {
     const el = document.getElementById(`overview-day-${iso}`);
     if (el) {
@@ -546,10 +617,25 @@ export function TripOverviewView({
             <h2 className="text-sm font-bold text-slate-900">Whole Trip at a Glance</h2>
             <p className="text-xs text-slate-500">
               {tripDates.length} days · {scopedCities.length} cities
-              {flights.length > 0 ? ` · ${flights.length} ${flights.length === 1 ? 'flight' : 'flights'}` : ''}
+              {scopedFlights.length > 0
+                ? ` · ${scopedFlights.length} ${scopedFlights.length === 1 ? 'flight' : 'flights'}`
+                : ''}
+              {scopedTransportBookings.length > 0
+                ? ` · ${scopedTransportBookings.length} transit`
+                : ''}
             </p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            {hasTodayInTrip && (
+              <button
+                type="button"
+                onClick={() => scrollToDay(todayIso)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 transition"
+                title="Jump to today's schedule"
+              >
+                Today
+              </button>
+            )}
             {canEdit && (
               <>
                 <button
@@ -560,7 +646,7 @@ export function TripOverviewView({
                       ? 'bg-slate-900 text-white border-slate-900'
                       : 'bg-white text-slate-700 border-slate-200 hover:border-teal-600'
                   }`}
-                  title="Reorder flights, travel highlights, and plans within a day"
+                  title="Reorder flights, booked transit, travel highlights, and plans within a day"
                 >
                   <ArrowUpDown className="w-3.5 h-3.5" />
                   {reorderMode ? 'Done' : 'Reorder'}
@@ -589,33 +675,106 @@ export function TripOverviewView({
           </div>
         </div>
 
-        {/* My Trip vs Everyone Toggle */}
-        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
-          <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 text-xs font-medium">
-            <button
-              type="button"
-              onClick={() => setScopeMode('mine')}
-              className={`px-3 py-1 rounded-lg transition ${
-                scopeMode === 'mine' ? 'bg-white text-teal-800 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              My Trip ({travelerName})
-            </button>
-            <button
-              type="button"
-              onClick={() => setScopeMode('everyone')}
-              className={`px-3 py-1 rounded-lg transition ${
-                scopeMode === 'everyone' ? 'bg-white text-teal-800 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              Everyone
-            </button>
+        {/* Standardized Scope Toggle: Me | Everyone + Traveler Picker */}
+        <div className="space-y-2 pt-2 border-t border-slate-200/70">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => {
+                  setScopeMode('mine');
+                  setSelectedPersonId(null);
+                }}
+                className={`px-3 py-1 rounded-lg transition ${
+                  scopeMode === 'mine' && selectedPerson === null
+                    ? 'bg-white text-teal-800 shadow-2xs'
+                    : 'text-slate-600'
+                }`}
+              >
+                Me ({travelerName})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setScopeMode('everyone');
+                  setSelectedPersonId(null);
+                }}
+                className={`px-3 py-1 rounded-lg transition ${
+                  scopeMode === 'everyone' && selectedPerson === null
+                    ? 'bg-white text-teal-800 shadow-2xs'
+                    : 'text-slate-600'
+                }`}
+              >
+                Everyone
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {unscheduledCount > 0 && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700">
+                  <Sparkles className="w-3 h-3" />
+                  {unscheduledCount} Anytime
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => setTravelerPickerOpen((v) => !v)}
+                aria-expanded={travelerPickerOpen}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs font-semibold transition max-w-[140px] ${
+                  selectedPerson !== null
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : travelerPickerOpen
+                      ? 'bg-teal-50 text-teal-800 border-teal-200'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {selectedPerson ? selectedPerson.display_name : 'Traveler'}
+                </span>
+              </button>
+              {selectedPerson !== null && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedPersonId(null)}
+                  aria-label="Clear traveler filter"
+                  className="p-1 rounded-xl border border-slate-200 bg-white text-slate-500 hover:text-slate-800 transition shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           </div>
-          {unscheduledCount > 0 && (
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700">
-              <Sparkles className="w-3 h-3" />
-              {unscheduledCount} Anytime
-            </span>
+
+          {travelerPickerOpen && (
+            <div className="pt-2 border-t border-slate-100 flex flex-wrap gap-1.5">
+              {travelers.map((t) => {
+                const active = selectedPersonId === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() =>
+                      setSelectedPersonId((prev) => (prev === t.id ? null : t.id))
+                    }
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition whitespace-nowrap ${
+                      active
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: active ? '#ffffff' : t.color }}
+                    />
+                    <span>
+                      {t.display_name}
+                      {t.id === currentTravelerId ? ' (You)' : ''}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           )}
         </div>
       </div>
@@ -748,6 +907,20 @@ export function TripOverviewView({
                           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition max-w-[85%] ${pillClass}`}
                         >
                           {content}
+                        </button>
+                      );
+                    }
+                    if (connector.kind === 'transport') {
+                      const TransportIcon = getTransportBookingIcon(connector.booking.kind);
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => onOpenTransport?.(connector.booking)}
+                          title="View or edit transit booking in Travel"
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition max-w-[85%] ${pillClass}`}
+                        >
+                          <TransportIcon className="w-3 h-3 shrink-0" />
+                          <span className="truncate">{connector.label}</span>
                         </button>
                       );
                     }
@@ -1076,6 +1249,12 @@ export function TripOverviewView({
                                       label = `${f.route}${f.flight_no ? ` (${f.flight_no})` : ''}`;
                                       timeHint = extractShortTimeLabel(f.depart_label);
                                       badge = <Plane className="w-3 h-3 shrink-0 text-teal-700" />;
+                                    } else if (entry.kind === 'transport') {
+                                      const tb = entry.booking;
+                                      const TransportIcon = getTransportBookingIcon(tb.kind);
+                                      label = tb.title;
+                                      timeHint = tb.start_time_label ?? null;
+                                      badge = <TransportIcon className="w-3 h-3 shrink-0 text-teal-700" />;
                                     } else if (entry.kind === 'travel_day') {
                                       const td = entry.travelDay;
                                       const Icon = getTravelDayIcon(td.icon);
@@ -1110,7 +1289,9 @@ export function TripOverviewView({
                                     }
 
                                     const rowTone =
-                                      entry.kind === 'flight' || entry.kind === 'travel_day'
+                                      entry.kind === 'flight' ||
+                                      entry.kind === 'transport' ||
+                                      entry.kind === 'travel_day'
                                         ? 'bg-teal-50/70 border-teal-200/80 text-teal-900'
                                         : 'bg-slate-50 border-slate-200 text-slate-800';
 
@@ -1184,6 +1365,35 @@ export function TripOverviewView({
                                           {departTime && (
                                             <span className="text-[11px] font-medium opacity-80 shrink-0">
                                               {departTime}
+                                            </span>
+                                          )}
+                                        </button>
+                                      );
+                                    }
+
+                                    if (entry.kind === 'transport') {
+                                      const tb = entry.booking;
+                                      const TransportIcon = getTransportBookingIcon(tb.kind);
+                                      const meta = TRANSPORT_KIND_META[tb.kind];
+                                      const subMeta = [tb.provider, tb.reference_no].filter(Boolean).join(' · ');
+                                      return (
+                                        <button
+                                          key={`transport-${tb.id}`}
+                                          type="button"
+                                          onClick={() => onOpenTransport?.(tb)}
+                                          title={`View or edit ${meta.label.toLowerCase()} in Travel`}
+                                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition text-left hover:opacity-90 ${meta.badgeClass}`}
+                                        >
+                                          <span className="inline-flex items-center gap-1.5 min-w-0">
+                                            <TransportIcon className={`w-3 h-3 shrink-0 ${meta.iconClass}`} />
+                                            <span className="truncate">
+                                              {tb.title}
+                                              {subMeta ? ` · ${subMeta}` : ''}
+                                            </span>
+                                          </span>
+                                          {tb.start_time_label && (
+                                            <span className="text-[11px] font-medium opacity-80 shrink-0">
+                                              {tb.start_time_label}
                                             </span>
                                           )}
                                         </button>

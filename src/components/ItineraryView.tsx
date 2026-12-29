@@ -6,7 +6,11 @@ import {
   ArrowUp,
   ArrowUpDown,
   Banknote,
+  Building2,
+  Bus,
   Calendar,
+  Car,
+  Check,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -14,8 +18,11 @@ import {
   Lightbulb,
   MapPin,
   Pencil,
+  Plane,
   Plus,
+  Radio,
   RotateCcw,
+  Ship,
   Sparkles,
   ThumbsUp,
   TrainFront,
@@ -24,16 +31,29 @@ import {
   Users,
   X
 } from 'lucide-react';
-import type { City, ItemStatus, ItineraryItem, Traveler } from '../data/types';
+import type {
+  CheckIn,
+  City,
+  Flight,
+  ItemStatus,
+  ItineraryItem,
+  Stay,
+  TransportBooking,
+  Traveler
+} from '../data/types';
 import {
   compareItineraryItems,
   computeReorderedDayUpdates,
+  extractShortTimeLabel,
   getEffectiveSortSlot,
   isCustomSorted
 } from '../lib/itinerarySort';
 import { getCategoryIcon } from '../lib/categoryIcon';
 import { getItemLocations } from '../lib/itineraryLocations';
+import { filterRecentCityCheckIns } from '../lib/mapPins';
 import { usePlaceDetails } from '../lib/placeDetails';
+import { bookingAppliesToTraveler, TRANSPORT_KIND_META } from '../lib/transportBookings';
+import { matchesTravelerSeat } from '../lib/travelerMatch';
 import { safeHttpUrl } from '../lib/url';
 import { PlaceInsightsBar } from './PlaceInsightsBar';
 import { TaxiCardModal, type TaxiCardTarget } from './TaxiCardModal';
@@ -42,12 +62,17 @@ interface ItineraryViewProps {
   city: City;
   cities: City[];
   items: ItineraryItem[];
+  stays?: Stay[];
+  flights?: Flight[];
+  transportBookings?: TransportBooking[];
+  checkIns?: CheckIn[];
   travelers: Traveler[];
   currentTravelerId: number;
   todayIso: string;
   todayCityName: string | null;
   canEditCity: boolean;
   focusedPlanRequest?: { itemId: number; nonce: number } | null;
+  jumpToTodayNonce?: number;
   onFocusedPlanHandled?: () => void;
   onJumpToToday: () => void;
   onSwitchCity: (cityId: number) => void;
@@ -57,6 +82,15 @@ interface ItineraryViewProps {
   onDeleteClick: (item: ItineraryItem) => void;
   onToggleRsvp: (item: ItineraryItem) => void;
   onOpenOnMap: (item: ItineraryItem, locationIndex?: number) => void;
+  onOpenFlights?: () => void;
+  onOpenTransport?: (booking: TransportBooking) => void;
+  onOpenMapCheckIns?: () => void;
+  onQuickCheckIn?: (input: {
+    city_id: number;
+    place_name: string;
+    lat: number;
+    lng: number;
+  }) => Promise<void>;
   onMoveLocation: (item: ItineraryItem, locationIndex: number) => void;
   onReorderItems: (updates: Array<{ id: number; sort_order: number }>) => Promise<void>;
 }
@@ -83,12 +117,17 @@ export function ItineraryView({
   city,
   cities,
   items,
+  stays = [],
+  flights = [],
+  transportBookings = [],
+  checkIns = [],
   travelers,
   currentTravelerId,
   todayIso,
   todayCityName,
   canEditCity,
   focusedPlanRequest = null,
+  jumpToTodayNonce = 0,
   onFocusedPlanHandled,
   onJumpToToday,
   onSwitchCity,
@@ -98,9 +137,14 @@ export function ItineraryView({
   onDeleteClick,
   onToggleRsvp,
   onOpenOnMap,
+  onOpenFlights,
+  onOpenTransport,
+  onOpenMapCheckIns,
+  onQuickCheckIn,
   onMoveLocation,
   onReorderItems
 }: ItineraryViewProps) {
+  const [scopeMode, setScopeMode] = useState<'mine' | 'everyone'>('mine');
   const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
   const [includeGroupForPerson, setIncludeGroupForPerson] = useState<boolean>(true);
   const [statusFilter, setStatusFilter] = useState<'all' | 'anytime' | ItemStatus>('all');
@@ -108,10 +152,13 @@ export function ItineraryView({
   const [reorderMode, setReorderMode] = useState(false);
   const [expandedTipsCityId, setExpandedTipsCityId] = useState<number | null>(null);
   const [expandedLocationsIds, setExpandedLocationsIds] = useState<number[]>([]);
+  const [todayStripExpanded, setTodayStripExpanded] = useState(true);
+  const [checkingInSpotKey, setCheckingInSpotKey] = useState<string | null>(null);
   const [taxiTarget, setTaxiTarget] = useState<TaxiCardTarget | null>(null);
   const [pendingScrollPlanId, setPendingScrollPlanId] = useState<number | null>(null);
   const [highlightedPlanId, setHighlightedPlanId] = useState<number | null>(null);
   const lastHandledNonceRef = useRef<number | null>(null);
+  const lastHandledTodayNonceRef = useRef<number>(jumpToTodayNonce);
 
   function toggleLocationsExpanded(itemId: number) {
     setExpandedLocationsIds((prev) =>
@@ -143,6 +190,10 @@ export function ItineraryView({
         return includeGroupForPerson;
       }
       return matchesTraveler(item, selectedPerson.id);
+    }
+
+    if (scopeMode === 'everyone') {
+      return true;
     }
 
     // 'Me': All group plans + plans assigned to current traveler
@@ -205,6 +256,23 @@ export function ItineraryView({
     return () => window.clearTimeout(timer);
   }, [highlightedPlanId]);
 
+  function scrollToTodaySection() {
+    const el = document.getElementById(`itinerary-day-${todayIso}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
+  useEffect(() => {
+    if (jumpToTodayNonce === lastHandledTodayNonceRef.current) return;
+    lastHandledTodayNonceRef.current = jumpToTodayNonce;
+    const id = window.requestAnimationFrame(() => {
+      scrollToTodaySection();
+    });
+    return () => window.cancelAnimationFrame(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jumpToTodayNonce, city.id]);
+
   const visiblePlaceIds = useMemo(() => {
     const ids: string[] = [];
     for (const item of filtered) {
@@ -216,6 +284,43 @@ export function ItineraryView({
   }, [filtered]);
 
   const placeDetailsById = usePlaceDetails(visiblePlaceIds);
+
+  // Today on-the-ground essentials for this city
+  const isTodayInThisCity = todayIso >= city.start_date && todayIso <= city.end_date;
+  const myCurrentCheckIn = useMemo(
+    () => checkIns.find((c) => c.traveler_id === currentTravelerId) ?? null,
+    [checkIns, currentTravelerId]
+  );
+  const activeCityHereCheckIns = useMemo(
+    () => filterRecentCityCheckIns(checkIns, city.id).filter((c) => c.status === 'here'),
+    [checkIns, city.id]
+  );
+  const tonightStay = useMemo(() => {
+    if (!isTodayInThisCity) return null;
+    const nightStays = stays.filter(
+      (s) => s.city_id === city.id && todayIso >= s.check_in && todayIso < s.check_out
+    );
+    const mine = nightStays.find((s) => s.traveler_ids.includes(currentTravelerId));
+    return mine ?? nightStays[0] ?? null;
+  }, [isTodayInThisCity, stays, city.id, todayIso, currentTravelerId]);
+
+  const todayFlights = useMemo(() => {
+    if (!isTodayInThisCity) return [];
+    return flights.filter(
+      (f) =>
+        f.flight_date === todayIso &&
+        (f.seats.length === 0 ||
+          !currentTraveler ||
+          f.seats.some((s) => matchesTravelerSeat(s.name, currentTraveler)))
+    );
+  }, [isTodayInThisCity, flights, todayIso, currentTraveler]);
+
+  const todayTransports = useMemo(() => {
+    if (!isTodayInThisCity) return [];
+    return transportBookings.filter(
+      (tb) => tb.start_date === todayIso && bookingAppliesToTraveler(tb, currentTravelerId)
+    );
+  }, [isTodayInThisCity, transportBookings, todayIso, currentTravelerId]);
 
   // Cross-city plans on the same date (for transition days like Breakfast in Macau + Dinner in HK)
   const crossCityByDate = new Map<string, ItineraryItem[]>();
@@ -238,6 +343,16 @@ export function ItineraryView({
     list.push(item);
     grouped.set(key, list);
   }
+  const hasTodaySection = grouped.has(todayIso);
+  const showTodayEssentials =
+    isTodayInThisCity &&
+    Boolean(
+      tonightStay ||
+        todayFlights.length > 0 ||
+        todayTransports.length > 0 ||
+        activeCityHereCheckIns.length > 0 ||
+        hasTodaySection
+    );
 
   return (
     <div className="space-y-3 pb-24 min-w-0 max-w-full">
@@ -376,26 +491,187 @@ export function ItineraryView({
         );
       })()}
 
+      {/* Collapsible Today at a Glance Strip (shown when today falls in this city) */}
+      {showTodayEssentials && (
+        <div className="bg-teal-50/70 border border-teal-200 rounded-2xl p-3 space-y-2 shadow-2xs">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setTodayStripExpanded((v) => !v)}
+              aria-expanded={todayStripExpanded}
+              className="flex items-center gap-1.5 min-w-0 text-left text-xs font-bold text-teal-900"
+            >
+              <span className="px-1.5 py-0.5 rounded-full bg-teal-700 text-white text-[10px] font-bold tracking-wide shrink-0">
+                TODAY
+              </span>
+              <span className="truncate">{formatDateHeading(todayIso)}</span>
+              {todayStripExpanded ? (
+                <ChevronUp className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+              )}
+            </button>
+            {hasTodaySection && (
+              <button
+                type="button"
+                onClick={scrollToTodaySection}
+                className="px-2.5 py-1 rounded-lg bg-white border border-teal-200 hover:border-teal-600 text-[11px] font-semibold text-teal-800 shrink-0 transition"
+              >
+                Jump to Today ↓
+              </button>
+            )}
+          </div>
+
+          {todayStripExpanded && (
+            <div className="space-y-1.5 pt-1 border-t border-teal-200/70 text-xs">
+              {tonightStay && (
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-white border border-teal-200/70 px-2.5 py-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Building2 className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                    <span className="text-[11px] font-semibold text-slate-800 truncate">
+                      Stay: {tonightStay.name}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTaxiTarget({
+                        name: tonightStay.name,
+                        address: tonightStay.address,
+                        googlePlaceId: null,
+                        lat: tonightStay.lat,
+                        lng: tonightStay.lng,
+                        phone: null,
+                        city
+                      })
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 hover:bg-amber-100 text-[11px] font-semibold text-amber-900 shrink-0 transition"
+                  >
+                    <Car className="w-3 h-3 text-amber-700" />
+                    Taxi
+                  </button>
+                </div>
+              )}
+
+              {todayFlights.map((f) => {
+                const depTime = extractShortTimeLabel(f.depart_label);
+                return (
+                  <button
+                    key={`today-flight-${f.id}`}
+                    type="button"
+                    onClick={() => onOpenFlights?.()}
+                    className="w-full flex items-center justify-between gap-2 rounded-xl bg-white border border-teal-200/70 hover:border-teal-500 px-2.5 py-1.5 text-left transition"
+                  >
+                    <span className="inline-flex items-center gap-1.5 min-w-0 text-[11px] font-semibold text-teal-900">
+                      <Plane className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                      <span className="truncate">
+                        {f.route}
+                        {f.flight_no ? ` · ${f.flight_no}` : ''}
+                      </span>
+                    </span>
+                    {depTime && (
+                      <span className="text-[11px] font-medium text-teal-700 shrink-0">{depTime}</span>
+                    )}
+                  </button>
+                );
+              })}
+
+              {todayTransports.map((tb) => {
+                const meta = TRANSPORT_KIND_META[tb.kind];
+                const TransportIcon =
+                  tb.kind === 'boat'
+                    ? Ship
+                    : tb.kind === 'car_rental'
+                      ? Car
+                      : tb.kind === 'train'
+                        ? TrainFront
+                        : Bus;
+                return (
+                  <button
+                    key={`today-transport-${tb.id}`}
+                    type="button"
+                    onClick={() => onOpenTransport?.(tb)}
+                    className="w-full flex items-center justify-between gap-2 rounded-xl bg-white border border-teal-200/70 hover:border-teal-500 px-2.5 py-1.5 text-left transition"
+                  >
+                    <span className="inline-flex items-center gap-1.5 min-w-0 text-[11px] font-semibold text-slate-800">
+                      <TransportIcon className={`w-3.5 h-3.5 shrink-0 ${meta.iconClass}`} />
+                      <span className="truncate">{tb.title}</span>
+                    </span>
+                    {tb.start_time_label && (
+                      <span className="text-[11px] font-medium text-slate-500 shrink-0">
+                        {tb.start_time_label}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+
+              {activeCityHereCheckIns.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onOpenMapCheckIns?.()}
+                  className="w-full flex items-center justify-between gap-2 rounded-xl bg-emerald-50 border border-emerald-200 hover:bg-emerald-100/70 px-2.5 py-1.5 text-left transition"
+                >
+                  <span className="inline-flex items-center gap-1.5 min-w-0 text-[11px] font-semibold text-emerald-900">
+                    <Radio className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                    <span className="truncate">
+                      {activeCityHereCheckIns
+                        .slice(0, 2)
+                        .map((ci) => {
+                          const name = travelerById.get(ci.traveler_id)?.display_name ?? 'Traveler';
+                          return `${name} @ ${ci.place_name}`;
+                        })
+                        .join(' · ')}
+                      {activeCityHereCheckIns.length > 2
+                        ? ` +${activeCityHereCheckIns.length - 2} more`
+                        : ''}
+                    </span>
+                  </span>
+                  <span className="text-[11px] font-semibold text-emerald-700 shrink-0">Map →</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {reorderMode && canEditCity && (
         <div className="bg-teal-50 border border-teal-200 rounded-xl px-3 py-2 text-xs text-teal-800 flex items-center justify-between gap-2">
           <span>Tap <strong>↑</strong> or <strong>↓</strong> on any card to adjust its spot in the day. Saves for everyone.</span>
         </div>
       )}
 
-      {/* Me Pill + Traveler Picker Button */}
+      {/* Standardized Scope Toggle: Me | Everyone + Traveler Picker Button */}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 text-xs font-medium">
+          <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 text-xs font-semibold">
             <button
               type="button"
-              onClick={() => setSelectedPersonId(null)}
+              onClick={() => {
+                setScopeMode('mine');
+                setSelectedPersonId(null);
+              }}
               className={`px-3 py-1.5 rounded-lg transition ${
-                selectedPerson === null
+                scopeMode === 'mine' && selectedPerson === null
                   ? 'bg-white text-teal-800 shadow-xs'
                   : 'text-slate-600'
               }`}
             >
               Me{currentTraveler ? ` (${currentTraveler.display_name})` : ''}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setScopeMode('everyone');
+                setSelectedPersonId(null);
+              }}
+              className={`px-3 py-1.5 rounded-lg transition ${
+                scopeMode === 'everyone' && selectedPerson === null
+                  ? 'bg-white text-teal-800 shadow-xs'
+                  : 'text-slate-600'
+              }`}
+            >
+              Everyone
             </button>
           </div>
 
@@ -555,7 +831,11 @@ export function ItineraryView({
           }
 
           return (
-          <section key={dateKey} className="space-y-2">
+          <section
+            key={dateKey}
+            id={isUnscheduledSection ? undefined : `itinerary-day-${dateKey}`}
+            className="space-y-2 scroll-mt-32"
+          >
             <div className="pt-1 flex items-center justify-between gap-2">
               <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-2">
                 {isUnscheduledSection ? (
@@ -758,9 +1038,18 @@ export function ItineraryView({
                           const spotDetails = spot.google_place_id
                             ? (placeDetailsById[spot.google_place_id] ?? null)
                             : null;
+                          const spotLabel = (spot.name || item.title).trim();
+                          const spotKey = `${item.id}-loc-${spotIdx}`;
+                          const isCheckedInHere = Boolean(
+                            myCurrentCheckIn &&
+                              myCurrentCheckIn.status === 'here' &&
+                              myCurrentCheckIn.city_id === city.id &&
+                              myCurrentCheckIn.place_name.trim().toLowerCase() === spotLabel.toLowerCase()
+                          );
+                          const isCheckingIn = checkingInSpotKey === spotKey;
                           return (
                             <div
-                              key={`${item.id}-loc-${spotIdx}`}
+                              key={spotKey}
                               className="rounded-xl bg-slate-50 border border-slate-200/80 px-2.5 py-2"
                             >
                               <div className="flex items-center justify-between gap-2">
@@ -821,6 +1110,64 @@ export function ItineraryView({
                                   </span>
                                 </div>
                               )}
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setTaxiTarget({
+                                      name: spotDetails?.displayName || spotLabel,
+                                      address: spotDetails?.formattedAddress || spot.name || null,
+                                      googlePlaceId:
+                                        spot.google_place_id ?? spotDetails?.googlePlaceId ?? null,
+                                      lat: spot.lat,
+                                      lng: spot.lng,
+                                      phone: spotDetails?.internationalPhoneNumber ?? null,
+                                      city
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200/80 text-[11px] font-semibold text-amber-900 transition"
+                                  title={`Show ${spotLabel} to taxi driver (works offline)`}
+                                >
+                                  <Car className="w-3 h-3 text-amber-700 shrink-0" />
+                                  Taxi Card
+                                </button>
+                                {onQuickCheckIn && (
+                                  <button
+                                    type="button"
+                                    disabled={isCheckingIn}
+                                    onClick={async () => {
+                                      setCheckingInSpotKey(spotKey);
+                                      try {
+                                        await onQuickCheckIn({
+                                          city_id: city.id,
+                                          place_name: spotLabel,
+                                          lat: spot.lat ?? city.center_lat,
+                                          lng: spot.lng ?? city.center_lng
+                                        });
+                                      } finally {
+                                        setCheckingInSpotKey((prev) => (prev === spotKey ? null : prev));
+                                      }
+                                    }}
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold transition disabled:opacity-60 ${
+                                      isCheckedInHere
+                                        ? 'bg-emerald-600 text-white border-emerald-600'
+                                        : 'bg-white hover:bg-emerald-50 text-slate-600 hover:text-emerald-800 border-slate-200 hover:border-emerald-300'
+                                    }`}
+                                    title={
+                                      isCheckedInHere
+                                        ? `Checked in at ${spotLabel}`
+                                        : `Check in at ${spotLabel} so the group knows you're here`
+                                    }
+                                  >
+                                    {isCheckedInHere ? (
+                                      <Check className="w-3 h-3 shrink-0" />
+                                    ) : (
+                                      <Radio className="w-3 h-3 text-emerald-600 shrink-0" />
+                                    )}
+                                    {isCheckingIn ? 'Checking in…' : isCheckedInHere ? 'Here' : 'Check In'}
+                                  </button>
+                                )}
+                              </div>
                               <PlaceInsightsBar
                                 location={spot}
                                 fallbackTitle={spot.name || item.title}
@@ -831,7 +1178,6 @@ export function ItineraryView({
                                 city={city}
                                 compact={hasMultipleSpots}
                                 embedded
-                                onShowTaxi={setTaxiTarget}
                               />
                             </div>
                           );

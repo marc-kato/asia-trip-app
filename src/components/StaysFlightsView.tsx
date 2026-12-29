@@ -752,7 +752,9 @@ export function StaysFlightsView({
   // Flights filtered & partitioned for display
   const filteredFlights = useMemo(() => {
     if (!isFilteringToSinglePerson || !focusTraveler) return sortedFlights;
-    return sortedFlights.filter((f) => f.seats.some((s) => matchesTravelerSeat(s.name, focusTraveler)));
+    return sortedFlights.filter(
+      (f) => f.seats.length === 0 || f.seats.some((s) => matchesTravelerSeat(s.name, focusTraveler))
+    );
   }, [sortedFlights, isFilteringToSinglePerson, focusTraveler]);
 
   const { cityLinkedFlights, otherFlights } = useMemo(() => {

@@ -1,4 +1,4 @@
-import type { Flight, ItineraryItem, TravelDay } from '../data/types';
+import type { Flight, ItineraryItem, TransportBooking, TravelDay } from '../data/types';
 
 /**
  * Any sort_order >= CUSTOM_SORT_BASE represents an explicit user-positioned slot
@@ -8,9 +8,11 @@ import type { Flight, ItineraryItem, TravelDay } from '../data/types';
  */
 export const CUSTOM_SORT_BASE = 100000;
 export const UNTIMED_FLIGHT_SLOT = 7500; // 12:30 PM fallback when a flight depart_label has no parseable time
+export const UNTIMED_TRANSPORT_SLOT = 7500; // 12:30 PM fallback when a transport booking start_time_label has no parseable time
 
 export type DayEntry =
   | { kind: 'flight'; id: number; flight: Flight }
+  | { kind: 'transport'; id: number; booking: TransportBooking }
   | { kind: 'travel_day'; id: number; travelDay: TravelDay }
   | { kind: 'plan'; id: number; item: ItineraryItem };
 
@@ -159,14 +161,24 @@ export function isTravelDayCustomSorted(day: TravelDay): boolean {
   return (day.sort_order ?? 0) >= CUSTOM_SORT_BASE;
 }
 
+export function getTransportEffectiveSortSlot(booking: TransportBooking): number {
+  const sortOrder = booking.sort_order ?? 0;
+  if (sortOrder >= CUSTOM_SORT_BASE) {
+    return sortOrder - CUSTOM_SORT_BASE;
+  }
+  return tryParseTimeSlot(booking.start_time_label) ?? UNTIMED_TRANSPORT_SLOT;
+}
+
 export function getDayEntryEffectiveSortSlot(entry: DayEntry): number {
   if (entry.kind === 'flight') return getFlightEffectiveSortSlot(entry.flight);
+  if (entry.kind === 'transport') return getTransportEffectiveSortSlot(entry.booking);
   if (entry.kind === 'travel_day') return getTravelDayEffectiveSortSlot(entry.travelDay);
   return getEffectiveSortSlot(entry.item);
 }
 
 export function getDayEntrySortOrder(entry: DayEntry): number {
   if (entry.kind === 'flight') return entry.flight.sort_order ?? 0;
+  if (entry.kind === 'transport') return entry.booking.sort_order ?? 0;
   if (entry.kind === 'travel_day') return entry.travelDay.sort_order ?? 0;
   return entry.item.sort_order ?? 0;
 }
@@ -177,8 +189,9 @@ export function isDayEntryCustomSorted(entry: DayEntry): boolean {
 
 const DAY_ENTRY_KIND_ORDER: Record<DayEntry['kind'], number> = {
   flight: 0,
-  travel_day: 1,
-  plan: 2
+  transport: 1,
+  travel_day: 2,
+  plan: 3
 };
 
 export function compareDayEntries(a: DayEntry, b: DayEntry): number {

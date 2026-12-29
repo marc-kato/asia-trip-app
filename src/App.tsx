@@ -77,18 +77,84 @@ const SearchModal = lazy(() =>
 
 type AppTab = 'itinerary' | 'map' | 'stays' | 'docs';
 
+const ASSISTANT_CHAT_STORAGE_KEY = 'asia-2027-assistant-chat-v1';
+const MAX_PERSISTED_ASSISTANT_MESSAGES = 30;
+
+function loadPersistedAssistantMessages(ownerKey: string): AssistantChatMessage[] {
+  try {
+    const raw = sessionStorage.getItem(ASSISTANT_CHAT_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as { ownerKey?: unknown; messages?: unknown };
+    if (parsed.ownerKey !== ownerKey || !Array.isArray(parsed.messages)) return [];
+    return (parsed.messages as AssistantChatMessage[]).map((msg) =>
+      msg.actions
+        ? {
+            ...msg,
+            actions: msg.actions.map((card) => ({
+              ...card,
+              status: card.status === 'applying' ? 'pending' : card.status,
+              undoFn: undefined,
+              undoLabel: undefined
+            }))
+          }
+        : msg
+    );
+  } catch {
+    return [];
+  }
+}
+
+function savePersistedAssistantMessages(ownerKey: string, messages: AssistantChatMessage[]): void {
+  try {
+    if (messages.length === 0) {
+      sessionStorage.removeItem(ASSISTANT_CHAT_STORAGE_KEY);
+      return;
+    }
+    const trimmed = messages.slice(-MAX_PERSISTED_ASSISTANT_MESSAGES).map((msg) =>
+      msg.actions
+        ? {
+            ...msg,
+            actions: msg.actions.map((card) => {
+              const { undoFn: _fn, undoLabel: _label, ...serializableCard } = card;
+              void _fn;
+              void _label;
+              return {
+                ...serializableCard,
+                status: serializableCard.status === 'applying' ? 'pending' : serializableCard.status
+              };
+            })
+          }
+        : msg
+    );
+    sessionStorage.setItem(
+      ASSISTANT_CHAT_STORAGE_KEY,
+      JSON.stringify({ ownerKey, messages: trimmed })
+    );
+  } catch {
+    // Ignore storage quota / private-mode errors
+  }
+}
+
+function clearPersistedAssistantMessages(): void {
+  try {
+    sessionStorage.removeItem(ASSISTANT_CHAT_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('itinerary');
   const [activeCityId, setActiveCityId] = useState<number | null>(null);
   const activeCityIdRef = useRef<number | null>(null);
-  const [itineraryOverview, setItineraryOverview] = useState<boolean>(false);
-  const [staysOverview, setStaysOverview] = useState<boolean>(false);
+  const [allTripOverview, setAllTripOverview] = useState<boolean>(false);
   const [previewTravelerId, setPreviewTravelerId] = useState<number>(1);
   const [focusedPinKey, setFocusedPinKey] = useState<string | null>(null);
   const [focusedPlanRequest, setFocusedPlanRequest] = useState<{
     itemId: number;
     nonce: number;
   } | null>(null);
+  const [jumpToTodayNonce, setJumpToTodayNonce] = useState<number>(0);
   const [staysSectionRequest, setStaysSectionRequest] = useState<{
     section: StaysSectionTab;
     nonce: number;
@@ -121,6 +187,7 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantMessages, setAssistantMessages] = useState<AssistantChatMessage[]>([]);
+  const restoredAssistantOwnerRef = useRef<string | null>(null);
   const [returnToAssistantAfterModal, setReturnToAssistantAfterModal] = useState<
     'plan' | 'travel_day' | null
   >(null);
@@ -151,9 +218,10 @@ export default function App() {
     setSearchOpen(false);
     setAssistantOpen(false);
     setAssistantMessages([]);
+    restoredAssistantOwnerRef.current = null;
+    clearPersistedAssistantMessages();
     setActiveCityId(null);
-    setItineraryOverview(false);
-    setStaysOverview(false);
+    setAllTripOverview(false);
   }, []);
 
   const {
@@ -230,6 +298,24 @@ export default function App() {
       : signedInTraveler
     : undefined;
 
+  const assistantOwnerKey = currentTraveler
+    ? previewMode
+      ? `preview:${currentTraveler.id}`
+      : `user:${activeAuthUserId ?? currentTraveler.id}`
+    : null;
+
+  useEffect(() => {
+    if (!assistantOwnerKey) return;
+    if (restoredAssistantOwnerRef.current === assistantOwnerKey) return;
+    restoredAssistantOwnerRef.current = assistantOwnerKey;
+    setAssistantMessages(loadPersistedAssistantMessages(assistantOwnerKey));
+  }, [assistantOwnerKey]);
+
+  useEffect(() => {
+    if (!assistantOwnerKey || restoredAssistantOwnerRef.current !== assistantOwnerKey) return;
+    savePersistedAssistantMessages(assistantOwnerKey, assistantMessages);
+  }, [assistantOwnerKey, assistantMessages]);
+
   const {
     handleSavePlan,
     handleDeletePlan,
@@ -267,11 +353,7 @@ export default function App() {
     showSuccessNotice,
     onCityCreated: (newCity) => {
       setActiveCityId(newCity.id);
-      if (activeTab === 'stays') {
-        setStaysOverview(false);
-      } else {
-        setItineraryOverview(false);
-      }
+      setAllTripOverview(false);
     },
     onActiveCityDeleted: (fallbackCityId) => {
       setActiveCityId(fallbackCityId);
@@ -404,18 +486,10 @@ export default function App() {
               setShowAllSideCities(true);
             }
             setActiveCityId(cityId);
-            if (targetTab === 'stays') {
-              setStaysOverview(false);
-            } else {
-              setItineraryOverview(false);
-            }
+            setAllTripOverview(false);
           }
           if (nextOverview !== undefined) {
-            if (targetTab === 'stays') {
-              setStaysOverview(nextOverview);
-            } else {
-              setItineraryOverview(nextOverview);
-            }
+            setAllTripOverview(nextOverview);
           }
           if (section && targetTab === 'stays') {
             setStaysSectionRequest({ section, nonce: Date.now() });
@@ -426,7 +500,7 @@ export default function App() {
             if (targetItem) {
               if (targetItem.city_id !== null) {
                 setActiveCityId(targetItem.city_id);
-                setItineraryOverview(false);
+                setAllTripOverview(false);
               }
               if (tab === 'map') {
                 setFocusedPinKey(getLocationPinKey(targetItem.id, 0));
@@ -454,11 +528,11 @@ export default function App() {
           setShowAllSideCities(true);
         }
         setActiveCityId(item.city_id);
-        setItineraryOverview(false);
+        setAllTripOverview(false);
         setFocusedPinKey(null);
         setFocusedPlanRequest({ itemId: item.id, nonce: Date.now() });
       } else {
-        setItineraryOverview(true);
+        setAllTripOverview(true);
         setFocusedPlanRequest(null);
       }
       setActiveTab('itinerary');
@@ -470,31 +544,21 @@ export default function App() {
         setShowAllSideCities(true);
       }
       setActiveCityId(result.stay.city_id);
-      setStaysOverview(false);
+      setAllTripOverview(false);
       setStaysSectionRequest({ section: 'stays', nonce: Date.now() });
       setActiveTab('stays');
       return;
     }
 
     if (result.kind === 'flight') {
-      setStaysOverview(true);
+      setAllTripOverview(true);
       setStaysSectionRequest({ section: 'flights', nonce: Date.now() });
       setActiveTab('stays');
       return;
     }
 
     if (result.kind === 'transport' && result.transport) {
-      if (result.transport.city_id !== null) {
-        if (!myCities.some((c) => c.id === result.transport!.city_id)) {
-          setShowAllSideCities(true);
-        }
-        setActiveCityId(result.transport.city_id);
-        setStaysOverview(false);
-      } else {
-        setStaysOverview(true);
-      }
-      setStaysSectionRequest({ section: 'transport', nonce: Date.now() });
-      setActiveTab('stays');
+      handleOpenTransportBooking(result.transport);
       return;
     }
 
@@ -511,9 +575,46 @@ export default function App() {
     }
 
     if (result.kind === 'travel_day') {
-      setItineraryOverview(true);
+      setAllTripOverview(true);
       setFocusedPlanRequest(null);
       setActiveTab('itinerary');
+    }
+  }
+
+  function handleOpenTransportBooking(booking: { city_id: number | null }) {
+    if (booking.city_id !== null) {
+      if (!myCities.some((c) => c.id === booking.city_id)) {
+        setShowAllSideCities(true);
+      }
+      setActiveCityId(booking.city_id);
+      setAllTripOverview(false);
+    } else {
+      setAllTripOverview(true);
+    }
+    setStaysSectionRequest({ section: 'transport', nonce: Date.now() });
+    setActiveTab('stays');
+  }
+
+  async function handleQuickCheckIn(input: {
+    city_id: number;
+    place_name: string;
+    lat: number;
+    lng: number;
+  }) {
+    if (!currentTraveler) return;
+    const err = await handleSaveCheckIn({
+      traveler_id: currentTraveler.id,
+      city_id: input.city_id,
+      place_name: input.place_name,
+      lat: input.lat,
+      lng: input.lng,
+      status: 'here',
+      note: null
+    });
+    if (err) {
+      showErrorNotice(err);
+    } else {
+      showSuccessNotice(`Checked in at ${input.place_name}!`);
     }
   }
 
@@ -556,17 +657,7 @@ export default function App() {
       return;
     }
     setAssistantOpen(false);
-    if (booking.city_id !== null) {
-      if (!myCities.some((c) => c.id === booking.city_id)) {
-        setShowAllSideCities(true);
-      }
-      setActiveCityId(booking.city_id);
-      setStaysOverview(false);
-    } else {
-      setStaysOverview(true);
-    }
-    setStaysSectionRequest({ section: 'transport', nonce: Date.now() });
-    setActiveTab('stays');
+    handleOpenTransportBooking(booking);
   }
 
   const todayIso = getLocalTodayIso();
@@ -599,7 +690,7 @@ export default function App() {
   const barCities = showAllSideCities ? tripData.cities : myCities;
   const canAddCity = currentTraveler?.role === 'admin' || currentTraveler?.role === 'editor';
   const showOverviewForActiveTab =
-    activeTab === 'itinerary' ? itineraryOverview : activeTab === 'stays' ? staysOverview : false;
+    (activeTab === 'itinerary' || activeTab === 'stays') && allTripOverview;
 
   // Count recent active "here" check-ins in the active city (within last 24h) to badge the Map tab
   const activeHereCheckInCount = (tripData.checkIns ?? []).filter((ci) => {
@@ -818,12 +909,8 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  if (activeTab === 'stays') {
-                    setStaysOverview(true);
-                  } else {
-                    setItineraryOverview(true);
-                    setFocusedPlanRequest(null);
-                  }
+                  setAllTripOverview(true);
+                  setFocusedPlanRequest(null);
                 }}
                 className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border transition ${
                   showOverviewForActiveTab
@@ -842,10 +929,8 @@ export default function App() {
                   key={c.id}
                   type="button"
                   onClick={() => {
-                    if (activeTab === 'stays') {
-                      setStaysOverview(false);
-                    } else if (activeTab === 'itinerary') {
-                      setItineraryOverview(false);
+                    if (activeTab === 'stays' || activeTab === 'itinerary') {
+                      setAllTripOverview(false);
                     }
                     setActiveCityId(c.id);
                     setFocusedPinKey(null);
@@ -895,7 +980,7 @@ export default function App() {
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
         {activeTab === 'itinerary' && currentTraveler && (
-          itineraryOverview ? (
+          allTripOverview ? (
             <Suspense
               fallback={
                 <div className="py-12 text-center text-xs text-slate-500">
@@ -908,6 +993,7 @@ export default function App() {
                 stays={tripData.stays}
                 items={tripData.itineraryItems}
                 flights={tripData.flights}
+                transportBookings={tripData.transportBookings ?? []}
                 travelDays={tripData.travelDays ?? []}
                 travelers={tripData.travelers}
                 currentTravelerId={currentTraveler.id}
@@ -915,7 +1001,7 @@ export default function App() {
                 canEdit={canAddCity}
                 onOpenCity={(cityId) => {
                   setActiveCityId(cityId);
-                  setItineraryOverview(false);
+                  setAllTripOverview(false);
                   setFocusedPlanRequest(null);
                 }}
                 onOpenPlan={(item) => {
@@ -924,7 +1010,7 @@ export default function App() {
                       setShowAllSideCities(true);
                     }
                     setActiveCityId(item.city_id);
-                    setItineraryOverview(false);
+                    setAllTripOverview(false);
                     setFocusedPinKey(null);
                     setFocusedPlanRequest({ itemId: item.id, nonce: Date.now() });
                   } else if (canAddCity) {
@@ -941,10 +1027,11 @@ export default function App() {
                   setPlanModalOpen(true);
                 }}
                 onOpenFlights={() => {
-                  setStaysOverview(true);
+                  setAllTripOverview(true);
                   setStaysSectionRequest({ section: 'flights', nonce: Date.now() });
                   setActiveTab('stays');
                 }}
+                onOpenTransport={handleOpenTransportBooking}
                 onAddTravelDay={(suggestedDate) => {
                   setEditingTravelDay(null);
                   setTravelDayInitialDate(suggestedDate);
@@ -961,22 +1048,29 @@ export default function App() {
               city={activeCity}
               cities={tripData.cities}
               items={tripData.itineraryItems}
+              stays={tripData.stays}
+              flights={tripData.flights}
+              transportBookings={tripData.transportBookings ?? []}
+              checkIns={tripData.checkIns ?? []}
               travelers={tripData.travelers}
               currentTravelerId={currentTraveler.id}
               todayIso={todayIso}
               todayCityName={todayCity?.name ?? null}
               canEditCity={canAddCity}
               focusedPlanRequest={focusedPlanRequest}
+              jumpToTodayNonce={jumpToTodayNonce}
               onFocusedPlanHandled={() => setFocusedPlanRequest(null)}
               onJumpToToday={() => {
                 if (todayCity) {
                   setActiveCityId(todayCity.id);
+                  setAllTripOverview(false);
                   setFocusedPlanRequest(null);
+                  setJumpToTodayNonce((n) => n + 1);
                 }
               }}
               onSwitchCity={(cityId) => {
                 setActiveCityId(cityId);
-                setItineraryOverview(false);
+                setAllTripOverview(false);
                 setFocusedPinKey(null);
                 setFocusedPlanRequest(null);
               }}
@@ -1007,6 +1101,17 @@ export default function App() {
                 setFocusedPinKey(getLocationPinKey(item.id, locationIndex));
                 setActiveTab('map');
               }}
+              onOpenFlights={() => {
+                setAllTripOverview(false);
+                setStaysSectionRequest({ section: 'flights', nonce: Date.now() });
+                setActiveTab('stays');
+              }}
+              onOpenTransport={handleOpenTransportBooking}
+              onOpenMapCheckIns={() => {
+                setFocusedPinKey(null);
+                setActiveTab('map');
+              }}
+              onQuickCheckIn={handleQuickCheckIn}
               onMoveLocation={(item, locationIndex) => {
                 setMovingLocationTarget({ itemId: item.id, locationIndex });
               }}
@@ -1025,6 +1130,7 @@ export default function App() {
           >
             <CityMapView
               city={activeCity}
+              cities={barCities}
               stays={tripData.stays}
               items={tripData.itineraryItems}
               travelers={tripData.travelers}
@@ -1050,7 +1156,7 @@ export default function App() {
               city={activeCity}
               cities={barCities}
               allCities={tripData.cities}
-              showAllTrip={staysOverview}
+              showAllTrip={allTripOverview}
               stays={tripData.stays}
               flights={tripData.flights}
               transportBookings={tripData.transportBookings ?? []}
@@ -1060,11 +1166,11 @@ export default function App() {
               sectionRequest={staysSectionRequest}
               onSelectCity={(cityId) => {
                 setActiveCityId(cityId);
-                setStaysOverview(false);
+                setAllTripOverview(false);
               }}
               onOpenStayOnMap={(stay) => {
                 setActiveCityId(stay.city_id);
-                setStaysOverview(false);
+                setAllTripOverview(false);
                 setFocusedPinKey(`stay-${stay.id}`);
                 setActiveTab('map');
               }}

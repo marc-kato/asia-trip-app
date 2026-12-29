@@ -300,11 +300,13 @@ export async function batchUpdateDayEntrySortOrder(
 
   const planMap = new Map<number, number>();
   const flightMap = new Map<number, number>();
+  const transportMap = new Map<number, number>();
   const travelDayMap = new Map<number, number>();
 
   for (const u of updates) {
     if (u.kind === 'plan') planMap.set(u.id, u.sort_order);
     else if (u.kind === 'flight') flightMap.set(u.id, u.sort_order);
+    else if (u.kind === 'transport') transportMap.set(u.id, u.sort_order);
     else travelDayMap.set(u.id, u.sort_order);
   }
 
@@ -323,6 +325,12 @@ export async function batchUpdateDayEntrySortOrder(
             flightMap.has(f.id) ? { ...f, sort_order: flightMap.get(f.id)! } : f
           )
         : currentData.flights,
+    transportBookings:
+      transportMap.size > 0
+        ? (currentData.transportBookings ?? []).map((tb) =>
+            transportMap.has(tb.id) ? { ...tb, sort_order: transportMap.get(tb.id)! } : tb
+          )
+        : currentData.transportBookings,
     travelDays:
       travelDayMap.size > 0
         ? (currentData.travelDays ?? []).map((td) =>
@@ -334,7 +342,13 @@ export async function batchUpdateDayEntrySortOrder(
   await saveCachedTrip(nextData);
 
   const tableForKind = (kind: DayEntrySortUpdate['kind']) =>
-    kind === 'plan' ? 'itinerary_items' : kind === 'flight' ? 'flights' : 'travel_days';
+    kind === 'plan'
+      ? 'itinerary_items'
+      : kind === 'flight'
+        ? 'flights'
+        : kind === 'transport'
+          ? 'transport_bookings'
+          : 'travel_days';
 
   if (useRemote && supabase && navigator.onLine) {
     const remoteUpdates = updates.filter((u) => u.id > 0);

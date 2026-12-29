@@ -69,6 +69,7 @@ export type { MapPinItem };
 
 interface CityMapViewProps {
   city: City;
+  cities?: City[];
   stays: Stay[];
   items: ItineraryItem[];
   travelers: Traveler[];
@@ -134,6 +135,7 @@ function TurnIcon({ kind, className = 'w-6 h-6' }: { kind: TurnIconKind; classNa
 
 export function CityMapView({
   city,
+  cities = [],
   stays,
   items,
   travelers,
@@ -566,6 +568,89 @@ export function CityMapView({
         cachedCount > 0
           ? `Cached ${city.name} map (${cachedCount} tiles & fonts ready offline${failedCount > 0 ? `, ${failedCount} skipped` : ''})`
           : `Could not cache ${city.name} tiles right now. Try again on Wi-Fi.`
+      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (mountedRef.current) {
+        setCacheLabel(err instanceof Error ? err.message : 'Map cache failed.');
+      }
+    } finally {
+      if (cacheAbortRef.current === controller) {
+        cacheAbortRef.current = null;
+      }
+      if (mountedRef.current) {
+        setCachingMap(false);
+      }
+    }
+  }
+
+  async function handleCacheAllCities() {
+    if (cachingMap) return;
+    const allTargets = cities.length > 0 ? cities : [city];
+    const uncached = allTargets.filter((c) => !cachedCityIds.includes(c.id));
+    const queue = uncached.length > 0 ? uncached : allTargets;
+    if (queue.length === 0) return;
+
+    cacheAbortRef.current?.abort();
+    const controller = new AbortController();
+    cacheAbortRef.current = controller;
+
+    setCachingMap(true);
+    setCacheLabel(`Preparing ${queue.length} ${queue.length === 1 ? 'city' : 'cities'}…`);
+
+    let completedCities = 0;
+    let totalTiles = 0;
+    let failedCities = 0;
+
+    try {
+      for (let i = 0; i < queue.length; i++) {
+        if (controller.signal.aborted) return;
+        const targetCity = queue[i];
+        const targetPins = buildCityMapPins({
+          cityId: targetCity.id,
+          stays,
+          items,
+          cityCheckIns: filterRecentCityCheckIns(checkIns, targetCity.id),
+          travelers,
+          currentTravelerId
+        });
+        try {
+          const { cachedCount } = await cacheCityMapForOffline(
+            targetCity,
+            targetPins.map((p) => ({ lat: p.lat, lng: p.lng })),
+            (done, total) => {
+              if (mountedRef.current && !controller.signal.aborted) {
+                setCacheLabel(
+                  `Caching ${targetCity.name} (${i + 1}/${queue.length}): ${done}/${total}…`
+                );
+              }
+            },
+            controller.signal
+          );
+          if (cachedCount > 0) {
+            completedCities += 1;
+            totalTiles += cachedCount;
+          } else {
+            failedCities += 1;
+          }
+          if (mountedRef.current) {
+            setCachedCityIds(loadCachedCityIds());
+          }
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          failedCities += 1;
+          if (!navigator.onLine) {
+            throw err;
+          }
+        }
+      }
+
+      if (!mountedRef.current || controller.signal.aborted) return;
+      setCachedCityIds(loadCachedCityIds());
+      setCacheLabel(
+        completedCities > 0
+          ? `Offline ready: cached ${completedCities} ${completedCities === 1 ? 'city' : 'cities'} (${totalTiles} tiles & fonts${failedCities > 0 ? `, ${failedCities} failed` : ''})`
+          : 'Could not cache city maps right now. Try again on Wi-Fi.'
       );
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -1227,26 +1312,47 @@ export function CityMapView({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={handleCacheCityMap}
-                disabled={cachingMap}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs font-medium whitespace-nowrap transition ${
-                  cachedCityIds.includes(city.id)
-                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                    : 'border-slate-200 bg-white text-slate-700 hover:border-teal-600'
-                }`}
-                title={`Download ${city.name} street tiles for offline use`}
-              >
-                {cachingMap ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700" />
-                ) : cachedCityIds.includes(city.id) ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                ) : (
-                  <Download className="w-3.5 h-3.5 text-teal-700" />
-                )}
-                {cachedCityIds.includes(city.id) ? 'Cached' : 'Cache'}
-              </button>
+              {(() => {
+                const totalCities = cities.length;
+                const cachedCount = cities.filter((c) => cachedCityIds.includes(c.id)).length;
+                const allCached = totalCities > 0 && cachedCount >= totalCities;
+                return (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleCacheCityMap}
+                      disabled={cachingMap}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs font-medium whitespace-nowrap transition ${
+                        cachedCityIds.includes(city.id)
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-teal-600'
+                      }`}
+                      title={`Download ${city.name} street tiles for offline use`}
+                    >
+                      {cachingMap ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700" />
+                      ) : cachedCityIds.includes(city.id) ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5 text-teal-700" />
+                      )}
+                      {cachedCityIds.includes(city.id) ? 'Cached' : 'Cache'}
+                    </button>
+                    {totalCities > 1 && !allCached && (
+                      <button
+                        type="button"
+                        onClick={handleCacheAllCities}
+                        disabled={cachingMap}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold whitespace-nowrap transition disabled:opacity-60"
+                        title={`Download offline maps for all ${totalCities} cities (${cachedCount}/${totalCities} cached)`}
+                      >
+                        <Download className="w-3.5 h-3.5 text-teal-700" />
+                        All ({cachedCount}/{totalCities})
+                      </button>
+                    )}
+                  </>
+                );
+              })()}
               <button
                 type="button"
                 onClick={handleLocateMe}
@@ -1263,7 +1369,24 @@ export function CityMapView({
             </div>
           </div>
 
-          {cacheLabel && <p className="text-[11px] text-teal-700 font-medium px-1">{cacheLabel}</p>}
+          {cacheLabel && (
+            <div className="flex items-center justify-between gap-2 px-1">
+              <p className="text-[11px] text-teal-700 font-medium">{cacheLabel}</p>
+              {cachingMap && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    cacheAbortRef.current?.abort();
+                    setCachingMap(false);
+                    setCacheLabel('Map caching cancelled.');
+                  }}
+                  className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 underline shrink-0"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Active Group Check-Ins Strip (Green = Here Now, Amber = Left) */}
           {cityCheckIns.length > 0 && (

@@ -255,6 +255,13 @@ export function AccountModal({
             <p className="text-xs text-slate-500 truncate mt-0.5">
               {normalizedEmail || 'No login email configured'}
             </p>
+            <p className="text-[11px] text-slate-500 leading-snug mt-1">
+              {traveler.role === 'admin'
+                ? 'Can manage traveler roles, passwords, and all trip plans.'
+                : traveler.role === 'editor'
+                  ? 'Can add & edit plans, stays, flights, transit, and checklists.'
+                  : 'Can view everything, RSVP, check in on the map, and update your own checklists.'}
+            </p>
           </div>
         </div>
 
