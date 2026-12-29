@@ -82,8 +82,8 @@ create table if not exists public.itinerary_items (
     check (category in ('transit', 'food', 'coffee', 'bars', 'sight', 'special', 'activity')),
   transit_mode text
     check (transit_mode is null or transit_mode in ('plane', 'car', 'train', 'boat')),
-  status text not null default 'tentative'
-    check (status in ('confirmed', 'tentative', 'idea')),
+  status text not null default 'idea'
+    check (status in ('confirmed', 'idea')),
   scope text not null default 'all'
     check (scope in ('all', 'individual')),
   traveler_ids bigint[] not null default '{}',

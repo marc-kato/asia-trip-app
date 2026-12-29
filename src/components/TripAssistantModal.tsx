@@ -865,7 +865,12 @@ export function TripAssistantModal({
         : nextTime;
 
       const categoryStr = typeof args.category === 'string' ? args.category : null;
-      const statusStr = typeof args.status === 'string' ? args.status : null;
+      const statusStr =
+        typeof args.status === 'string'
+          ? args.status === 'tentative'
+            ? 'idea'
+            : args.status
+          : null;
       const notesStr = typeof args.notes === 'string' ? args.notes : null;
 
       const addLocs =

@@ -42,7 +42,7 @@ We will import your existing `Asia 2027` spreadsheet data directly into Supabase
 | `travelers` | Authorized group members & roles | `id`, `email` (unique), `display_name`, `initials`, `color`, `role` (`admin` / `editor` / `viewer`) |
 | `cities` | The 5 trip destinations | `id`, `slug`, `name`, `country`, `start_date`, `end_date`, `center_lat`, `center_lng`, `transit_tips`, `exchange_tips` |
 | `stays` | Hotels & Airbnbs | `id`, `city_id`, `name`, `address`, `lat`, `lng`, `check_in`, `check_out`, `traveler_ids` (`uuid[]`), `notes` |
-| `itinerary_items` | Shared (`All`) & Individual plans | `id`, `city_id`, `date`, `start_time`, `end_time`, `title`, `category`, `status` (`confirmed` / `tentative` / `idea`), `scope` (`all` / `individual`), `traveler_ids` (`uuid[]`), `location_name`, `lat`, `lng`, `notes`, `url`, `created_by`, `updated_at` |
+| `itinerary_items` | Shared (`All`) & Individual plans | `id`, `city_id`, `date`, `start_time`, `end_time`, `title`, `category`, `status` (`confirmed` / `idea`), `scope` (`all` / `individual`), `traveler_ids` (`uuid[]`), `location_name`, `lat`, `lng`, `notes`, `url`, `created_by`, `updated_at` |
 | `flights` | Group & individual flights + seats | `id`, `route`, `flight_date`, `airline`, `flight_no`, `depart_time`, `arrive_time`, `seats` (`jsonb`), `baggage_note` |
 | `docs_and_lists` | Visas, checklists & shopping items | `id`, `kind` (`visa` / `shopping`), `title`, `due_date`, `url`, `notes`, `checked_by` (`uuid[]`) |
 
@@ -91,7 +91,7 @@ flowchart LR
     Add --> Sync["Save to Supabase (or Queue Offline)"]
 ```
 
-1. **Itinerary:** City pills (`Macau`, `Hong Kong`, `Vientiane`, `Luang Prabang`, `Bangkok`), `My Schedule` vs `Everyone` toggle, `Confirmed` / `Tentative` / `Idea` & `Group` / `Personal` badges, and floating **`+ Add Plan`** button.
+1. **Itinerary:** City pills (`Macau`, `Hong Kong`, `Vientiane`, `Luang Prabang`, `Bangkok`), `My Schedule` vs `Everyone` toggle, `Confirmed` / `Idea` & `Group` / `Personal` badges, and floating **`+ Add Plan`** button.
 2. **Map:** 5-city interactive map with color-coded pins (**Hotels** showing guests, **Food/Bars**, **Sights**, **Transit**), live offline GPS dot, and one-tap **Open in Google Maps / Apple Maps** links.
 3. **Stays & Flights:** Per-city hotel directory showing who is at each hotel (with copyable address & native map link), plus flights, seat assignments, and `7 kg` carry-on reminder.
 4. **Docs & Essentials:** Per-user interactive Visa/TDAC checklist (Laos eVisa, arrival/departure cards, Thai TDAC), per-city ride app & currency exchange cheat sheet, and shared `What to buy` shopping list.

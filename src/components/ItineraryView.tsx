@@ -76,7 +76,6 @@ function formatDateHeading(isoDate: string): string {
 
 function statusPill(status: ItemStatus): string {
   if (status === 'confirmed') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
-  if (status === 'tentative') return 'bg-amber-50 text-amber-700 border-amber-200';
   return 'bg-slate-100 text-slate-600 border-slate-200';
 }
 
@@ -484,7 +483,7 @@ export function ItineraryView({
 
       {/* Status chips (always visible) */}
       <div className="flex gap-1.5 overflow-x-auto max-w-full pb-0.5">
-        {(['all', 'confirmed', 'tentative', 'idea', 'anytime'] as const).map((st) => (
+        {(['all', 'confirmed', 'idea', 'anytime'] as const).map((st) => (
           <button
             key={st}
             type="button"
@@ -495,7 +494,7 @@ export function ItineraryView({
                 : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
             }`}
           >
-            {st === 'all' ? 'All' : st === 'anytime' ? 'Anytime Ideas' : st}
+            {st === 'all' ? 'All' : st === 'anytime' ? 'Anytime' : st}
           </button>
         ))}
       </div>

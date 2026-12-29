@@ -77,7 +77,7 @@ const VALID_ITEM_CATEGORIES = new Set<ItemCategory>([
   'activity'
 ]);
 const VALID_TRANSIT_MODES = new Set<TransitMode>(['plane', 'car', 'train', 'boat']);
-const VALID_ITEM_STATUSES = new Set<ItemStatus>(['confirmed', 'tentative', 'idea']);
+const VALID_ITEM_STATUSES = new Set<ItemStatus>(['confirmed', 'idea']);
 const VALID_ITEM_SCOPES = new Set<ItemScope>(['all', 'individual']);
 const VALID_TRANSPORT_KINDS = new Set<TransportKind>(['bus', 'boat', 'car_rental', 'train']);
 
@@ -100,6 +100,7 @@ export function parseTransitMode(val: unknown): TransitMode | null {
 }
 
 export function parseItemStatus(val: unknown): ItemStatus | null {
+  if (val === 'tentative') return 'idea';
   return typeof val === 'string' && VALID_ITEM_STATUSES.has(val as ItemStatus)
     ? (val as ItemStatus)
     : null;
@@ -485,7 +486,7 @@ export async function executeAssistantAction(
       const category = parseItemCategory(args.category) ?? 'activity';
       const transitMode =
         category === 'transit' ? parseTransitMode(args.transit_mode) : null;
-      const status = parseItemStatus(args.status) ?? 'tentative';
+      const status = parseItemStatus(args.status) ?? 'idea';
       const scope = parseItemScope(args.scope) ?? 'all';
       const travelerIds =
         scope === 'individual' && Array.isArray(args.traveler_ids) && args.traveler_ids.length > 0

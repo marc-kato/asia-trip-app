@@ -68,7 +68,6 @@ function suggestPlanTitleFromLocation(name: string, fallbackTitle: string): stri
 
 function statusDotClass(status: ItemStatus): string {
   if (status === 'confirmed') return 'bg-emerald-600';
-  if (status === 'tentative') return 'bg-amber-500';
   return 'bg-slate-400';
 }
 
@@ -118,7 +117,7 @@ export function MoveLocationModal({
     sourceItem.transit_mode ?? inferTransitMode(spot?.name ?? sourceItem.title, spot?.note)
   );
   const [newStatus, setNewStatus] = useState<ItemStatus>(() =>
-    sourceItem.status === 'idea' ? 'tentative' : sourceItem.status
+    sourceItem.status === 'confirmed' ? 'confirmed' : 'idea'
   );
   const [statusTouched, setStatusTouched] = useState(false);
   const [newScope, setNewScope] = useState<ItemScope>(sourceItem.scope);
@@ -488,7 +487,7 @@ export function MoveLocationModal({
                         const next = e.target.checked;
                         setIsUnscheduled(next);
                         if (!statusTouched) {
-                          setNewStatus(next ? 'idea' : sourceItem.status === 'idea' ? 'tentative' : sourceItem.status);
+                          setNewStatus(next ? 'idea' : sourceItem.status === 'confirmed' ? 'confirmed' : 'idea');
                         }
                       }}
                       className="accent-teal-700 rounded"
@@ -559,7 +558,6 @@ export function MoveLocationModal({
                   className="w-full px-2 py-2 text-base sm:text-xs rounded-xl border border-slate-300 bg-white"
                 >
                   <option value="confirmed">Confirmed</option>
-                  <option value="tentative">Tentative</option>
                   <option value="idea">Idea</option>
                 </select>
               </div>

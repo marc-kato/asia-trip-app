@@ -640,7 +640,7 @@ export function combinePendingPlanCards(
     : 'activity';
 
   const statuses = pendingAdds.map((c) =>
-    typeof c.action.args.status === 'string' ? c.action.args.status : 'tentative'
+    c.action.args.status === 'confirmed' ? 'confirmed' : 'idea'
   );
   const combinedStatus = statuses.includes('idea') ? 'idea' : statuses[0];
 

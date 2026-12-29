@@ -330,11 +330,7 @@ export function TravelDayModal({
                     >
                       <span
                         className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                          p.status === 'confirmed'
-                            ? 'bg-emerald-600'
-                            : p.status === 'tentative'
-                              ? 'bg-amber-600'
-                              : 'bg-slate-400'
+                          p.status === 'confirmed' ? 'bg-emerald-600' : 'bg-slate-400'
                         }`}
                       />
                       <span className="truncate">

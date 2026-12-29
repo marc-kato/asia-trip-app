@@ -1133,11 +1133,9 @@ export function TripOverviewView({
                                       const iconTone =
                                         p.category === 'transit'
                                           ? 'text-teal-700'
-                                          : p.status === 'tentative'
-                                            ? 'text-amber-700'
-                                            : p.status === 'idea'
-                                              ? 'text-slate-400'
-                                              : 'text-slate-500';
+                                          : p.status === 'idea'
+                                            ? 'text-slate-400'
+                                            : 'text-slate-500';
                                       badge = (
                                         <CategoryIcon
                                           className={`w-3 h-3 shrink-0 ${iconTone}`}
@@ -1289,11 +1287,9 @@ export function TripOverviewView({
                                     const iconTone =
                                       p.category === 'transit'
                                         ? 'text-teal-700'
-                                        : p.status === 'tentative'
-                                          ? 'text-amber-700'
-                                          : p.status === 'idea'
-                                            ? 'text-slate-400'
-                                            : 'text-slate-500';
+                                        : p.status === 'idea'
+                                          ? 'text-slate-400'
+                                          : 'text-slate-500';
                                     const planCity = p.city_id !== null ? cityById.get(p.city_id) : undefined;
                                     const showCityHint = city && planCity && planCity.id !== city.id;
                                     const showTravelHint = Boolean(city && p.city_id === null);
@@ -1328,11 +1324,6 @@ export function TripOverviewView({
                                             {labelPrefix}
                                             {p.title}
                                           </span>
-                                          {p.status === 'tentative' && (
-                                            <span className="ml-1.5 inline-block text-[9px] px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold align-middle">
-                                              Tentative
-                                            </span>
-                                          )}
                                           {p.status === 'idea' && (
                                             <span className="ml-1.5 inline-block text-[9px] px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 font-semibold align-middle">
                                               Idea
@@ -1417,11 +1408,7 @@ export function TripOverviewView({
             {unscheduledTravelPlans.map((p) => {
               const CategoryIcon = getCategoryIcon(p);
               const iconTone =
-                p.category === 'transit'
-                  ? 'text-teal-700'
-                  : p.status === 'tentative'
-                    ? 'text-amber-700'
-                    : 'text-slate-500';
+                p.category === 'transit' ? 'text-teal-700' : 'text-slate-500';
               return canEdit ? (
                 <button
                   key={p.id}

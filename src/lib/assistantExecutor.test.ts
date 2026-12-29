@@ -36,8 +36,8 @@ describe('assistantExecutor enum allowlist parsers', () => {
 
   it('accepts valid statuses and scopes and rejects invalid values', () => {
     expect(parseItemStatus('confirmed')).toBe('confirmed');
-    expect(parseItemStatus('tentative')).toBe('tentative');
     expect(parseItemStatus('idea')).toBe('idea');
+    expect(parseItemStatus('tentative')).toBe('idea');
     expect(parseItemStatus('deleted')).toBeNull();
 
     expect(parseItemScope('all')).toBe('all');

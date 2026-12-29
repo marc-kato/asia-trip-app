@@ -439,7 +439,7 @@ const ALLOWED_AUDIO_MIME_TYPES = new Set([
 
 const VALID_CATEGORIES = new Set(['transit', 'food', 'coffee', 'bars', 'sight', 'special', 'activity']);
 const VALID_TRANSIT_MODES = new Set(['plane', 'car', 'train', 'boat']);
-const VALID_STATUSES = new Set(['confirmed', 'tentative', 'idea']);
+const VALID_STATUSES = new Set(['confirmed', 'idea']);
 const VALID_SCOPES = new Set(['all', 'individual']);
 const VALID_TABS = new Set(['itinerary', 'map', 'stays', 'docs']);
 const VALID_TRAVEL_SECTIONS = new Set(['all', 'stays', 'flights', 'transport']);
@@ -1157,8 +1157,8 @@ function buildFunctionDeclarations(canEditShared: boolean, hasPlacesSearch: bool
             },
             status: {
               type: 'string',
-              enum: ['confirmed', 'tentative', 'idea'],
-              description: 'Plan status. Defaults to "tentative" unless user says confirmed/idea.'
+              enum: ['confirmed', 'idea'],
+              description: 'Plan status. Defaults to "idea" unless user says it is confirmed/booked.'
             },
             scope: {
               type: 'string',
@@ -1237,7 +1237,7 @@ function buildFunctionDeclarations(canEditShared: boolean, hasPlacesSearch: bool
             },
             status: {
               type: 'string',
-              enum: ['confirmed', 'tentative', 'idea']
+              enum: ['confirmed', 'idea']
             },
             scope: {
               type: 'string',
@@ -1872,10 +1872,11 @@ function validateAndSanitizeAction(
         VALID_TRANSIT_MODES.has(rawArgs.transit_mode)
           ? rawArgs.transit_mode
           : undefined;
+      const normalizedStatus = rawArgs.status === 'tentative' ? 'idea' : rawArgs.status;
       const status =
-        typeof rawArgs.status === 'string' && VALID_STATUSES.has(rawArgs.status)
-          ? rawArgs.status
-          : 'tentative';
+        typeof normalizedStatus === 'string' && VALID_STATUSES.has(normalizedStatus)
+          ? normalizedStatus
+          : 'idea';
       const scope =
         typeof rawArgs.scope === 'string' && VALID_SCOPES.has(rawArgs.scope)
           ? rawArgs.scope
@@ -1954,8 +1955,9 @@ function validateAndSanitizeAction(
       if (typeof rawArgs.transit_mode === 'string' && VALID_TRANSIT_MODES.has(rawArgs.transit_mode)) {
         patch.transit_mode = rawArgs.transit_mode;
       }
-      if (typeof rawArgs.status === 'string' && VALID_STATUSES.has(rawArgs.status)) {
-        patch.status = rawArgs.status;
+      const normalizedPatchStatus = rawArgs.status === 'tentative' ? 'idea' : rawArgs.status;
+      if (typeof normalizedPatchStatus === 'string' && VALID_STATUSES.has(normalizedPatchStatus)) {
+        patch.status = normalizedPatchStatus;
       }
       if (typeof rawArgs.scope === 'string' && VALID_SCOPES.has(rawArgs.scope)) {
         patch.scope = rawArgs.scope;

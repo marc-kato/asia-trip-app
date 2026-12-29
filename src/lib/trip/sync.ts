@@ -55,35 +55,43 @@ async function runFlushPendingMutations(): Promise<FlushResult> {
       let err: { code?: string; message?: string } | null = null;
 
       if (m.action === 'insert') {
-        let res = await supabase.from(m.table).insert(m.payload);
+        const insertPayload =
+          m.table === 'itinerary_items' && m.payload.status === 'tentative'
+            ? { ...m.payload, status: 'idea' }
+            : m.payload;
+        let res = await supabase.from(m.table).insert(insertPayload);
         if (
           res.error &&
           m.table === 'itinerary_items' &&
           isMissingLocationsColumnError(res.error) &&
-          !needsLocationsColumn(m.payload.locations as NewItineraryInput['locations'])
+          !needsLocationsColumn(insertPayload.locations as NewItineraryInput['locations'])
         ) {
-          const legacyPayload = { ...m.payload };
+          const legacyPayload = { ...insertPayload };
           delete legacyPayload.locations;
           res = await supabase.from(m.table).insert(legacyPayload);
         } else if (res.error && m.table === 'flights' && isMissingFlightLegsColumnError(res.error)) {
-          const legacyPayload = { ...m.payload };
+          const legacyPayload = { ...insertPayload };
           delete legacyPayload.legs;
           res = await supabase.from(m.table).insert(legacyPayload);
         }
         err = res.error;
       } else if (m.action === 'update') {
-        let res = await supabase.from(m.table).update(m.payload).eq('id', m.rowId);
+        const updatePayload =
+          m.table === 'itinerary_items' && m.payload.status === 'tentative'
+            ? { ...m.payload, status: 'idea' }
+            : m.payload;
+        let res = await supabase.from(m.table).update(updatePayload).eq('id', m.rowId);
         if (
           res.error &&
           m.table === 'itinerary_items' &&
           isMissingLocationsColumnError(res.error) &&
-          !needsLocationsColumn(m.payload.locations as NewItineraryInput['locations'])
+          !needsLocationsColumn(updatePayload.locations as NewItineraryInput['locations'])
         ) {
-          const legacyPayload = { ...m.payload };
+          const legacyPayload = { ...updatePayload };
           delete legacyPayload.locations;
           res = await supabase.from(m.table).update(legacyPayload).eq('id', m.rowId);
         } else if (res.error && m.table === 'flights' && isMissingFlightLegsColumnError(res.error)) {
-          const legacyPayload = { ...m.payload };
+          const legacyPayload = { ...updatePayload };
           delete legacyPayload.legs;
           res = await supabase.from(m.table).update(legacyPayload).eq('id', m.rowId);
         }
@@ -225,11 +233,16 @@ export async function fetchTripData(
         docsRes.error;
 
       if (!firstError) {
+        const normalizeItems = (rows: TripData['itineraryItems']): TripData['itineraryItems'] =>
+          rows.map((it) => ({
+            ...it,
+            status: it.status === 'confirmed' ? 'confirmed' : 'idea'
+          }));
         const data: TripData = {
           travelers: travelersRes.data ?? [],
           cities: citiesRes.data ?? [],
           stays: staysRes.data ?? [],
-          itineraryItems: itemsRes.data ?? [],
+          itineraryItems: normalizeItems(itemsRes.data ?? []),
           flights: flightsRes.data ?? [],
           // Gracefully default to [] if optional migrations haven't been run yet
           transportBookings: transportRes.error ? [] : (transportRes.data ?? []),
@@ -253,6 +266,10 @@ export async function fetchTripData(
     return {
       data: {
         ...cached,
+        itineraryItems: (cached.itineraryItems ?? []).map((it) => ({
+          ...it,
+          status: it.status === 'confirmed' ? 'confirmed' : 'idea'
+        })),
         transportBookings: cached.transportBookings ?? [],
         checkIns: cached.checkIns ?? [],
         travelDays: cached.travelDays ?? []

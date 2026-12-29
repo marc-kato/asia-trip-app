@@ -66,8 +66,9 @@ export function PlanModal({
     editingItem?.transit_mode ?? inferTransitMode(editingItem?.title ?? '', editingItem?.notes)
   );
   const [transitModeTouched, setTransitModeTouched] = useState(Boolean(editingItem?.transit_mode));
-  const [status, setStatus] = useState<ItemStatus>(editingItem?.status ?? 'tentative');
-  const [statusTouched, setStatusTouched] = useState(Boolean(editingItem));
+  const [status, setStatus] = useState<ItemStatus>(
+    editingItem?.status === 'confirmed' ? 'confirmed' : 'idea'
+  );
   const [scope, setScope] = useState<ItemScope>(editingItem?.scope ?? 'all');
   const [selectedTravelers, setSelectedTravelers] = useState<number[]>(
     editingItem?.scope === 'individual' && editingItem.traveler_ids.length > 0
@@ -366,11 +367,7 @@ export function PlanModal({
                     type="checkbox"
                     checked={isUnscheduled}
                     onChange={(e) => {
-                      const next = e.target.checked;
-                      setIsUnscheduled(next);
-                      if (next && !statusTouched) {
-                        setStatus('idea');
-                      }
+                      setIsUnscheduled(e.target.checked);
                     }}
                     className="accent-teal-700 rounded"
                   />
@@ -785,12 +782,10 @@ export function PlanModal({
                 value={status}
                 onChange={(e) => {
                   setStatus(e.target.value as ItemStatus);
-                  setStatusTouched(true);
                 }}
                 className="w-full px-2 py-2 text-base sm:text-xs rounded-xl border border-slate-300 bg-white"
               >
                 <option value="confirmed">Confirmed</option>
-                <option value="tentative">Tentative</option>
                 <option value="idea">Idea</option>
               </select>
             </div>

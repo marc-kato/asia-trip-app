@@ -1,7 +1,7 @@
 export type TravelerRole = 'admin' | 'editor' | 'viewer';
 export type ItemCategory = 'transit' | 'food' | 'coffee' | 'bars' | 'sight' | 'special' | 'activity';
 export type TransitMode = 'plane' | 'car' | 'train' | 'boat';
-export type ItemStatus = 'confirmed' | 'tentative' | 'idea';
+export type ItemStatus = 'confirmed' | 'idea';
 export type ItemScope = 'all' | 'individual';
 export type DocKind = 'visa' | 'shopping' | 'ticket' | 'note';
 
