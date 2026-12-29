@@ -125,3 +125,11 @@ export function isMissingTransportBookingsTableError(
         msg.includes('schema cache')))
   );
 }
+
+export function isMissingCheckInArrivingAtColumnError(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  const msg = error.message ?? '';
+  return (error.code === '42703' || error.code === 'PGRST204') && msg.includes('arriving_at');
+}

@@ -52,10 +52,20 @@ import {
 } from '../lib/routing';
 import { cacheCityMapForOffline, loadCachedCityIds } from '../lib/mapCache';
 import { loadSavedMapOrigin, saveMapOrigin, type SavedMapOrigin } from '../lib/mapOriginPrefs';
+import { useCheckInClock } from '../hooks/useCheckInClock';
+import {
+  buildArrivingAtIso,
+  CHECKIN_PHASE_COLORS,
+  CHECKIN_PHASE_LABELS,
+  clampEtaMinutes,
+  DEFAULT_ON_THE_WAY_MINUTES,
+  estimateWalkMinutes,
+  formatCheckInStripText,
+  getCheckInState
+} from '../lib/checkIns';
 import {
   buildCityMapPins,
   filterRecentCityCheckIns,
-  formatTimeAgo,
   PIN_COLORS,
   PIN_LABELS,
   resolveActiveOrigin,
@@ -77,7 +87,6 @@ interface CityMapViewProps {
   currentTravelerId: number;
   focusedPinKey: string | null;
   onSaveCheckIn: (input: UpsertCheckInInput) => Promise<string | null>;
-  onMarkCheckInLeft: () => Promise<string | null>;
   onClearCheckIn: () => Promise<string | null>;
 }
 
@@ -143,7 +152,6 @@ export function CityMapView({
   currentTravelerId,
   focusedPinKey,
   onSaveCheckIn,
-  onMarkCheckInLeft,
   onClearCheckIn
 }: CityMapViewProps) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
@@ -270,8 +278,13 @@ export function CityMapView({
   const [cacheLabel, setCacheLabel] = useState<string | null>(null);
   const [cachedCityIds, setCachedCityIds] = useState<number[]>(() => loadCachedCityIds());
   const [checkInModalOpen, setCheckInModalOpen] = useState(false);
+  const [quickCheckInBusy, setQuickCheckInBusy] = useState<'here' | 'on_the_way' | 'clear' | null>(
+    null
+  );
   const [startAreaModalOpen, setStartAreaModalOpen] = useState(false);
   const [taxiTarget, setTaxiTarget] = useState<TaxiCardTarget | null>(null);
+
+  const checkInNowMs = useCheckInClock(checkIns);
 
   const travelerObjById = useMemo(() => new Map(travelers.map((t) => [t.id, t])), [travelers]);
 
@@ -280,10 +293,15 @@ export function CityMapView({
     [checkIns, currentTravelerId]
   );
 
-  // Recent check-ins in this city (within last 24 hours)
+  const myCheckInState = useMemo(
+    () => (myCheckIn ? getCheckInState(myCheckIn, checkInNowMs) : null),
+    [myCheckIn, checkInNowMs]
+  );
+
+  // Recent check-ins in this city (auto-transitioning On the way -> Here -> Last seen)
   const cityCheckIns = useMemo(
-    () => filterRecentCityCheckIns(checkIns, city.id),
-    [checkIns, city.id]
+    () => filterRecentCityCheckIns(checkIns, city.id, checkInNowMs),
+    [checkIns, city.id, checkInNowMs]
   );
 
   const pins = useMemo<MapPinItem[]>(
@@ -294,9 +312,10 @@ export function CityMapView({
         items,
         cityCheckIns,
         travelers,
-        currentTravelerId
+        currentTravelerId,
+        nowMs: checkInNowMs
       }),
-    [city.id, stays, items, cityCheckIns, travelers, currentTravelerId]
+    [city.id, stays, items, cityCheckIns, travelers, currentTravelerId, checkInNowMs]
   );
 
   const visiblePins = useMemo(
@@ -905,17 +924,29 @@ export function CityMapView({
     el.style.cursor = 'pointer';
 
     if (pin.kind === 'checkin') {
-      const isHere = pin.checkInStatus === 'here';
-      const bg = isHere ? '#059669' : '#d97706';
+      const phase = pin.checkInPhase ?? 'here';
+      const bg = CHECKIN_PHASE_COLORS[phase];
+      const halo =
+        phase === 'on_the_way'
+          ? 'rgba(79,70,229,0.35)'
+          : phase === 'here'
+            ? 'rgba(5,150,105,0.35)'
+            : 'rgba(100,116,139,0.3)';
       el.textContent = pin.initials ?? '?';
       el.style.width = isSelected ? '34px' : '28px';
       el.style.height = isSelected ? '34px' : '28px';
       el.style.backgroundColor = bg;
       el.style.fontSize = '11px';
       el.style.fontWeight = '700';
-      el.style.border = isHere ? '3px solid #ffffff' : '2.5px dashed #fef3c7';
+      el.style.opacity = phase === 'last_seen' && !isSelected ? '0.82' : '1';
+      el.style.border =
+        phase === 'on_the_way'
+          ? '2.5px dashed #e0e7ff'
+          : phase === 'here'
+            ? '3px solid #ffffff'
+            : '2.5px solid #e2e8f0';
       el.style.boxShadow = isSelected
-        ? `0 0 0 5px ${isHere ? 'rgba(5,150,105,0.35)' : 'rgba(217,119,6,0.35)'}, 0 4px 10px rgba(0,0,0,0.3)`
+        ? `0 0 0 5px ${halo}, 0 4px 10px rgba(0,0,0,0.3)`
         : '0 2px 8px rgba(0,0,0,0.28)';
     } else {
       const size = isSelected ? 34 : 26;
@@ -1277,36 +1308,44 @@ export function CityMapView({
             })}
           </div>
 
-          {/* Row 2: Dedicated Map Actions (Check-In / Mark Left + Cache + GPS) */}
+          {/* Row 2: Dedicated Map Actions (Check-In + Clear + Cache + GPS) */}
           <div className="flex items-center justify-between gap-2 min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
               <button
                 type="button"
                 onClick={() => setCheckInModalOpen(true)}
                 className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs font-semibold whitespace-nowrap transition ${
-                  myCheckIn?.status === 'here'
-                    ? 'border-emerald-600 bg-emerald-600 text-white'
-                    : myCheckIn?.status === 'left'
-                      ? 'border-amber-600 bg-amber-600 text-white'
+                  myCheckInState?.phase === 'on_the_way'
+                    ? 'border-indigo-600 bg-indigo-600 text-white'
+                    : myCheckInState?.phase === 'here'
+                      ? 'border-emerald-600 bg-emerald-600 text-white'
                       : 'border-slate-200 bg-white text-slate-700 hover:border-teal-600'
                 }`}
-                title="Check in or update your status"
+                title="Check in, set On the way, or update your pin"
               >
-                <Radio className="w-3.5 h-3.5 shrink-0" />
-                {myCheckIn?.status === 'here' ? 'Here' : myCheckIn?.status === 'left' ? 'Left' : 'Check In'}
+                {myCheckInState?.phase === 'on_the_way' ? (
+                  <Footprints className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Radio className="w-3.5 h-3.5 shrink-0" />
+                )}
+                {myCheckInState?.phase === 'on_the_way'
+                  ? `On the way · ~${myCheckInState.etaMinutes ?? 1}m`
+                  : myCheckInState?.phase === 'here'
+                    ? 'Here'
+                    : 'Check In'}
               </button>
 
-              {myCheckIn?.status === 'here' && (
+              {myCheckInState?.isActive && (
                 <button
                   type="button"
                   onClick={async () => {
-                    const err = await onMarkCheckInLeft();
+                    const err = await onClearCheckIn();
                     if (err) window.alert(err);
                   }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-amber-300 bg-amber-50 text-amber-800 text-xs font-semibold whitespace-nowrap hover:bg-amber-100 transition"
-                  title="Mark your current check-in as left"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-slate-200 bg-white text-slate-600 text-xs font-semibold whitespace-nowrap hover:border-red-300 hover:text-red-600 transition"
+                  title="Clear your check-in pin"
                 >
-                  Mark Left
+                  Clear
                 </button>
               )}
             </div>
@@ -1388,13 +1427,16 @@ export function CityMapView({
             </div>
           )}
 
-          {/* Active Group Check-Ins Strip (Green = Here Now, Amber = Left) */}
+          {/* Active Group Check-Ins Strip (Indigo = On the way, Emerald = Here, Slate = Last seen) */}
           {cityCheckIns.length > 0 && (
             <div className="flex gap-1.5 overflow-x-auto max-w-full pb-0.5">
               {cityCheckIns.map((ci) => {
                 const t = travelerObjById.get(ci.traveler_id);
                 if (!t) return null;
-                const isHere = ci.status === 'here';
+                const state = getCheckInState(ci, checkInNowMs);
+                if (!state.isVisible || state.phase === 'expired') return null;
+                const isOnTheWay = state.phase === 'on_the_way';
+                const isHere = state.phase === 'here';
                 const pinKey = `checkin-${ci.traveler_id}`;
                 const isSelected = selectedPin?.key === pinKey;
                 const isLocatingThis = locatingForDirections && locatingPinKey === pinKey;
@@ -1403,9 +1445,11 @@ export function CityMapView({
                   <div
                     key={ci.traveler_id}
                     className={`inline-flex items-stretch rounded-full border text-[11px] font-semibold whitespace-nowrap shrink-0 overflow-hidden transition ${
-                      isHere
-                        ? `bg-emerald-50 text-emerald-800 border-emerald-200 ${isSelected ? 'ring-1 ring-emerald-500' : ''}`
-                        : `bg-amber-50 text-amber-800 border-amber-200 ${isSelected ? 'ring-1 ring-amber-500' : ''}`
+                      isOnTheWay
+                        ? `bg-indigo-50 text-indigo-800 border-indigo-200 ${isSelected ? 'ring-1 ring-indigo-500' : ''}`
+                        : isHere
+                          ? `bg-emerald-50 text-emerald-800 border-emerald-200 ${isSelected ? 'ring-1 ring-emerald-500' : ''}`
+                          : `bg-slate-100 text-slate-600 border-slate-200 ${isSelected ? 'ring-1 ring-slate-400' : ''}`
                     }`}
                   >
                     <button
@@ -1419,12 +1463,16 @@ export function CityMapView({
                     >
                       <span
                         className={`w-2 h-2 rounded-full shrink-0 ${
-                          isHere ? 'bg-emerald-600' : 'bg-amber-600'
+                          isOnTheWay
+                            ? 'bg-indigo-600'
+                            : isHere
+                              ? 'bg-emerald-600'
+                              : 'bg-slate-400'
                         }`}
                       />
                       <span>{t.display_name}</span>
                       <span className="opacity-75">
-                        {isHere ? `@ ${ci.place_name}` : `left ${ci.place_name}`} · {formatTimeAgo(ci.updated_at)}
+                        {formatCheckInStripText(ci, checkInNowMs)}
                       </span>
                     </button>
                     <button
@@ -1434,12 +1482,16 @@ export function CityMapView({
                       title={`Directions from current location to ${ci.place_name}`}
                       className={`inline-flex items-center justify-center px-2 py-1 border-l transition ${
                         isRoutingThis
-                          ? isHere
-                            ? 'bg-emerald-600 text-white border-emerald-600'
-                            : 'bg-amber-600 text-white border-amber-600'
-                          : isHere
-                            ? 'border-emerald-200 hover:bg-emerald-100'
-                            : 'border-amber-200 hover:bg-amber-100'
+                          ? isOnTheWay
+                            ? 'bg-indigo-600 text-white border-indigo-600'
+                            : isHere
+                              ? 'bg-emerald-600 text-white border-emerald-600'
+                              : 'bg-slate-600 text-white border-slate-600'
+                          : isOnTheWay
+                            ? 'border-indigo-200 hover:bg-indigo-100'
+                            : isHere
+                              ? 'border-emerald-200 hover:bg-emerald-100'
+                              : 'border-slate-200 hover:bg-slate-200'
                       }`}
                     >
                       {isLocatingThis ? (
@@ -1602,17 +1654,13 @@ export function CityMapView({
                   style={{
                     backgroundColor:
                       selectedPin.kind === 'checkin'
-                        ? selectedPin.checkInStatus === 'left'
-                          ? '#d97706'
-                          : '#059669'
+                        ? CHECKIN_PHASE_COLORS[selectedPin.checkInPhase ?? 'here']
                         : PIN_COLORS[selectedPin.kind]
                   }}
                 >
                   <PinKindIcon kind={selectedPin.kind} className="w-3 h-3" />
                   {selectedPin.kind === 'checkin'
-                    ? selectedPin.checkInStatus === 'left'
-                      ? 'Left'
-                      : 'Here Now'
+                    ? CHECKIN_PHASE_LABELS[selectedPin.checkInPhase ?? 'here']
                     : PIN_LABELS[selectedPin.kind]}
                 </span>
                 {activeOrigin.key === selectedPin.key ? (
@@ -1679,6 +1727,125 @@ export function CityMapView({
               </div>
             )}
           </div>
+
+          {!navigating && selectedPin.kind !== 'checkin' && (() => {
+            const isCheckedInAtSelected =
+              Boolean(
+                myCheckIn &&
+                  myCheckInState?.isActive &&
+                  myCheckIn.city_id === city.id &&
+                  myCheckIn.place_name.trim().toLowerCase() ===
+                    selectedPin.name.trim().toLowerCase()
+              );
+            const isHereHere = isCheckedInAtSelected && myCheckInState?.phase === 'here';
+            const isOnTheWayHere = isCheckedInAtSelected && myCheckInState?.phase === 'on_the_way';
+            const suggestedEtaMinutes =
+              directionsOpen && route && !locatingForDirections
+                ? clampEtaMinutes(Math.round(route.durationSeconds / 60))
+                : straightMeters !== null && straightMeters > 100
+                  ? estimateWalkMinutes(straightMeters)
+                  : DEFAULT_ON_THE_WAY_MINUTES;
+
+            async function handlePinQuickCheckIn(etaMinutes: number | null) {
+              if (!selectedPin) return;
+              setQuickCheckInBusy(etaMinutes === null ? 'here' : 'on_the_way');
+              try {
+                const err = await onSaveCheckIn({
+                  traveler_id: currentTravelerId,
+                  city_id: city.id,
+                  place_name: selectedPin.name,
+                  lat: selectedPin.lat,
+                  lng: selectedPin.lng,
+                  status: 'here',
+                  arriving_at: etaMinutes === null ? null : buildArrivingAtIso(etaMinutes),
+                  note: null
+                });
+                if (err) window.alert(err);
+              } finally {
+                setQuickCheckInBusy(null);
+              }
+            }
+
+            async function handlePinQuickClear() {
+              setQuickCheckInBusy('clear');
+              try {
+                const err = await onClearCheckIn();
+                if (err) window.alert(err);
+              } finally {
+                setQuickCheckInBusy(null);
+              }
+            }
+
+            return (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {isHereHere ? (
+                  <>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-600 text-white text-xs font-semibold">
+                      <Check className="w-3.5 h-3.5" />
+                      Checked in here
+                    </span>
+                    <button
+                      type="button"
+                      disabled={quickCheckInBusy !== null}
+                      onClick={handlePinQuickClear}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-red-600 hover:border-red-300 text-xs font-semibold transition disabled:opacity-60"
+                    >
+                      {quickCheckInBusy === 'clear' ? 'Clearing…' : 'Clear'}
+                    </button>
+                  </>
+                ) : isOnTheWayHere ? (
+                  <>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-600 text-white text-xs font-semibold">
+                      <Footprints className="w-3.5 h-3.5" />
+                      On the way · ~{myCheckInState?.etaMinutes ?? 1}m
+                    </span>
+                    <button
+                      type="button"
+                      disabled={quickCheckInBusy !== null}
+                      onClick={() => handlePinQuickCheckIn(null)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold transition disabled:opacity-60"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      {quickCheckInBusy === 'here' ? 'Saving…' : "I'm Here"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={quickCheckInBusy !== null}
+                      onClick={handlePinQuickClear}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-red-600 hover:border-red-300 text-xs font-semibold transition disabled:opacity-60"
+                    >
+                      {quickCheckInBusy === 'clear' ? 'Clearing…' : 'Clear'}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={quickCheckInBusy !== null}
+                      onClick={() => handlePinQuickCheckIn(null)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold transition disabled:opacity-60"
+                      title={`Check in at ${selectedPin.name} (auto-fades after 2 hrs)`}
+                    >
+                      <Radio className="w-3.5 h-3.5 text-emerald-600" />
+                      {quickCheckInBusy === 'here' ? 'Checking in…' : 'Check In Here'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={quickCheckInBusy !== null}
+                      onClick={() => handlePinQuickCheckIn(suggestedEtaMinutes)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold transition disabled:opacity-60"
+                      title={`Tell the group you're heading to ${selectedPin.name} (~${suggestedEtaMinutes}m — flips to Here automatically even offline)`}
+                    >
+                      <Footprints className="w-3.5 h-3.5 text-indigo-600" />
+                      {quickCheckInBusy === 'on_the_way'
+                        ? 'Saving…'
+                        : `On the way (~${suggestedEtaMinutes}m)`}
+                    </button>
+                  </>
+                )}
+              </div>
+            );
+          })()}
 
           {(selectedPin.locationNote || selectedPin.details) && (
             <div className="space-y-2">
@@ -1912,9 +2079,7 @@ export function CityMapView({
                   style={{
                     backgroundColor:
                       pin.kind === 'checkin'
-                        ? pin.checkInStatus === 'left'
-                          ? '#d97706'
-                          : '#059669'
+                        ? CHECKIN_PHASE_COLORS[pin.checkInPhase ?? 'here']
                         : PIN_COLORS[pin.kind]
                   }}
                 >
@@ -1943,9 +2108,9 @@ export function CityMapView({
             .filter((p) => p.kind !== 'checkin')
             .slice(0, 12)
             .map((p) => ({ key: p.key, name: p.name, lat: p.lat, lng: p.lng }))}
+          nowMs={checkInNowMs}
           onClose={() => setCheckInModalOpen(false)}
           onSave={onSaveCheckIn}
-          onMarkLeft={onMarkCheckInLeft}
           onClear={onClearCheckIn}
         />
       )}

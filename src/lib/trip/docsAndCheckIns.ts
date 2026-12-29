@@ -1,5 +1,5 @@
 import type { TripData } from '../../data/fallbackSeed';
-import type { CheckIn, CheckInStatus, DocItem, Traveler, TravelerRole } from '../../data/types';
+import type { CheckIn, DocItem, Traveler, TravelerRole } from '../../data/types';
 import {
   enqueueMutation,
   removeQueuedInsert,
@@ -9,6 +9,7 @@ import {
 import { supabase } from '../supabase';
 import {
   dbUpdateRequiredMessage,
+  isMissingCheckInArrivingAtColumnError,
   isMissingRpcError,
   isPermanentDbError,
   makeId,
@@ -413,17 +414,48 @@ export async function upsertCheckIn(
   useRemote: boolean
 ): Promise<{ nextData: TripData; error: string | null }> {
   const now = new Date().toISOString();
+  const normalizedInput: UpsertCheckInInput = {
+    ...input,
+    status: input.status ?? 'here',
+    arriving_at: input.arriving_at ?? null
+  };
+
   if (useRemote && supabase) {
     if (!navigator.onLine) {
       return { nextData: currentData, error: 'You need internet to share a check-in with the group.' };
     }
-    const { data, error } = await supabase
+    let res = await supabase
       .from('check_ins')
-      .upsert({ ...input, updated_at: now }, { onConflict: 'traveler_id' })
+      .upsert({ ...normalizedInput, updated_at: now }, { onConflict: 'traveler_id' })
       .select('*')
       .single();
-    if (error || !data) {
-      const msg = error?.message ?? 'Failed to save check-in.';
+
+    if (res.error && isMissingCheckInArrivingAtColumnError(res.error)) {
+      if (normalizedInput.arriving_at) {
+        return {
+          nextData: currentData,
+          error: dbUpdateRequiredMessage('share an On the way ETA', '025_checkin_arriving_at')
+        };
+      }
+      const legacyPayload = {
+        traveler_id: normalizedInput.traveler_id,
+        city_id: normalizedInput.city_id,
+        place_name: normalizedInput.place_name,
+        lat: normalizedInput.lat,
+        lng: normalizedInput.lng,
+        status: normalizedInput.status,
+        note: normalizedInput.note,
+        updated_at: now
+      };
+      res = await supabase
+        .from('check_ins')
+        .upsert(legacyPayload, { onConflict: 'traveler_id' })
+        .select('*')
+        .single();
+    }
+
+    if (res.error || !res.data) {
+      const msg = res.error?.message ?? 'Failed to save check-in.';
       return {
         nextData: currentData,
         error: msg.includes('check_ins')
@@ -431,7 +463,7 @@ export async function upsertCheckIn(
           : msg
       };
     }
-    const saved = data as CheckIn;
+    const saved = res.data as CheckIn;
     const nextCheckIns = [
       saved,
       ...(currentData.checkIns ?? []).filter((c) => c.traveler_id !== saved.traveler_id)
@@ -441,7 +473,7 @@ export async function upsertCheckIn(
     return { nextData, error: null };
   }
 
-  const saved: CheckIn = { ...input, updated_at: now };
+  const saved: CheckIn = { ...normalizedInput, updated_at: now };
   const nextCheckIns = [
     saved,
     ...(currentData.checkIns ?? []).filter((c) => c.traveler_id !== saved.traveler_id)
@@ -449,30 +481,6 @@ export async function upsertCheckIn(
   const nextData: TripData = { ...currentData, checkIns: nextCheckIns };
   await saveCachedTrip(nextData);
   return { nextData, error: null };
-}
-
-export async function updateCheckInStatus(
-  travelerId: number,
-  status: CheckInStatus,
-  note: string | null,
-  currentData: TripData,
-  useRemote: boolean
-): Promise<{ nextData: TripData; error: string | null }> {
-  const existing = (currentData.checkIns ?? []).find((c) => c.traveler_id === travelerId);
-  if (!existing) return { nextData: currentData, error: 'No active check-in found.' };
-  return upsertCheckIn(
-    {
-      traveler_id: existing.traveler_id,
-      city_id: existing.city_id,
-      place_name: existing.place_name,
-      lat: existing.lat,
-      lng: existing.lng,
-      status,
-      note: note !== null ? note : existing.note
-    },
-    currentData,
-    useRemote
-  );
 }
 
 export async function clearCheckIn(

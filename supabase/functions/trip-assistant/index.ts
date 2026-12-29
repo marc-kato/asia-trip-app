@@ -444,7 +444,6 @@ const VALID_SCOPES = new Set(['all', 'individual']);
 const VALID_TABS = new Set(['itinerary', 'map', 'stays', 'docs']);
 const VALID_TRAVEL_SECTIONS = new Set(['all', 'stays', 'flights', 'transport']);
 const VALID_TRANSPORT_KINDS = new Set(['bus', 'boat', 'car_rental', 'train']);
-const VALID_CHECKIN_STATUSES = new Set(['here', 'left']);
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 type ActionTier = 'auto' | 'confirm';
@@ -1051,22 +1050,22 @@ function buildFunctionDeclarations(canEditShared: boolean, hasPlacesSearch: bool
     {
       name: 'check_in',
       description:
-        'Check the current traveler in at a place (or mark that they left their current spot) so the group can see where they are on the map.',
+        'Check the current traveler in at a place (or mark them "On the way" with an ETA in minutes so it automatically switches to Here upon arrival) so the group can see them on the map. Use clear_check_in when the user says they left.',
       parameters: {
         type: 'object',
         properties: {
           place_name: {
             type: 'string',
-            description: 'Name of the restaurant, hotel, bar, or landmark.'
+            description: 'Name of the restaurant, hotel, bar, cafe, or landmark.'
           },
           city_id: {
             type: 'integer',
             description: 'Optional city id from the trip snapshot.'
           },
-          status: {
-            type: 'string',
-            enum: ['here', 'left'],
-            description: '"here" when currently there (default), or "left" when leaving.'
+          eta_minutes: {
+            type: 'integer',
+            description:
+              'Optional minutes until arrival (1-90) when the traveler is heading there / on the way (e.g. 10 for a 10-minute walk). Omit when already there.'
           },
           note: {
             type: 'string',
@@ -1078,7 +1077,7 @@ function buildFunctionDeclarations(canEditShared: boolean, hasPlacesSearch: bool
     },
     {
       name: 'clear_check_in',
-      description: 'Clear / remove the current traveler active check-in pin from the map.',
+      description: 'Clear / remove the current traveler active check-in pin from the map (e.g. when they left or changed plans).',
       parameters: {
         type: 'object',
         properties: {}
@@ -1783,19 +1782,20 @@ function validateAndSanitizeAction(
       const placeName = cleanOptionalString(rawArgs.place_name, 140);
       if (!placeName) return null;
       const cityId = cleanPositiveInt(rawArgs.city_id);
-      const status =
-        typeof rawArgs.status === 'string' && VALID_CHECKIN_STATUSES.has(rawArgs.status)
-          ? rawArgs.status
-          : 'here';
+      const rawEta = cleanPositiveInt(rawArgs.eta_minutes);
+      const etaMinutes = rawEta !== undefined ? Math.min(90, Math.max(1, rawEta)) : undefined;
       const note = cleanOptionalString(rawArgs.note, 240);
       return {
         id,
         tool: 'check_in',
         tier: 'auto',
-        summary: status === 'left' ? `Mark left ${placeName}` : `Check in at ${placeName}`,
+        summary:
+          etaMinutes !== undefined
+            ? `On the way to ${placeName} (~${etaMinutes}m)`
+            : `Check in at ${placeName}`,
         args: {
           place_name: placeName,
-          status,
+          ...(etaMinutes !== undefined ? { eta_minutes: etaMinutes } : {}),
           ...(cityId !== undefined ? { city_id: cityId } : {}),
           ...(note ? { note } : {})
         }

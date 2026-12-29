@@ -43,7 +43,6 @@ export {
   deleteShoppingItem,
   saveTicketDoc,
   toggleDocCheck,
-  updateCheckInStatus,
   updateTravelerRole,
   upsertCheckIn,
   type SaveTicketInput

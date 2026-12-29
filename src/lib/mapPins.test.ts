@@ -20,7 +20,7 @@ describe('mapPins pure helpers', () => {
     expect(formatTimeAgo('2027-02-27T12:00:00Z', now)).toBe('2d ago');
   });
 
-  it('filters check-ins to current city (or global) within the last 24 hours', () => {
+  it('filters check-ins to current city (or global) within the active/last-seen window and orders active first', () => {
     const now = Date.parse('2027-03-02T12:00:00Z');
     const checkIns: CheckIn[] = [
       {
@@ -31,17 +31,38 @@ describe('mapPins pure helpers', () => {
         lng: 139.76,
         status: 'here',
         note: null,
-        updated_at: '2027-03-02T10:00:00Z'
+        updated_at: '2027-03-02T11:30:00Z'
+      },
+      {
+        traveler_id: 4,
+        city_id: 1,
+        place_name: 'Coffee Walk',
+        lat: 35.682,
+        lng: 139.762,
+        status: 'here',
+        note: null,
+        arriving_at: '2027-03-02T12:10:00Z',
+        updated_at: '2027-03-02T12:00:00Z'
+      },
+      {
+        traveler_id: 5,
+        city_id: 1,
+        place_name: 'Faded Last Seen',
+        lat: 35.683,
+        lng: 139.763,
+        status: 'here',
+        note: null,
+        updated_at: '2027-03-02T08:00:00Z'
       },
       {
         traveler_id: 2,
         city_id: 1,
-        place_name: 'Stale CheckIn',
+        place_name: 'Expired CheckIn',
         lat: 35.68,
         lng: 139.76,
         status: 'here',
         note: null,
-        updated_at: '2027-02-28T10:00:00Z'
+        updated_at: '2027-03-02T02:00:00Z'
       },
       {
         traveler_id: 3,
@@ -56,8 +77,7 @@ describe('mapPins pure helpers', () => {
     ];
 
     const recent = filterRecentCityCheckIns(checkIns, 1, now);
-    expect(recent).toHaveLength(1);
-    expect(recent[0].traveler_id).toBe(1);
+    expect(recent.map((c) => c.traveler_id)).toEqual([1, 4, 5]);
   });
 
   it('builds hotel, multi-location itinerary, and check-in pins while sanitizing unsafe URLs', () => {

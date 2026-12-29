@@ -35,7 +35,6 @@ import {
   saveTravelDay,
   toggleDocCheck,
   toggleItineraryRsvp,
-  updateCheckInStatus,
   updateCity,
   updateItineraryItem,
   updateTravelerRole,
@@ -381,21 +380,6 @@ export function useTripMutations({
     return null;
   }
 
-  async function handleMarkCheckInLeft(): Promise<string | null> {
-    const latest = tripDataRef.current;
-    if (!latest || !currentTraveler) return 'Trip data not loaded.';
-    const { nextData, error } = await updateCheckInStatus(
-      currentTraveler.id,
-      'left',
-      null,
-      latest,
-      useRemote
-    );
-    if (error) return error;
-    commitMutation(latest, nextData);
-    return null;
-  }
-
   async function handleClearCheckIn(): Promise<string | null> {
     const latest = tripDataRef.current;
     if (!latest || !currentTraveler) return 'Trip data not loaded.';
@@ -429,7 +413,6 @@ export function useTripMutations({
     handleSaveTravelDay,
     handleDeleteTravelDay,
     handleSaveCheckIn,
-    handleMarkCheckInLeft,
     handleClearCheckIn
   };
 }

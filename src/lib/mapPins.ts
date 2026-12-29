@@ -1,4 +1,11 @@
 import type { CheckIn, City, ItineraryItem, ItineraryLocation, Stay, Traveler } from '../data/types';
+import {
+  compareCheckInsForDisplay,
+  formatCheckInPinName,
+  formatCheckInPinSubtitle,
+  getCheckInState,
+  type VisibleCheckInPhase
+} from './checkIns';
 import { getItemLocations, getLocationPinKey } from './itineraryLocations';
 import type { SavedMapOrigin } from './mapOriginPrefs';
 import { haversineMeters } from './routing';
@@ -17,7 +24,8 @@ export interface MapPinItem {
   lat: number;
   lng: number;
   isUserHotel?: boolean;
-  checkInStatus?: 'here' | 'left';
+  checkInPhase?: VisibleCheckInPhase;
+  checkInEtaMinutes?: number | null;
   initials?: string;
   location?: ItineraryLocation | null;
   itemDate?: string | null;
@@ -110,10 +118,11 @@ export function filterRecentCityCheckIns(
   cityId: number,
   nowMs = Date.now()
 ): CheckIn[] {
-  const cutoff = nowMs - 24 * 60 * 60 * 1000;
-  return checkIns.filter(
-    (c) => (c.city_id === null || c.city_id === cityId) && new Date(c.updated_at).getTime() >= cutoff
-  );
+  return checkIns
+    .filter(
+      (c) => (c.city_id === null || c.city_id === cityId) && getCheckInState(c, nowMs).isVisible
+    )
+    .sort((a, b) => compareCheckInsForDisplay(a, b, nowMs));
 }
 
 export function buildCityMapPins(params: {
@@ -126,6 +135,7 @@ export function buildCityMapPins(params: {
   nowMs?: number;
 }): MapPinItem[] {
   const { cityId, stays, items, cityCheckIns, travelers, currentTravelerId, nowMs } = params;
+  const resolvedNowMs = nowMs ?? Date.now();
   const travelerById = new Map(travelers.map((t) => [t.id, t.display_name]));
   const travelerObjById = new Map(travelers.map((t) => [t.id, t]));
   const list: MapPinItem[] = [];
@@ -182,15 +192,18 @@ export function buildCityMapPins(params: {
   for (const ci of cityCheckIns) {
     const t = travelerObjById.get(ci.traveler_id);
     if (!t) continue;
+    const state = getCheckInState(ci, resolvedNowMs);
+    if (!state.isVisible || state.phase === 'expired') continue;
     list.push({
       key: `checkin-${ci.traveler_id}`,
       kind: 'checkin',
-      name: `${t.display_name} (${ci.status === 'here' ? 'Here' : 'Left'})`,
-      subtitle: `${ci.status === 'here' ? 'Checked in at' : 'Left'} ${ci.place_name} · ${formatTimeAgo(ci.updated_at, nowMs)}`,
+      name: formatCheckInPinName(t.display_name, state),
+      subtitle: formatCheckInPinSubtitle(ci, resolvedNowMs),
       details: ci.note,
       lat: ci.lat,
       lng: ci.lng,
-      checkInStatus: ci.status,
+      checkInPhase: state.phase,
+      checkInEtaMinutes: state.etaMinutes,
       initials: t.initials
     });
   }

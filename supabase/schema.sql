@@ -172,6 +172,7 @@ create table if not exists public.check_ins (
   lng double precision not null check (lng between -180 and 180),
   status text not null default 'here' check (status in ('here', 'left')),
   note text,
+  arriving_at timestamptz,
   updated_at timestamptz not null default now()
 );
 

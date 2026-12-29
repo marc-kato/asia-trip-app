@@ -31,6 +31,8 @@ import type { DocsSectionTab } from './components/DocsView';
 import type { OpenTravelDayRequest } from './components/TripOverviewView';
 import { UpdateBanner } from './components/UpdateBanner';
 import { useAppUpdate } from './lib/useAppUpdate';
+import { buildArrivingAtIso, clampEtaMinutes, getCheckInState } from './lib/checkIns';
+import { useCheckInClock } from './hooks/useCheckInClock';
 import { useToastNotifications } from './hooks/useToastNotifications';
 import { getLocalTodayIso, useTripSessionAndSync } from './hooks/useTripSessionAndSync';
 import { useTripMutations } from './hooks/useTripMutations';
@@ -340,7 +342,6 @@ export default function App() {
     handleSaveTravelDay,
     handleDeleteTravelDay,
     handleSaveCheckIn,
-    handleMarkCheckInLeft,
     handleClearCheckIn
   } = useTripMutations({
     tripDataRef,
@@ -359,6 +360,8 @@ export default function App() {
       setActiveCityId(fallbackCityId);
     }
   });
+
+  const checkInNowMs = useCheckInClock(tripData?.checkIns ?? []);
 
   if (!authChecked) {
     return (
@@ -600,8 +603,13 @@ export default function App() {
     place_name: string;
     lat: number;
     lng: number;
+    etaMinutes?: number | null;
   }) {
     if (!currentTraveler) return;
+    const eta =
+      typeof input.etaMinutes === 'number' && input.etaMinutes > 0
+        ? clampEtaMinutes(input.etaMinutes)
+        : null;
     const err = await handleSaveCheckIn({
       traveler_id: currentTraveler.id,
       city_id: input.city_id,
@@ -609,12 +617,24 @@ export default function App() {
       lat: input.lat,
       lng: input.lng,
       status: 'here',
+      arriving_at: eta !== null ? buildArrivingAtIso(eta) : null,
       note: null
     });
     if (err) {
       showErrorNotice(err);
+    } else if (eta !== null) {
+      showSuccessNotice(`On the way to ${input.place_name} (~${eta}m)`);
     } else {
       showSuccessNotice(`Checked in at ${input.place_name}!`);
+    }
+  }
+
+  async function handleQuickClearCheckIn() {
+    const err = await handleClearCheckIn();
+    if (err) {
+      showErrorNotice(err);
+    } else {
+      showSuccessNotice('Check-in cleared.');
     }
   }
 
@@ -692,12 +712,10 @@ export default function App() {
   const showOverviewForActiveTab =
     (activeTab === 'itinerary' || activeTab === 'stays') && allTripOverview;
 
-  // Count recent active "here" check-ins in the active city (within last 24h) to badge the Map tab
+  // Count active (On the way or Here) check-ins in the active city to badge the Map tab
   const activeHereCheckInCount = (tripData.checkIns ?? []).filter((ci) => {
-    if (ci.status !== 'here') return false;
     if (ci.city_id !== null && ci.city_id !== activeCity.id) return false;
-    const ageMs = Date.now() - new Date(ci.updated_at).getTime();
-    return Number.isFinite(ageMs) && ageMs <= 24 * 60 * 60 * 1000;
+    return getCheckInState(ci, checkInNowMs).isActive;
   }).length;
 
   return (
@@ -1112,6 +1130,7 @@ export default function App() {
                 setActiveTab('map');
               }}
               onQuickCheckIn={handleQuickCheckIn}
+              onClearCheckIn={handleQuickClearCheckIn}
               onMoveLocation={(item, locationIndex) => {
                 setMovingLocationTarget({ itemId: item.id, locationIndex });
               }}
@@ -1138,7 +1157,6 @@ export default function App() {
               currentTravelerId={currentTraveler.id}
               focusedPinKey={focusedPinKey}
               onSaveCheckIn={handleSaveCheckIn}
-              onMarkCheckInLeft={handleMarkCheckInLeft}
               onClearCheckIn={handleClearCheckIn}
             />
           </Suspense>

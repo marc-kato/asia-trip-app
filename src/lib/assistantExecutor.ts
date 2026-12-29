@@ -18,6 +18,11 @@ import {
   type AssistantAction,
   type AssistantLocationInput
 } from './assistantService';
+import {
+  buildArrivingAtIso,
+  clampEtaMinutes,
+  DEFAULT_ON_THE_WAY_MINUTES
+} from './checkIns';
 import { buildLocationFields, getItemLocations } from './itineraryLocations';
 import type { PlaceResult } from './placeSearch';
 import {
@@ -326,11 +331,57 @@ export async function executeAssistantAction(
 
       const cityId = typeof args.city_id === 'number' ? args.city_id : deps.activeCity.id;
       const targetCity = latest.cities.find((c) => c.id === cityId) ?? deps.activeCity;
-      const status = args.status === 'left' ? 'left' : 'here';
+      const rawEta =
+        typeof args.eta_minutes === 'number' && Number.isFinite(args.eta_minutes) && args.eta_minutes > 0
+          ? clampEtaMinutes(args.eta_minutes)
+          : args.status === 'on_the_way'
+            ? DEFAULT_ON_THE_WAY_MINUTES
+            : null;
+      const arrivingAt = rawEta !== null ? buildArrivingAtIso(rawEta) : null;
       const note = typeof args.note === 'string' ? args.note.trim() || null : null;
 
       const prevCheckIn =
         (latest.checkIns ?? []).find((c) => c.traveler_id === deps.currentTraveler.id) ?? null;
+
+      // Legacy fallback: if an older model ever sends status='left', treat it as clearing the pin
+      if (args.status === 'left') {
+        if (!prevCheckIn) {
+          return { error: null, detailText: 'You did not have an active check-in.' };
+        }
+        const { nextData, error } = await clearCheckIn(
+          deps.currentTraveler.id,
+          latest,
+          deps.useRemote
+        );
+        if (error) return { error };
+        commitMerged(deps, latest, nextData);
+        return {
+          error: null,
+          detailText: `Cleared check-in from ${prevCheckIn.place_name}.`,
+          undoLabel: 'Undo',
+          undoFn: async () => {
+            const cur = deps.getLatestData();
+            if (!cur) return 'Trip data unavailable.';
+            const res = await upsertCheckIn(
+              {
+                traveler_id: prevCheckIn.traveler_id,
+                city_id: prevCheckIn.city_id,
+                place_name: prevCheckIn.place_name,
+                lat: prevCheckIn.lat,
+                lng: prevCheckIn.lng,
+                status: prevCheckIn.status,
+                arriving_at: prevCheckIn.arriving_at ?? null,
+                note: prevCheckIn.note
+              },
+              cur,
+              deps.useRemote
+            );
+            if (res.error) return res.error;
+            commitMerged(deps, cur, res.nextData);
+            return null;
+          }
+        };
+      }
 
       const resolved = await resolveLocationForAssistant(placeName, targetCity, latest);
       const lat = resolved.location.lat ?? targetCity.center_lat;
@@ -345,7 +396,8 @@ export async function executeAssistantAction(
           place_name: finalName,
           lat,
           lng,
-          status,
+          status: 'here',
+          arriving_at: arrivingAt,
           note
         },
         freshBeforeSave,
@@ -357,8 +409,8 @@ export async function executeAssistantAction(
       return {
         error: null,
         detailText:
-          status === 'left'
-            ? `Updated status: left ${finalName}.`
+          rawEta !== null
+            ? `Marked on the way to ${finalName} (~${rawEta}m).`
             : `Checked in at ${finalName} (${targetCity.name}).`,
         undoLabel: 'Undo',
         undoFn: async () => {
@@ -373,6 +425,7 @@ export async function executeAssistantAction(
                 lat: prevCheckIn.lat,
                 lng: prevCheckIn.lng,
                 status: prevCheckIn.status,
+                arriving_at: prevCheckIn.arriving_at ?? null,
                 note: prevCheckIn.note
               },
               cur,
@@ -420,6 +473,7 @@ export async function executeAssistantAction(
               lat: prevCheckIn.lat,
               lng: prevCheckIn.lng,
               status: prevCheckIn.status,
+              arriving_at: prevCheckIn.arriving_at ?? null,
               note: prevCheckIn.note
             },
             cur,

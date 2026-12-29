@@ -15,6 +15,7 @@ import {
   ChevronUp,
   Clock,
   ExternalLink,
+  Footprints,
   Lightbulb,
   MapPin,
   Pencil,
@@ -41,6 +42,8 @@ import type {
   TransportBooking,
   Traveler
 } from '../data/types';
+import { useCheckInClock } from '../hooks/useCheckInClock';
+import { DEFAULT_ON_THE_WAY_MINUTES, getCheckInState } from '../lib/checkIns';
 import {
   compareItineraryItems,
   computeReorderedDayUpdates,
@@ -90,7 +93,9 @@ interface ItineraryViewProps {
     place_name: string;
     lat: number;
     lng: number;
+    etaMinutes?: number | null;
   }) => Promise<void>;
+  onClearCheckIn?: () => Promise<void>;
   onMoveLocation: (item: ItineraryItem, locationIndex: number) => void;
   onReorderItems: (updates: Array<{ id: number; sort_order: number }>) => Promise<void>;
 }
@@ -141,6 +146,7 @@ export function ItineraryView({
   onOpenTransport,
   onOpenMapCheckIns,
   onQuickCheckIn,
+  onClearCheckIn,
   onMoveLocation,
   onReorderItems
 }: ItineraryViewProps) {
@@ -287,13 +293,21 @@ export function ItineraryView({
 
   // Today on-the-ground essentials for this city
   const isTodayInThisCity = todayIso >= city.start_date && todayIso <= city.end_date;
+  const checkInNowMs = useCheckInClock(checkIns);
   const myCurrentCheckIn = useMemo(
     () => checkIns.find((c) => c.traveler_id === currentTravelerId) ?? null,
     [checkIns, currentTravelerId]
   );
+  const myCheckInState = useMemo(
+    () => (myCurrentCheckIn ? getCheckInState(myCurrentCheckIn, checkInNowMs) : null),
+    [myCurrentCheckIn, checkInNowMs]
+  );
   const activeCityHereCheckIns = useMemo(
-    () => filterRecentCityCheckIns(checkIns, city.id).filter((c) => c.status === 'here'),
-    [checkIns, city.id]
+    () =>
+      filterRecentCityCheckIns(checkIns, city.id, checkInNowMs).filter(
+        (c) => getCheckInState(c, checkInNowMs).isActive
+      ),
+    [checkIns, city.id, checkInNowMs]
   );
   const tonightStay = useMemo(() => {
     if (!isTodayInThisCity) return null;
@@ -619,6 +633,10 @@ export function ItineraryView({
                         .slice(0, 2)
                         .map((ci) => {
                           const name = travelerById.get(ci.traveler_id)?.display_name ?? 'Traveler';
+                          const state = getCheckInState(ci, checkInNowMs);
+                          if (state.phase === 'on_the_way') {
+                            return `${name} → ${ci.place_name} (~${state.etaMinutes ?? 1}m)`;
+                          }
                           return `${name} @ ${ci.place_name}`;
                         })
                         .join(' · ')}
@@ -1040,12 +1058,17 @@ export function ItineraryView({
                             : null;
                           const spotLabel = (spot.name || item.title).trim();
                           const spotKey = `${item.id}-loc-${spotIdx}`;
-                          const isCheckedInHere = Boolean(
+                          const isActiveAtSpot = Boolean(
                             myCurrentCheckIn &&
-                              myCurrentCheckIn.status === 'here' &&
+                              myCheckInState?.isActive &&
                               myCurrentCheckIn.city_id === city.id &&
-                              myCurrentCheckIn.place_name.trim().toLowerCase() === spotLabel.toLowerCase()
+                              myCurrentCheckIn.place_name.trim().toLowerCase() ===
+                                spotLabel.toLowerCase()
                           );
+                          const isCheckedInHere =
+                            isActiveAtSpot && myCheckInState?.phase === 'here';
+                          const isOnTheWayHere =
+                            isActiveAtSpot && myCheckInState?.phase === 'on_the_way';
                           const isCheckingIn = checkingInSpotKey === spotKey;
                           return (
                             <div
@@ -1132,40 +1155,141 @@ export function ItineraryView({
                                   Taxi Card
                                 </button>
                                 {onQuickCheckIn && (
-                                  <button
-                                    type="button"
-                                    disabled={isCheckingIn}
-                                    onClick={async () => {
-                                      setCheckingInSpotKey(spotKey);
-                                      try {
-                                        await onQuickCheckIn({
-                                          city_id: city.id,
-                                          place_name: spotLabel,
-                                          lat: spot.lat ?? city.center_lat,
-                                          lng: spot.lng ?? city.center_lng
-                                        });
-                                      } finally {
-                                        setCheckingInSpotKey((prev) => (prev === spotKey ? null : prev));
-                                      }
-                                    }}
-                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold transition disabled:opacity-60 ${
-                                      isCheckedInHere
-                                        ? 'bg-emerald-600 text-white border-emerald-600'
-                                        : 'bg-white hover:bg-emerald-50 text-slate-600 hover:text-emerald-800 border-slate-200 hover:border-emerald-300'
-                                    }`}
-                                    title={
-                                      isCheckedInHere
-                                        ? `Checked in at ${spotLabel}`
-                                        : `Check in at ${spotLabel} so the group knows you're here`
-                                    }
-                                  >
+                                  <>
                                     {isCheckedInHere ? (
-                                      <Check className="w-3 h-3 shrink-0" />
+                                      <button
+                                        type="button"
+                                        disabled={isCheckingIn}
+                                        onClick={async () => {
+                                          if (!onClearCheckIn) return;
+                                          setCheckingInSpotKey(spotKey);
+                                          try {
+                                            await onClearCheckIn();
+                                          } finally {
+                                            setCheckingInSpotKey((prev) =>
+                                              prev === spotKey ? null : prev
+                                            );
+                                          }
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold transition disabled:opacity-60 bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700"
+                                        title={
+                                          onClearCheckIn
+                                            ? `Checked in at ${spotLabel} (tap to clear)`
+                                            : `Checked in at ${spotLabel}`
+                                        }
+                                      >
+                                        <Check className="w-3 h-3 shrink-0" />
+                                        {isCheckingIn ? 'Clearing…' : 'Here'}
+                                      </button>
+                                    ) : isOnTheWayHere ? (
+                                      <>
+                                        <button
+                                          type="button"
+                                          disabled={isCheckingIn}
+                                          onClick={async () => {
+                                            if (!onClearCheckIn) return;
+                                            setCheckingInSpotKey(spotKey);
+                                            try {
+                                              await onClearCheckIn();
+                                            } finally {
+                                              setCheckingInSpotKey((prev) =>
+                                                prev === spotKey ? null : prev
+                                              );
+                                            }
+                                          }}
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold transition disabled:opacity-60 bg-indigo-600 text-white border-indigo-600 hover:bg-indigo-700"
+                                          title={
+                                            onClearCheckIn
+                                              ? `On the way to ${spotLabel} (tap to clear)`
+                                              : `On the way to ${spotLabel}`
+                                          }
+                                        >
+                                          <Footprints className="w-3 h-3 shrink-0" />
+                                          {isCheckingIn
+                                            ? 'Updating…'
+                                            : `On the way · ~${myCheckInState?.etaMinutes ?? 1}m`}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={isCheckingIn}
+                                          onClick={async () => {
+                                            setCheckingInSpotKey(spotKey);
+                                            try {
+                                              await onQuickCheckIn({
+                                                city_id: city.id,
+                                                place_name: spotLabel,
+                                                lat: spot.lat ?? city.center_lat,
+                                                lng: spot.lng ?? city.center_lng,
+                                                etaMinutes: null
+                                              });
+                                            } finally {
+                                              setCheckingInSpotKey((prev) =>
+                                                prev === spotKey ? null : prev
+                                              );
+                                            }
+                                          }}
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold transition disabled:opacity-60 bg-white hover:bg-emerald-50 text-emerald-700 border-emerald-200 hover:border-emerald-300"
+                                          title={`Mark yourself as arrived at ${spotLabel}`}
+                                        >
+                                          <Check className="w-3 h-3 shrink-0" />
+                                          I&apos;m Here
+                                        </button>
+                                      </>
                                     ) : (
-                                      <Radio className="w-3 h-3 text-emerald-600 shrink-0" />
+                                      <>
+                                        <button
+                                          type="button"
+                                          disabled={isCheckingIn}
+                                          onClick={async () => {
+                                            setCheckingInSpotKey(spotKey);
+                                            try {
+                                              await onQuickCheckIn({
+                                                city_id: city.id,
+                                                place_name: spotLabel,
+                                                lat: spot.lat ?? city.center_lat,
+                                                lng: spot.lng ?? city.center_lng,
+                                                etaMinutes: null
+                                              });
+                                            } finally {
+                                              setCheckingInSpotKey((prev) =>
+                                                prev === spotKey ? null : prev
+                                              );
+                                            }
+                                          }}
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold transition disabled:opacity-60 bg-white hover:bg-emerald-50 text-slate-600 hover:text-emerald-800 border-slate-200 hover:border-emerald-300"
+                                          title={`Check in at ${spotLabel} (auto-fades after 2 hrs)`}
+                                        >
+                                          <Radio className="w-3 h-3 text-emerald-600 shrink-0" />
+                                          {isCheckingIn ? 'Saving…' : 'Check In'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={isCheckingIn}
+                                          onClick={async () => {
+                                            setCheckingInSpotKey(spotKey);
+                                            try {
+                                              await onQuickCheckIn({
+                                                city_id: city.id,
+                                                place_name: spotLabel,
+                                                lat: spot.lat ?? city.center_lat,
+                                                lng: spot.lng ?? city.center_lng,
+                                                etaMinutes: DEFAULT_ON_THE_WAY_MINUTES
+                                              });
+                                            } finally {
+                                              setCheckingInSpotKey((prev) =>
+                                                prev === spotKey ? null : prev
+                                              );
+                                            }
+                                          }}
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold transition disabled:opacity-60 bg-white hover:bg-indigo-50 text-slate-600 hover:text-indigo-800 border-slate-200 hover:border-indigo-300"
+                                          title={`Tell the group you're on the way to ${spotLabel} (~${DEFAULT_ON_THE_WAY_MINUTES}m — flips to Here automatically even offline)`}
+                                        >
+                                          <Footprints className="w-3 h-3 text-indigo-600 shrink-0" />
+                                          On the way
+                                        </button>
+                                      </>
                                     )}
-                                    {isCheckingIn ? 'Checking in…' : isCheckedInHere ? 'Here' : 'Check In'}
-                                  </button>
+                                  </>
                                 )}
                               </div>
                               <PlaceInsightsBar

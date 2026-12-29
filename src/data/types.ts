@@ -152,6 +152,7 @@ export interface DocItem {
 }
 
 export type CheckInStatus = 'here' | 'left';
+export type CheckInPhase = 'on_the_way' | 'here' | 'last_seen' | 'expired';
 
 export interface CheckIn {
   traveler_id: number;
@@ -161,6 +162,7 @@ export interface CheckIn {
   lng: number;
   status: CheckInStatus;
   note: string | null;
+  arriving_at?: string | null;
   updated_at: string;
 }
 
