@@ -8,7 +8,9 @@ import {
   formatCheckInPinName,
   formatCheckInPinSubtitle,
   formatCheckInStripText,
-  getCheckInState
+  formatEtaMinutes,
+  getCheckInState,
+  resolveUntilTimeToIso
 } from './checkIns';
 
 function makeCheckIn(overrides: Partial<CheckIn> = {}): CheckIn {
@@ -92,7 +94,8 @@ describe('checkIns lifecycle helpers', () => {
     expect(estimateWalkMinutes(1600)).toBe(25);
     expect(estimateWalkMinutes(10000)).toBe(60);
     expect(clampEtaMinutes(0)).toBe(1);
-    expect(clampEtaMinutes(180)).toBe(90);
+    expect(clampEtaMinutes(180)).toBe(180);
+    expect(clampEtaMinutes(900)).toBe(720);
     expect(clampEtaMinutes(12.4)).toBe(12);
   });
 
@@ -130,5 +133,55 @@ describe('checkIns lifecycle helpers', () => {
 
     // Final seconds before arrival still show 1m until arriving_at is reached
     expect(getCheckInState(fiveMin, savedAt + 4 * 60_000 + 45_000).etaMinutes).toBe(1);
+  });
+
+  it('supports multi-hour On the way ETAs and formats hours + minutes cleanly', () => {
+    const startMs = Date.parse('2027-03-02T10:00:00Z');
+    const longTrip = makeCheckIn({
+      updated_at: '2027-03-02T10:00:00Z',
+      arriving_at: buildArrivingAtIso(95, startMs) // 1h 35m
+    });
+
+    const state = getCheckInState(longTrip, startMs);
+    expect(state.phase).toBe('on_the_way');
+    expect(state.etaMinutes).toBe(95);
+    expect(formatCheckInPinName('Marc', state)).toBe('Marc (On the way · ~1h 35m)');
+    expect(formatCheckInStripText(longTrip, startMs)).toBe('→ Glitch Coffee · ~1h 35m');
+    expect(formatEtaMinutes(60)).toBe('1h');
+    expect(formatEtaMinutes(135)).toBe('2h 15m');
+    expect(clampEtaMinutes(1000)).toBe(720);
+  });
+
+  it('honors custom expires_at for Here -> Last seen -> Expired transitions', () => {
+    const startMs = Date.parse('2027-03-02T10:00:00Z');
+    const fourHourStay = makeCheckIn({
+      updated_at: '2027-03-02T10:00:00Z',
+      expires_at: '2027-03-02T14:00:00Z'
+    });
+
+    // Still Here after 3.5h (past the default 2h window!)
+    expect(getCheckInState(fourHourStay, Date.parse('2027-03-02T13:30:00Z')).phase).toBe('here');
+    // Fades to Last seen right after 14:00
+    expect(getCheckInState(fourHourStay, Date.parse('2027-03-02T14:01:00Z')).phase).toBe(
+      'last_seen'
+    );
+    // Still Last seen 5h after expires_at
+    expect(getCheckInState(fourHourStay, Date.parse('2027-03-02T19:00:00Z')).phase).toBe(
+      'last_seen'
+    );
+    // Auto-hides 6h+ after expires_at
+    expect(getCheckInState(fourHourStay, Date.parse('2027-03-02T20:01:00Z')).phase).toBe(
+      'expired'
+    );
+
+    // Midnight rollover for local time picker (e.g., 22:30 -> 01:00 next day)
+    const lateNight = new Date(2027, 2, 2, 22, 30, 0).getTime();
+    const resolved = resolveUntilTimeToIso('01:00', lateNight);
+    expect(resolved).not.toBeNull();
+    const resolvedDate = new Date(resolved!);
+    expect(resolvedDate.getDate()).toBe(3);
+    expect(resolvedDate.getHours()).toBe(1);
+    expect(resolvedDate.getMinutes()).toBe(0);
+    expect(startMs).toBeGreaterThan(0);
   });
 });

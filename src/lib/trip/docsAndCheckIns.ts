@@ -10,6 +10,7 @@ import { supabase } from '../supabase';
 import {
   dbUpdateRequiredMessage,
   isMissingCheckInArrivingAtColumnError,
+  isMissingCheckInExpiresAtColumnError,
   isMissingRpcError,
   isPermanentDbError,
   makeId,
@@ -417,41 +418,56 @@ export async function upsertCheckIn(
   const normalizedInput: UpsertCheckInInput = {
     ...input,
     status: input.status ?? 'here',
-    arriving_at: input.arriving_at ?? null
+    arriving_at: input.arriving_at ?? null,
+    expires_at: input.expires_at ?? null
   };
 
   if (useRemote && supabase) {
     if (!navigator.onLine) {
       return { nextData: currentData, error: 'You need internet to share a check-in with the group.' };
     }
+
+    const payload: Record<string, unknown> = {
+      ...normalizedInput,
+      updated_at: now
+    };
     let res = await supabase
       .from('check_ins')
-      .upsert({ ...normalizedInput, updated_at: now }, { onConflict: 'traveler_id' })
+      .upsert(payload, { onConflict: 'traveler_id' })
       .select('*')
       .single();
 
-    if (res.error && isMissingCheckInArrivingAtColumnError(res.error)) {
-      if (normalizedInput.arriving_at) {
-        return {
-          nextData: currentData,
-          error: dbUpdateRequiredMessage('share an On the way ETA', '025_checkin_arriving_at')
-        };
+    // Retry cleanly if optional timestamp columns haven't been migrated yet
+    for (let attempt = 0; attempt < 2 && res.error; attempt++) {
+      if (isMissingCheckInExpiresAtColumnError(res.error)) {
+        if (normalizedInput.expires_at) {
+          return {
+            nextData: currentData,
+            error: dbUpdateRequiredMessage('set a custom check-in end time', '026_checkin_expires_at')
+          };
+        }
+        delete payload.expires_at;
+        res = await supabase
+          .from('check_ins')
+          .upsert(payload, { onConflict: 'traveler_id' })
+          .select('*')
+          .single();
+      } else if (isMissingCheckInArrivingAtColumnError(res.error)) {
+        if (normalizedInput.arriving_at) {
+          return {
+            nextData: currentData,
+            error: dbUpdateRequiredMessage('share an On the way ETA', '025_checkin_arriving_at')
+          };
+        }
+        delete payload.arriving_at;
+        res = await supabase
+          .from('check_ins')
+          .upsert(payload, { onConflict: 'traveler_id' })
+          .select('*')
+          .single();
+      } else {
+        break;
       }
-      const legacyPayload = {
-        traveler_id: normalizedInput.traveler_id,
-        city_id: normalizedInput.city_id,
-        place_name: normalizedInput.place_name,
-        lat: normalizedInput.lat,
-        lng: normalizedInput.lng,
-        status: normalizedInput.status,
-        note: normalizedInput.note,
-        updated_at: now
-      };
-      res = await supabase
-        .from('check_ins')
-        .upsert(legacyPayload, { onConflict: 'traveler_id' })
-        .select('*')
-        .single();
     }
 
     if (res.error || !res.data) {

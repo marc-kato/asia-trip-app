@@ -133,3 +133,11 @@ export function isMissingCheckInArrivingAtColumnError(
   const msg = error.message ?? '';
   return (error.code === '42703' || error.code === 'PGRST204') && msg.includes('arriving_at');
 }
+
+export function isMissingCheckInExpiresAtColumnError(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  const msg = error.message ?? '';
+  return (error.code === '42703' || error.code === 'PGRST204') && msg.includes('expires_at');
+}

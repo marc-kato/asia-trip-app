@@ -20,8 +20,10 @@ import {
 } from './assistantService';
 import {
   buildArrivingAtIso,
+  CHECKIN_MAX_HERE_DURATION_MINUTES,
   clampEtaMinutes,
-  DEFAULT_ON_THE_WAY_MINUTES
+  DEFAULT_ON_THE_WAY_MINUTES,
+  formatEtaMinutes
 } from './checkIns';
 import { buildLocationFields, getItemLocations } from './itineraryLocations';
 import type { PlaceResult } from './placeSearch';
@@ -337,7 +339,17 @@ export async function executeAssistantAction(
           : args.status === 'on_the_way'
             ? DEFAULT_ON_THE_WAY_MINUTES
             : null;
-      const arrivingAt = rawEta !== null ? buildArrivingAtIso(rawEta) : null;
+      const nowMs = Date.now();
+      const arrivalMs = rawEta !== null ? nowMs + rawEta * 60_000 : nowMs;
+      const arrivingAt = rawEta !== null ? buildArrivingAtIso(rawEta, nowMs) : null;
+      const rawDuration =
+        typeof args.duration_minutes === 'number' &&
+        Number.isFinite(args.duration_minutes) &&
+        args.duration_minutes > 0
+          ? Math.min(CHECKIN_MAX_HERE_DURATION_MINUTES, Math.max(15, Math.round(args.duration_minutes)))
+          : null;
+      const expiresAt =
+        rawDuration !== null ? new Date(arrivalMs + rawDuration * 60_000).toISOString() : null;
       const note = typeof args.note === 'string' ? args.note.trim() || null : null;
 
       const prevCheckIn =
@@ -371,6 +383,7 @@ export async function executeAssistantAction(
                 lng: prevCheckIn.lng,
                 status: prevCheckIn.status,
                 arriving_at: prevCheckIn.arriving_at ?? null,
+                expires_at: prevCheckIn.expires_at ?? null,
                 note: prevCheckIn.note
               },
               cur,
@@ -398,6 +411,7 @@ export async function executeAssistantAction(
           lng,
           status: 'here',
           arriving_at: arrivingAt,
+          expires_at: expiresAt,
           note
         },
         freshBeforeSave,
@@ -410,7 +424,7 @@ export async function executeAssistantAction(
         error: null,
         detailText:
           rawEta !== null
-            ? `Marked on the way to ${finalName} (~${rawEta}m).`
+            ? `Marked on the way to ${finalName} (~${formatEtaMinutes(rawEta)}).`
             : `Checked in at ${finalName} (${targetCity.name}).`,
         undoLabel: 'Undo',
         undoFn: async () => {
@@ -426,6 +440,7 @@ export async function executeAssistantAction(
                 lng: prevCheckIn.lng,
                 status: prevCheckIn.status,
                 arriving_at: prevCheckIn.arriving_at ?? null,
+                expires_at: prevCheckIn.expires_at ?? null,
                 note: prevCheckIn.note
               },
               cur,
@@ -474,6 +489,7 @@ export async function executeAssistantAction(
               lng: prevCheckIn.lng,
               status: prevCheckIn.status,
               arriving_at: prevCheckIn.arriving_at ?? null,
+              expires_at: prevCheckIn.expires_at ?? null,
               note: prevCheckIn.note
             },
             cur,

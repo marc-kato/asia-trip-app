@@ -31,7 +31,12 @@ import type { DocsSectionTab } from './components/DocsView';
 import type { OpenTravelDayRequest } from './components/TripOverviewView';
 import { UpdateBanner } from './components/UpdateBanner';
 import { useAppUpdate } from './lib/useAppUpdate';
-import { buildArrivingAtIso, clampEtaMinutes, getCheckInState } from './lib/checkIns';
+import {
+  buildArrivingAtIso,
+  clampEtaMinutes,
+  formatEtaMinutes,
+  getCheckInState
+} from './lib/checkIns';
 import { useCheckInClock } from './hooks/useCheckInClock';
 import { useToastNotifications } from './hooks/useToastNotifications';
 import { getLocalTodayIso, useTripSessionAndSync } from './hooks/useTripSessionAndSync';
@@ -618,12 +623,13 @@ export default function App() {
       lng: input.lng,
       status: 'here',
       arriving_at: eta !== null ? buildArrivingAtIso(eta) : null,
+      expires_at: null,
       note: null
     });
     if (err) {
       showErrorNotice(err);
     } else if (eta !== null) {
-      showSuccessNotice(`On the way to ${input.place_name} (~${eta}m)`);
+      showSuccessNotice(`On the way to ${input.place_name} (~${formatEtaMinutes(eta)})`);
     } else {
       showSuccessNotice(`Checked in at ${input.place_name}!`);
     }

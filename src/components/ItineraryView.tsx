@@ -43,7 +43,11 @@ import type {
   Traveler
 } from '../data/types';
 import { useCheckInClock } from '../hooks/useCheckInClock';
-import { DEFAULT_ON_THE_WAY_MINUTES, getCheckInState } from '../lib/checkIns';
+import {
+  DEFAULT_ON_THE_WAY_MINUTES,
+  formatEtaMinutes,
+  getCheckInState
+} from '../lib/checkIns';
 import {
   compareItineraryItems,
   computeReorderedDayUpdates,
@@ -635,7 +639,7 @@ export function ItineraryView({
                           const name = travelerById.get(ci.traveler_id)?.display_name ?? 'Traveler';
                           const state = getCheckInState(ci, checkInNowMs);
                           if (state.phase === 'on_the_way') {
-                            return `${name} → ${ci.place_name} (~${state.etaMinutes ?? 1}m)`;
+                            return `${name} → ${ci.place_name} (~${formatEtaMinutes(state.etaMinutes ?? 1)})`;
                           }
                           return `${name} @ ${ci.place_name}`;
                         })
@@ -1207,7 +1211,7 @@ export function ItineraryView({
                                           <Footprints className="w-3 h-3 shrink-0" />
                                           {isCheckingIn
                                             ? 'Updating…'
-                                            : `On the way · ~${myCheckInState?.etaMinutes ?? 1}m`}
+                                            : `On the way · ~${formatEtaMinutes(myCheckInState?.etaMinutes ?? 1)}`}
                                         </button>
                                         <button
                                           type="button"

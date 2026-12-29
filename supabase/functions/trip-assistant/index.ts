@@ -1065,7 +1065,12 @@ function buildFunctionDeclarations(canEditShared: boolean, hasPlacesSearch: bool
           eta_minutes: {
             type: 'integer',
             description:
-              'Optional minutes until arrival (1-90) when the traveler is heading there / on the way (e.g. 10 for a 10-minute walk). Omit when already there.'
+              'Optional minutes until arrival (1-720, up to 12 hours) when the traveler is heading there / on the way (e.g. 10 for a 10-minute walk, 90 for 1h 30m). Omit when already there.'
+          },
+          duration_minutes: {
+            type: 'integer',
+            description:
+              'Optional minutes to stay "Here" after arrival before auto-fading to Last seen (15-1440, default 120 = 2 hours).'
           },
           note: {
             type: 'string',
@@ -1783,19 +1788,28 @@ function validateAndSanitizeAction(
       if (!placeName) return null;
       const cityId = cleanPositiveInt(rawArgs.city_id);
       const rawEta = cleanPositiveInt(rawArgs.eta_minutes);
-      const etaMinutes = rawEta !== undefined ? Math.min(90, Math.max(1, rawEta)) : undefined;
+      const etaMinutes = rawEta !== undefined ? Math.min(720, Math.max(1, rawEta)) : undefined;
+      const rawDuration = cleanPositiveInt(rawArgs.duration_minutes);
+      const durationMinutes =
+        rawDuration !== undefined ? Math.min(1440, Math.max(15, rawDuration)) : undefined;
       const note = cleanOptionalString(rawArgs.note, 240);
+      const etaLabel =
+        etaMinutes !== undefined
+          ? etaMinutes >= 60
+            ? etaMinutes % 60 === 0
+              ? `${Math.floor(etaMinutes / 60)}h`
+              : `${Math.floor(etaMinutes / 60)}h ${etaMinutes % 60}m`
+            : `${etaMinutes}m`
+          : null;
       return {
         id,
         tool: 'check_in',
         tier: 'auto',
-        summary:
-          etaMinutes !== undefined
-            ? `On the way to ${placeName} (~${etaMinutes}m)`
-            : `Check in at ${placeName}`,
+        summary: etaLabel ? `On the way to ${placeName} (~${etaLabel})` : `Check in at ${placeName}`,
         args: {
           place_name: placeName,
           ...(etaMinutes !== undefined ? { eta_minutes: etaMinutes } : {}),
+          ...(durationMinutes !== undefined ? { duration_minutes: durationMinutes } : {}),
           ...(cityId !== undefined ? { city_id: cityId } : {}),
           ...(note ? { note } : {})
         }

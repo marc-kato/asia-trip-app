@@ -173,6 +173,7 @@ create table if not exists public.check_ins (
   status text not null default 'here' check (status in ('here', 'left')),
   note text,
   arriving_at timestamptz,
+  expires_at timestamptz,
   updated_at timestamptz not null default now()
 );
 

@@ -163,6 +163,7 @@ export interface CheckIn {
   status: CheckInStatus;
   note: string | null;
   arriving_at?: string | null;
+  expires_at?: string | null;
   updated_at: string;
 }
 

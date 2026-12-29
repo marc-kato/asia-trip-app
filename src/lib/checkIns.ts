@@ -1,14 +1,20 @@
 import type { CheckIn, CheckInPhase } from '../data/types';
 
-/** How long a traveler remains "Here" (green) after arrival before fading to "Last seen". */
+/** Default duration a traveler remains "Here" (green) after arrival when no custom expires_at is set. */
 export const CHECKIN_HERE_DURATION_MS = 2 * 60 * 60 * 1000;
 
-/** Total time after arrival a check-in remains visible before automatically disappearing. */
-export const CHECKIN_VISIBLE_DURATION_MS = 8 * 60 * 60 * 1000;
+/** How long a check-in remains visible as muted "Last seen" after "Here" ends. */
+export const CHECKIN_LAST_SEEN_DURATION_MS = 6 * 60 * 60 * 1000;
+
+/** Default total visibility window (2h Here + 6h Last seen = 8h). */
+export const CHECKIN_VISIBLE_DURATION_MS = CHECKIN_HERE_DURATION_MS + CHECKIN_LAST_SEEN_DURATION_MS;
 
 export const DEFAULT_ON_THE_WAY_MINUTES = 10;
-export const CHECKIN_MAX_ETA_MINUTES = 90;
+export const DEFAULT_HERE_DURATION_MINUTES = 120;
+export const CHECKIN_MAX_ETA_MINUTES = 12 * 60;
+export const CHECKIN_MAX_HERE_DURATION_MINUTES = 24 * 60;
 export const ON_THE_WAY_PRESET_MINUTES = [5, 10, 15, 20, 30] as const;
+export const HERE_DURATION_PRESET_MINUTES = [60, 120, 240] as const;
 
 export type VisibleCheckInPhase = Exclude<CheckInPhase, 'expired'>;
 
@@ -30,6 +36,8 @@ export interface CheckInDerivedState {
   etaMinutes: number | null;
   /** Effective arrival timestamp in epoch ms (arriving_at if after updated_at, else updated_at). */
   arrivalMs: number | null;
+  /** Epoch ms when "Here" automatically fades to "Last seen". */
+  expiresAtMs: number | null;
   /** True while the check-in should be rendered on the map (on_the_way, here, or last_seen). */
   isVisible: boolean;
   /** True while the traveler is actively heading there or currently there (not faded to last_seen). */
@@ -43,6 +51,46 @@ export function clampEtaMinutes(minutes: number): number {
 
 export function buildArrivingAtIso(etaMinutes: number, nowMs = Date.now()): string {
   return new Date(nowMs + clampEtaMinutes(etaMinutes) * 60_000).toISOString();
+}
+
+export function formatEtaMinutes(minutes: number): string {
+  const safe = Math.max(1, Math.round(minutes));
+  if (safe < 60) return `${safe}m`;
+  const hrs = Math.floor(safe / 60);
+  const rem = safe % 60;
+  return rem === 0 ? `${hrs}h` : `${hrs}h ${rem}m`;
+}
+
+export function formatLocalTimeInput(ms: number): string {
+  const d = new Date(ms);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export function formatShortClockTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+/**
+ * Resolves a local `HH:MM` clock string into an ISO timestamp after `referenceMs`.
+ * If the chosen time is earlier than or within 1 minute of `referenceMs` (e.g., picking
+ * 1:00 AM while checking in at 10:30 PM), it automatically rolls forward to the next day.
+ */
+export function resolveUntilTimeToIso(timeHHMM: string, referenceMs: number): string | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(timeHHMM.trim());
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+
+  const target = new Date(referenceMs);
+  target.setSeconds(0, 0);
+  target.setHours(hours, minutes, 0, 0);
+  if (target.getTime() <= referenceMs + 60_000) {
+    target.setDate(target.getDate() + 1);
+  }
+  return target.toISOString();
 }
 
 /**
@@ -75,6 +123,19 @@ export function getCheckInArrivalMs(
   return updatedMs;
 }
 
+export function getCheckInExpiresAtMs(
+  ci: Pick<CheckIn, 'expires_at'>,
+  arrivalMs: number
+): number {
+  if (ci.expires_at) {
+    const parsed = Date.parse(ci.expires_at);
+    if (Number.isFinite(parsed) && parsed > arrivalMs) {
+      return parsed;
+    }
+  }
+  return arrivalMs + CHECKIN_HERE_DURATION_MS;
+}
+
 /**
  * Derives a check-in's live phase purely from timestamps so
  * `on_the_way -> here -> last_seen -> expired` transitions work even offline.
@@ -82,7 +143,14 @@ export function getCheckInArrivalMs(
 export function getCheckInState(ci: CheckIn, nowMs = Date.now()): CheckInDerivedState {
   const updatedMs = Date.parse(ci.updated_at);
   if (!Number.isFinite(updatedMs)) {
-    return { phase: 'expired', etaMinutes: null, arrivalMs: null, isVisible: false, isActive: false };
+    return {
+      phase: 'expired',
+      etaMinutes: null,
+      arrivalMs: null,
+      expiresAtMs: null,
+      isVisible: false,
+      isActive: false
+    };
   }
 
   // Legacy rows explicitly marked 'left' fade directly as muted 'last_seen' until auto-hidden
@@ -93,6 +161,7 @@ export function getCheckInState(ci: CheckIn, nowMs = Date.now()): CheckInDerived
         phase: 'last_seen',
         etaMinutes: null,
         arrivalMs: updatedMs,
+        expiresAtMs: updatedMs,
         isVisible: true,
         isActive: false
       };
@@ -101,12 +170,14 @@ export function getCheckInState(ci: CheckIn, nowMs = Date.now()): CheckInDerived
       phase: 'expired',
       etaMinutes: null,
       arrivalMs: updatedMs,
+      expiresAtMs: updatedMs,
       isVisible: false,
       isActive: false
     };
   }
 
   const arrivalMs = getCheckInArrivalMs(ci) ?? updatedMs;
+  const expiresAtMs = getCheckInExpiresAtMs(ci, arrivalMs);
   const effectiveNowMs = Math.max(nowMs, updatedMs);
 
   if (effectiveNowMs < arrivalMs) {
@@ -115,27 +186,29 @@ export function getCheckInState(ci: CheckIn, nowMs = Date.now()): CheckInDerived
       phase: 'on_the_way',
       etaMinutes,
       arrivalMs,
+      expiresAtMs,
       isVisible: true,
       isActive: true
     };
   }
 
-  const sinceArrivalMs = nowMs - arrivalMs;
-  if (sinceArrivalMs <= CHECKIN_HERE_DURATION_MS) {
+  if (effectiveNowMs <= expiresAtMs) {
     return {
       phase: 'here',
       etaMinutes: null,
       arrivalMs,
+      expiresAtMs,
       isVisible: true,
       isActive: true
     };
   }
 
-  if (sinceArrivalMs <= CHECKIN_VISIBLE_DURATION_MS) {
+  if (effectiveNowMs <= expiresAtMs + CHECKIN_LAST_SEEN_DURATION_MS) {
     return {
       phase: 'last_seen',
       etaMinutes: null,
       arrivalMs,
+      expiresAtMs,
       isVisible: true,
       isActive: false
     };
@@ -145,6 +218,7 @@ export function getCheckInState(ci: CheckIn, nowMs = Date.now()): CheckInDerived
     phase: 'expired',
     etaMinutes: null,
     arrivalMs,
+    expiresAtMs,
     isVisible: false,
     isActive: false
   };
@@ -164,7 +238,7 @@ export function formatCheckInPinName(
   state: CheckInDerivedState
 ): string {
   if (state.phase === 'on_the_way') {
-    return `${displayName} (On the way${state.etaMinutes ? ` · ~${state.etaMinutes}m` : ''})`;
+    return `${displayName} (On the way${state.etaMinutes ? ` · ~${formatEtaMinutes(state.etaMinutes)}` : ''})`;
   }
   if (state.phase === 'here') return `${displayName} (Here)`;
   return `${displayName} (Last seen)`;
@@ -174,10 +248,13 @@ export function formatCheckInPinSubtitle(ci: CheckIn, nowMs = Date.now()): strin
   const state = getCheckInState(ci, nowMs);
   const refMs = state.arrivalMs ?? Date.parse(ci.updated_at);
   if (state.phase === 'on_the_way') {
-    return `On the way to ${ci.place_name} · ~${state.etaMinutes ?? 1}m`;
+    return `On the way to ${ci.place_name} · ~${formatEtaMinutes(state.etaMinutes ?? 1)}`;
   }
   const ago = Number.isFinite(refMs) ? formatRelativeMs(refMs, nowMs) : 'recently';
   if (state.phase === 'here') {
+    if (ci.expires_at && state.expiresAtMs !== null) {
+      return `Here at ${ci.place_name} · until ${formatShortClockTime(state.expiresAtMs)}`;
+    }
     return `Here at ${ci.place_name} · ${ago}`;
   }
   return `Last seen at ${ci.place_name} · ${ago}`;
@@ -187,7 +264,7 @@ export function formatCheckInStripText(ci: CheckIn, nowMs = Date.now()): string 
   const state = getCheckInState(ci, nowMs);
   const refMs = state.arrivalMs ?? Date.parse(ci.updated_at);
   if (state.phase === 'on_the_way') {
-    return `→ ${ci.place_name} · ~${state.etaMinutes ?? 1}m`;
+    return `→ ${ci.place_name} · ~${formatEtaMinutes(state.etaMinutes ?? 1)}`;
   }
   const ago = Number.isFinite(refMs) ? formatRelativeMs(refMs, nowMs) : 'recently';
   if (state.phase === 'here') {

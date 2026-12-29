@@ -281,6 +281,7 @@ export function buildCompactTripContext(
         phase: state.phase,
         eta_minutes: state.etaMinutes,
         arriving_at: ci.arriving_at ?? null,
+        expires_at: ci.expires_at ?? null,
         note: truncateText(ci.note, 100),
         updated_at: ci.updated_at
       };

@@ -61,6 +61,7 @@ import {
   DEFAULT_ON_THE_WAY_MINUTES,
   estimateWalkMinutes,
   formatCheckInStripText,
+  formatEtaMinutes,
   getCheckInState
 } from '../lib/checkIns';
 import {
@@ -1331,7 +1332,7 @@ export function CityMapView({
                       <Radio className="w-3.5 h-3.5 shrink-0" />
                     )}
                     {myCheckInState.phase === 'on_the_way'
-                      ? `On the way · ${myCheckInState.etaMinutes ?? 1}m`
+                      ? `On the way · ${formatEtaMinutes(myCheckInState.etaMinutes ?? 1)}`
                       : 'Here'}
                   </button>
                   <button
@@ -1768,6 +1769,7 @@ export function CityMapView({
                   lng: selectedPin.lng,
                   status: 'here',
                   arriving_at: etaMinutes === null ? null : buildArrivingAtIso(etaMinutes),
+                  expires_at: null,
                   note: null
                 });
                 if (err) window.alert(err);
@@ -1807,7 +1809,7 @@ export function CityMapView({
                   <>
                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-600 text-white text-xs font-semibold">
                       <Footprints className="w-3.5 h-3.5" />
-                      On the way · ~{myCheckInState?.etaMinutes ?? 1}m
+                      On the way · ~{formatEtaMinutes(myCheckInState?.etaMinutes ?? 1)}
                     </span>
                     <button
                       type="button"
@@ -1844,12 +1846,12 @@ export function CityMapView({
                       disabled={quickCheckInBusy !== null}
                       onClick={() => handlePinQuickCheckIn(suggestedEtaMinutes)}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold transition disabled:opacity-60"
-                      title={`Tell the group you're heading to ${selectedPin.name} (~${suggestedEtaMinutes}m — flips to Here automatically even offline)`}
+                      title={`Tell the group you're heading to ${selectedPin.name} (~${formatEtaMinutes(suggestedEtaMinutes)} — flips to Here automatically even offline)`}
                     >
                       <Footprints className="w-3.5 h-3.5 text-indigo-600" />
                       {quickCheckInBusy === 'on_the_way'
                         ? 'Saving…'
-                        : `On the way (~${suggestedEtaMinutes}m)`}
+                        : `On the way (~${formatEtaMinutes(suggestedEtaMinutes)})`}
                     </button>
                   </>
                 )}
