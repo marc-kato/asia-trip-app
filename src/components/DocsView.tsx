@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Bell,
   CalendarPlus,
@@ -86,6 +86,15 @@ export function DocsView({
       setSectionTab(sectionRequest.section);
     }
   }, [sectionRequest]);
+
+  const didMountSectionRef = useRef(false);
+  useLayoutEffect(() => {
+    if (!didMountSectionRef.current) {
+      didMountSectionRef.current = true;
+      return;
+    }
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [sectionTab, sectionRequest?.nonce]);
 
   const selectedTraveler = travelers.find((t) => t.id === selectedTravelerId) ?? currentTraveler;
   const isOwnList = selectedTraveler.id === currentTraveler.id;

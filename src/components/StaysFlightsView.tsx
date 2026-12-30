@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Building2,
@@ -315,6 +315,15 @@ export function StaysFlightsView({
       setSectionTab(sectionRequest.section);
     }
   }, [sectionRequest]);
+
+  const didMountSectionRef = useRef(false);
+  useLayoutEffect(() => {
+    if (!didMountSectionRef.current) {
+      didMountSectionRef.current = true;
+      return;
+    }
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [sectionTab, sectionRequest?.nonce]);
 
   const travelerById = useMemo(() => new Map(travelers.map((t) => [t.id, t])), [travelers]);
   const cityById = useMemo(() => new Map(allCities.map((c) => [c.id, c])), [allCities]);

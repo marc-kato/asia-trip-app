@@ -268,12 +268,13 @@ export default function App() {
     activeCityIdRef.current = activeCityId;
   }, [activeCityId]);
 
-  // Reset scroll to the top when switching tabs (unless jumping to a specific plan)
+  // Reset scroll to the top when switching tabs, cities, or All Trip overview
+  // (unless jumping to a specific plan in a city itinerary)
   useLayoutEffect(() => {
-    if (activeTab === 'itinerary' && focusedPlanRequest) return;
+    if (activeTab === 'itinerary' && !allTripOverview && focusedPlanRequest) return;
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab]);
+  }, [activeTab, activeCityId, allTripOverview]);
 
   // Quick Cmd+K / Ctrl+K shortcut to open offline search on desktop
   useEffect(() => {
@@ -950,6 +951,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
+                  if (showOverviewForActiveTab) {
+                    window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+                    return;
+                  }
                   setAllTripOverview(true);
                   setFocusedPlanRequest(null);
                 }}
@@ -970,6 +975,10 @@ export default function App() {
                   key={c.id}
                   type="button"
                   onClick={() => {
+                    if (active) {
+                      window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+                      return;
+                    }
                     if (activeTab === 'stays' || activeTab === 'itinerary') {
                       setAllTripOverview(false);
                     }
@@ -1292,7 +1301,13 @@ export default function App() {
             <button
               key={id}
               type="button"
-              onClick={() => setActiveTab(id)}
+              onClick={() => {
+                if (active) {
+                  window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+                } else {
+                  setActiveTab(id);
+                }
+              }}
               aria-label={ariaLabel}
               aria-current={active ? 'page' : undefined}
               className={`flex flex-col items-center gap-0.5 py-1 rounded-xl text-[11px] font-semibold transition ${
