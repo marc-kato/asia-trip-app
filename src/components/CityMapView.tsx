@@ -33,7 +33,7 @@ import {
 } from 'lucide-react';
 import type { CheckIn, City, ItineraryItem, Stay, Traveler } from '../data/types';
 import type { UpsertCheckInInput } from '../lib/tripService';
-import { CheckInModal } from './CheckInModal';
+import { CheckInModal, type CheckInModalDraft } from './CheckInModal';
 import { SetStartAreaModal } from './SetStartAreaModal';
 import { PlaceInsightsBar } from './PlaceInsightsBar';
 import { TaxiCardModal, type TaxiCardTarget } from './TaxiCardModal';
@@ -58,7 +58,6 @@ import {
 import { loadSavedMapOrigin, saveMapOrigin, type SavedMapOrigin } from '../lib/mapOriginPrefs';
 import { useCheckInClock } from '../hooks/useCheckInClock';
 import {
-  buildArrivingAtIso,
   CHECKIN_PHASE_COLORS,
   CHECKIN_PHASE_LABELS,
   clampEtaMinutes,
@@ -290,11 +289,20 @@ export function CityMapView({
   const [cachedCityIds, setCachedCityIds] = useState<number[]>(() => loadCachedCityIds());
   const [offlineCacheOpen, setOfflineCacheOpen] = useState(false);
   const [checkInModalOpen, setCheckInModalOpen] = useState(false);
-  const [quickCheckInBusy, setQuickCheckInBusy] = useState<'here' | 'on_the_way' | 'clear' | null>(
-    null
-  );
+  const [checkInDraft, setCheckInDraft] = useState<CheckInModalDraft | null>(null);
+  const [quickCheckInBusy, setQuickCheckInBusy] = useState<'here' | 'clear' | null>(null);
   const [startAreaModalOpen, setStartAreaModalOpen] = useState(false);
   const [taxiTarget, setTaxiTarget] = useState<TaxiCardTarget | null>(null);
+
+  function openCheckInModal(draft: CheckInModalDraft | null = null) {
+    setCheckInDraft(draft);
+    setCheckInModalOpen(true);
+  }
+
+  function closeCheckInModal() {
+    setCheckInModalOpen(false);
+    setCheckInDraft(null);
+  }
 
   const checkInNowMs = useCheckInClock(checkIns);
 
@@ -1372,7 +1380,7 @@ export function CityMapView({
                 >
                   <button
                     type="button"
-                    onClick={() => setCheckInModalOpen(true)}
+                    onClick={() => openCheckInModal()}
                     className="inline-flex items-center gap-1 pl-2.5 pr-2 py-1.5 hover:bg-black/10 transition"
                     title="Update your check-in"
                   >
@@ -1401,7 +1409,7 @@ export function CityMapView({
               ) : (
                 <button
                   type="button"
-                  onClick={() => setCheckInModalOpen(true)}
+                  onClick={() => openCheckInModal()}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-slate-200 bg-white text-slate-700 hover:border-teal-600 text-xs font-semibold whitespace-nowrap transition"
                   title="Check in, set On the way, or update your pin"
                 >
@@ -1859,7 +1867,7 @@ export function CityMapView({
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setCheckInModalOpen(true)}
+                onClick={() => openCheckInModal()}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold transition"
               >
                 <Radio className="w-3.5 h-3.5 text-teal-700" />
@@ -1896,16 +1904,23 @@ export function CityMapView({
               );
             const isHereHere = isCheckedInAtSelected && myCheckInState?.phase === 'here';
             const isOnTheWayHere = isCheckedInAtSelected && myCheckInState?.phase === 'on_the_way';
+            const hasActiveRouteEta = Boolean(directionsOpen && route && !locatingForDirections);
+            const hasWalkEstimate = straightMeters !== null && straightMeters > 100;
             const suggestedEtaMinutes =
-              directionsOpen && route && !locatingForDirections
+              hasActiveRouteEta && route
                 ? clampEtaMinutes(Math.round(route.durationSeconds / 60))
-                : straightMeters !== null && straightMeters > 100
+                : hasWalkEstimate
                   ? estimateWalkMinutes(straightMeters)
                   : DEFAULT_ON_THE_WAY_MINUTES;
+            const suggestedEtaSourceLabel = hasActiveRouteEta
+              ? `Active ${travelMode} route from ${activeOrigin.name}`
+              : hasWalkEstimate
+                ? `Est. walk from ${activeOrigin.name}`
+                : undefined;
 
-            async function handlePinQuickCheckIn(etaMinutes: number | null) {
+            async function handlePinQuickHere() {
               if (!selectedPin) return;
-              setQuickCheckInBusy(etaMinutes === null ? 'here' : 'on_the_way');
+              setQuickCheckInBusy('here');
               try {
                 const err = await onSaveCheckIn({
                   traveler_id: currentTravelerId,
@@ -1914,7 +1929,7 @@ export function CityMapView({
                   lat: selectedPin.lat,
                   lng: selectedPin.lng,
                   status: 'here',
-                  arriving_at: etaMinutes === null ? null : buildArrivingAtIso(etaMinutes),
+                  arriving_at: null,
                   expires_at: null,
                   note: null
                 });
@@ -1953,14 +1968,19 @@ export function CityMapView({
                   </>
                 ) : isOnTheWayHere ? (
                   <>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-600 text-white text-xs font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => openCheckInModal()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition"
+                      title="Tap to adjust your arrival time or note"
+                    >
                       <Footprints className="w-3.5 h-3.5" />
                       On the way · ~{formatEtaMinutes(myCheckInState?.etaMinutes ?? 1)}
-                    </span>
+                    </button>
                     <button
                       type="button"
                       disabled={quickCheckInBusy !== null}
-                      onClick={() => handlePinQuickCheckIn(null)}
+                      onClick={handlePinQuickHere}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold transition disabled:opacity-60"
                     >
                       <Check className="w-3.5 h-3.5" />
@@ -1980,7 +2000,7 @@ export function CityMapView({
                     <button
                       type="button"
                       disabled={quickCheckInBusy !== null}
-                      onClick={() => handlePinQuickCheckIn(null)}
+                      onClick={handlePinQuickHere}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold transition disabled:opacity-60"
                       title={`Check in at ${selectedPin.name} (auto-fades after 2 hrs)`}
                     >
@@ -1990,14 +2010,21 @@ export function CityMapView({
                     <button
                       type="button"
                       disabled={quickCheckInBusy !== null}
-                      onClick={() => handlePinQuickCheckIn(suggestedEtaMinutes)}
+                      onClick={() =>
+                        openCheckInModal({
+                          placeName: selectedPin.name,
+                          lat: selectedPin.lat,
+                          lng: selectedPin.lng,
+                          mode: 'on_the_way',
+                          etaMinutes: suggestedEtaMinutes,
+                          etaSourceLabel: suggestedEtaSourceLabel
+                        })
+                      }
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold transition disabled:opacity-60"
-                      title={`Tell the group you're heading to ${selectedPin.name} (~${formatEtaMinutes(suggestedEtaMinutes)} — flips to Here automatically even offline)`}
+                      title={`Set your ETA to ${selectedPin.name} (defaults to ~${formatEtaMinutes(suggestedEtaMinutes)})`}
                     >
                       <Footprints className="w-3.5 h-3.5 text-indigo-600" />
-                      {quickCheckInBusy === 'on_the_way'
-                        ? 'Saving…'
-                        : `On the way (~${formatEtaMinutes(suggestedEtaMinutes)})`}
+                      {`On the way (~${formatEtaMinutes(suggestedEtaMinutes)})`}
                     </button>
                   </>
                 )}
@@ -2266,8 +2293,10 @@ export function CityMapView({
             .filter((p) => p.kind !== 'checkin')
             .slice(0, 12)
             .map((p) => ({ key: p.key, name: p.name, lat: p.lat, lng: p.lng }))}
+          origin={{ name: activeOrigin.name, lat: activeOrigin.lat, lng: activeOrigin.lng }}
+          initialDraft={checkInDraft}
           nowMs={checkInNowMs}
-          onClose={() => setCheckInModalOpen(false)}
+          onClose={closeCheckInModal}
           onSave={onSaveCheckIn}
           onClear={onClearCheckIn}
         />

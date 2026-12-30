@@ -1,4 +1,5 @@
 import type { CheckIn, CheckInPhase } from '../data/types';
+import { haversineMeters } from './routing';
 
 /** Default duration a traveler remains "Here" (green) after arrival when no custom expires_at is set. */
 export const CHECKIN_HERE_DURATION_MS = 2 * 60 * 60 * 1000;
@@ -14,6 +15,7 @@ export const DEFAULT_HERE_DURATION_MINUTES = 120;
 export const CHECKIN_MAX_ETA_MINUTES = 12 * 60;
 export const CHECKIN_MAX_HERE_DURATION_MINUTES = 12 * 60;
 export const ON_THE_WAY_PRESET_MINUTES = [5, 10, 15, 20, 30] as const;
+export const ON_THE_WAY_ADD_MINUTES = [5, 10, 15] as const;
 export const HERE_DURATION_PRESET_MINUTES = [15, 30, 60, 120, 240] as const;
 
 export type VisibleCheckInPhase = Exclude<CheckInPhase, 'expired'>;
@@ -96,7 +98,7 @@ export function resolveUntilTimeToIso(timeHHMM: string, referenceMs: number): st
 /**
  * Estimates walking minutes from straight-line distance in meters.
  * Uses a 1.25x street-grid factor at ~4.8 km/h (~64 m/min straight-line),
- * clamped to 5..60 minutes so quick buttons always show a sensible ETA.
+ * clamped to 5..CHECKIN_MAX_ETA_MINUTES so Hours/Minutes pickers reflect real walk times.
  */
 export function estimateWalkMinutes(straightDistanceMeters: number): number {
   if (!Number.isFinite(straightDistanceMeters) || straightDistanceMeters <= 0) {
@@ -106,7 +108,30 @@ export function estimateWalkMinutes(straightDistanceMeters: number): number {
   if (rawMinutes <= 5) return 5;
   if (rawMinutes <= 15) return Math.round(rawMinutes);
   const roundedToFive = Math.round(rawMinutes / 5) * 5;
-  return Math.min(60, Math.max(15, roundedToFive));
+  return Math.min(CHECKIN_MAX_ETA_MINUTES, Math.max(15, roundedToFive));
+}
+
+/**
+ * Estimates walking minutes between two lat/lng coordinates.
+ * Returns null when the points are essentially the same spot (<= 100m apart).
+ */
+export function estimateWalkMinutesBetween(
+  from: { lat: number; lng: number },
+  to: { lat: number; lng: number }
+): number | null {
+  const straightMeters = haversineMeters(from.lat, from.lng, to.lat, to.lng);
+  if (!Number.isFinite(straightMeters) || straightMeters <= 100) {
+    return null;
+  }
+  return estimateWalkMinutes(straightMeters);
+}
+
+/**
+ * Adds a relative minute adjustment (e.g. +10m to finish getting ready) to an ETA,
+ * clamping cleanly to the valid 1..CHECKIN_MAX_ETA_MINUTES range.
+ */
+export function addEtaMinutes(currentMinutes: number, deltaMinutes: number): number {
+  return clampEtaMinutes(clampEtaMinutes(currentMinutes) + deltaMinutes);
 }
 
 export function getCheckInArrivalMs(

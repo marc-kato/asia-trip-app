@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { CheckIn } from '../data/types';
 import {
+  addEtaMinutes,
   buildArrivingAtIso,
   clampEtaMinutes,
   compareCheckInsForDisplay,
   estimateWalkMinutes,
+  estimateWalkMinutesBetween,
   formatCheckInPinName,
   formatCheckInPinSubtitle,
   formatCheckInStripText,
@@ -88,15 +90,28 @@ describe('checkIns lifecycle helpers', () => {
     expect(old.isVisible).toBe(false);
   });
 
-  it('estimates sensible walking ETAs and clamps manual ETAs', () => {
+  it('estimates sensible walking ETAs (including multi-hour walks) and clamps manual/buffer ETAs', () => {
     expect(estimateWalkMinutes(200)).toBe(5);
     expect(estimateWalkMinutes(640)).toBe(10);
     expect(estimateWalkMinutes(1600)).toBe(25);
-    expect(estimateWalkMinutes(10000)).toBe(60);
+    expect(estimateWalkMinutes(10000)).toBe(155);
+    expect(estimateWalkMinutes(100000)).toBe(720);
     expect(clampEtaMinutes(0)).toBe(1);
     expect(clampEtaMinutes(180)).toBe(180);
     expect(clampEtaMinutes(900)).toBe(720);
     expect(clampEtaMinutes(12.4)).toBe(12);
+
+    // Coordinate walk estimates return null for same spot (<= 100m) and walk minutes otherwise
+    expect(
+      estimateWalkMinutesBetween({ lat: 35.695, lng: 139.761 }, { lat: 35.695, lng: 139.761 })
+    ).toBeNull();
+    expect(
+      estimateWalkMinutesBetween({ lat: 35.6895, lng: 139.6917 }, { lat: 35.698, lng: 139.6917 })
+    ).toBe(15);
+
+    // Relative ETA buffer additions (e.g. walk time + 10m to finish getting ready)
+    expect(addEtaMinutes(12, 10)).toBe(22);
+    expect(addEtaMinutes(715, 10)).toBe(720);
   });
 
   it('sorts here first, then on_the_way, then last_seen', () => {
