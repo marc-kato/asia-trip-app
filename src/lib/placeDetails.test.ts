@@ -3,6 +3,8 @@ import {
   evaluatePlaceHoursForPlan,
   formatPriceLevel,
   formatPriceRange,
+  getCachedTaxiLocalInfo,
+  getTaxiDriverPhrase,
   parseTimeLabelMinutes,
   type GooglePlaceDetails
 } from './placeDetails';
@@ -164,5 +166,20 @@ describe('evaluatePlaceHoursForPlan', () => {
     expect(res.dayLabel).toBe('Today');
     expect(res.isClosedDay).toBe(true);
     expect(res.timeConflict).toBe('Closed Wed');
+  });
+});
+
+describe('offline taxi driver phrases & cache lookup', () => {
+  it('returns polite local-script driver phrases for trip languages', () => {
+    expect(getTaxiDriverPhrase('zh-HK')?.local).toBeTruthy();
+    expect(getTaxiDriverPhrase('lo')?.local).toBeTruthy();
+    expect(getTaxiDriverPhrase('th')?.local).toBeTruthy();
+    expect(getTaxiDriverPhrase(null)).toBeNull();
+    expect(getTaxiDriverPhrase('unknown-lang')).toBeNull();
+  });
+
+  it('returns null safely for uncached taxi place lookups', () => {
+    expect(getCachedTaxiLocalInfo('ChIJuncached', 'th')).toBeNull();
+    expect(getCachedTaxiLocalInfo(null, 'th')).toBeNull();
   });
 });

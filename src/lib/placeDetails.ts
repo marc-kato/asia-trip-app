@@ -350,6 +350,35 @@ export async function fetchPlaceDetailsBatch(
   return out;
 }
 
+const TAXI_DRIVER_PHRASES: Record<string, { local: string; english: string }> = {
+  'zh-HK': { local: '唔該，去呢個地址', english: 'Please take me to this address' },
+  'zh-TW': { local: '請問可以載我去這個地址嗎？', english: 'Please take me to this address' },
+  'zh-CN': { local: '请带我去这个地址', english: 'Please take me to this address' },
+  th: { local: 'กรุณาไปส่งที่อยู่ตามนี้ครับ/ค่ะ', english: 'Please take me to this address' },
+  lo: { local: 'ກະລຸນາພາໄປທີ່ຢູ່ນີ້', english: 'Please take me to this address' },
+  ja: { local: 'この住所までお願いします', english: 'Please take me to this address' },
+  ko: { local: '이 주소로 가 주세요', english: 'Please take me to this address' },
+  vi: { local: 'Làm ơn đưa tôi đến địa chỉ này', english: 'Please take me to this address' },
+  km: { local: 'សូមជូនខ្ញុំទៅអាសយដ្ឋាននេះ', english: 'Please take me to this address' },
+  id: { local: 'Tolong antar saya ke alamat ini', english: 'Please take me to this address' },
+  ms: { local: 'Tolong hantar saya ke alamat ini', english: 'Please take me to this address' }
+};
+
+export function getTaxiDriverPhrase(
+  languageCode: string | null | undefined
+): { local: string; english: string } | null {
+  if (!languageCode) return null;
+  return TAXI_DRIVER_PHRASES[languageCode] ?? null;
+}
+
+export function getCachedTaxiLocalInfo(
+  placeId: string | null | undefined,
+  languageCode: string | null | undefined
+): TaxiLocalInfo | null {
+  if (!placeId || !languageCode) return null;
+  return taxiCache.get(`${placeId}::${languageCode}`) ?? null;
+}
+
 export async function fetchTaxiLocalInfo(
   placeId: string,
   languageCode: string

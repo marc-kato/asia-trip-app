@@ -13,6 +13,7 @@ import { clearPlaceSearchCache } from '../lib/placeSearch';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { mergeTripDataMutation } from '../lib/tripMerge';
 import { fetchTripData, flushPendingMutations } from '../lib/tripService';
+import { useTripRealtime } from './useTripRealtime';
 
 const LAST_USER_EMAIL_KEY = 'asia-2027-last-email';
 const SUPABASE_AUTH_STORAGE_KEY = 'asia-2027-auth';
@@ -234,44 +235,58 @@ export function useTripSessionAndSync({
     [activeCityIdRef, onSelectCityId]
   );
 
-  const refreshData = useCallback(async () => {
-    const seq = ++refreshSeqRef.current;
-    setSyncing(true);
-    try {
-      const result = await fetchTripData(
-        hasLiveSession || hasOfflineCachedAuth,
-        effectiveOwnerUserId
-      );
-      if (seq !== refreshSeqRef.current) return;
-      if (result.droppedCount > 0) {
-        showErrorNotice(
-          result.droppedCount === 1
-            ? '1 offline change could not be synced (insufficient permission or item removed) and was discarded.'
-            : `${result.droppedCount} offline changes could not be synced and were discarded.`
+  const refreshData = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      const seq = ++refreshSeqRef.current;
+      if (!opts?.silent) {
+        setSyncing(true);
+      }
+      try {
+        const result = await fetchTripData(
+          hasLiveSession || hasOfflineCachedAuth,
+          effectiveOwnerUserId
         );
+        if (seq !== refreshSeqRef.current) return;
+        if (result.droppedCount > 0) {
+          showErrorNotice(
+            result.droppedCount === 1
+              ? '1 offline change could not be synced (insufficient permission or item removed) and was discarded.'
+              : `${result.droppedCount} offline changes could not be synced and were discarded.`
+          );
+        }
+        if (result.data) {
+          commitTripData(result.data);
+          setLoadError(null);
+          resolveCityAfterFetch(result.data.cities);
+        } else if (result.error) {
+          setLoadError(result.error);
+        }
+        setPendingCount(result.pendingCount);
+        setLoadedOnce(true);
+        lastAutoSyncRef.current = Date.now();
+      } finally {
+        if (seq === refreshSeqRef.current) {
+          setSyncing(false);
+        }
       }
-      if (result.data) {
-        commitTripData(result.data);
-        setLoadError(null);
-        resolveCityAfterFetch(result.data.cities);
-      } else if (result.error) {
-        setLoadError(result.error);
-      }
-      setPendingCount(result.pendingCount);
-      setLoadedOnce(true);
-    } finally {
-      if (seq === refreshSeqRef.current) {
-        setSyncing(false);
-      }
+    },
+    [
+      hasLiveSession,
+      hasOfflineCachedAuth,
+      effectiveOwnerUserId,
+      commitTripData,
+      resolveCityAfterFetch,
+      showErrorNotice
+    ]
+  );
+
+  const realtimeStatus = useTripRealtime({
+    enabled: hasLiveSession,
+    isOnline,
+    onRemoteChange: () => {
+      void refreshData({ silent: true });
     }
-  }, [
-    hasLiveSession,
-    hasOfflineCachedAuth,
-    effectiveOwnerUserId,
-    commitTripData,
-    resolveCityAfterFetch,
-    showErrorNotice
-  ]);
+  });
 
   // Initial load once authorized, offline-cached, or in preview mode (keyed on user ID, not session object ref)
   useEffect(() => {
@@ -366,6 +381,7 @@ export function useTripSessionAndSync({
     isOnline,
     syncing,
     pendingCount,
+    realtimeStatus,
     hasOfflineCachedAuth,
     useRemote,
     hasLiveSession,

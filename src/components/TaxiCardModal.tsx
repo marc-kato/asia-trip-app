@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Car, Loader2, MapPin, Phone, X } from 'lucide-react';
+import { Car, Check, Copy, Loader2, MapPin, Phone, WifiOff, X } from 'lucide-react';
 import type { City } from '../data/types';
 import {
   fetchTaxiLocalInfo,
+  getCachedTaxiLocalInfo,
   getLocalLanguageForCity,
+  getTaxiDriverPhrase,
   type TaxiLocalInfo
 } from '../lib/placeDetails';
 import { resolveGooglePlaceIdForTarget } from '../lib/placeSearch';
@@ -26,15 +28,25 @@ interface TaxiCardModalProps {
 
 export function TaxiCardModal({ target, onClose }: TaxiCardModalProps) {
   const localLang = getLocalLanguageForCity(target.city);
+  const driverPhrase = getTaxiDriverPhrase(localLang?.code);
+  const cachedLocal = getCachedTaxiLocalInfo(target.googlePlaceId, localLang?.code);
   const canLookupLocal = Boolean(
-    localLang &&
+    !cachedLocal &&
+      localLang &&
       navigator.onLine &&
       (target.googlePlaceId || target.name.trim() || target.address?.trim())
   );
   const [loading, setLoading] = useState(canLookupLocal);
-  const [localInfo, setLocalInfo] = useState<TaxiLocalInfo | null>(null);
+  const [localInfo, setLocalInfo] = useState<TaxiLocalInfo | null>(cachedLocal);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
+    const cached = getCachedTaxiLocalInfo(target.googlePlaceId, localLang?.code);
+    if (cached) {
+      setLocalInfo(cached);
+      setLoading(false);
+      return;
+    }
     if (!localLang || !navigator.onLine) {
       setLocalInfo(null);
       setLoading(false);
@@ -103,6 +115,30 @@ export function TaxiCardModal({ target, onClose }: TaxiCardModalProps) {
   const showLocalBlock = Boolean(
     localInfo && (hasDistinctLocalName || hasDistinctLocalAddress)
   );
+  const isOfflineWithoutLocal = Boolean(!loading && !navigator.onLine && localLang && !showLocalBlock);
+
+  async function handleCopyAddress() {
+    const parts: string[] = [];
+    if (showLocalBlock && localInfo) {
+      if (localInfo.localName) parts.push(localInfo.localName);
+      if (localInfo.localAddress) parts.push(localInfo.localAddress);
+    }
+    if (target.name && !parts.includes(target.name)) {
+      parts.push(target.name);
+    }
+    if (target.address && target.address !== target.name && !parts.includes(target.address)) {
+      parts.push(target.address);
+    }
+    const text = parts.join('\n').trim();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard API unavailable
+    }
+  }
 
   return (
     <ModalShell onClose={onClose} ariaLabel="Show to Taxi">
@@ -124,6 +160,16 @@ export function TaxiCardModal({ target, onClose }: TaxiCardModalProps) {
       </div>
 
       <div className="p-5 overflow-y-auto space-y-4">
+        {/* Offline-ready local-script courtesy phrase for the driver */}
+        {driverPhrase && (
+          <div className="rounded-xl bg-slate-900 text-white px-4 py-3 text-center space-y-0.5">
+            <div className="text-lg sm:text-xl font-bold leading-snug tracking-wide">
+              {driverPhrase.local}
+            </div>
+            <div className="text-[11px] text-slate-300">{driverPhrase.english}</div>
+          </div>
+        )}
+
         {loading ? (
           <div className="py-8 flex flex-col items-center justify-center gap-2 text-xs text-slate-500">
             <Loader2 className="w-5 h-5 animate-spin text-teal-700" />
@@ -177,15 +223,42 @@ export function TaxiCardModal({ target, onClose }: TaxiCardModalProps) {
               )}
             </div>
 
-            {target.phone && (
-              <a
-                href={`tel:${target.phone.replace(/[^\d+]/g, '')}`}
-                className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-2 transition"
-              >
-                <Phone className="w-4 h-4 text-teal-700" />
-                {target.phone}
-              </a>
+            {isOfflineWithoutLocal && (
+              <div className="flex items-center gap-2 rounded-xl bg-slate-100 border border-slate-200 px-3 py-2 text-[11px] text-slate-600">
+                <WifiOff className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span>Offline — showing English address &amp; local driver phrase.</span>
+              </div>
             )}
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={handleCopyAddress}
+                className="flex-1 min-w-[140px] py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-2 transition"
+              >
+                {copied ? (
+                  <>
+                    <Check className="w-4 h-4 text-emerald-600" />
+                    Copied Address
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4 text-teal-700" />
+                    Copy Address
+                  </>
+                )}
+              </button>
+
+              {target.phone && (
+                <a
+                  href={`tel:${target.phone.replace(/[^\d+]/g, '')}`}
+                  className="flex-1 min-w-[140px] py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-2 transition"
+                >
+                  <Phone className="w-4 h-4 text-teal-700" />
+                  {target.phone}
+                </a>
+              )}
+            </div>
 
             {showLocalBlock && (
               <p className="text-[10px] text-slate-400 text-right">Powered by Google</p>

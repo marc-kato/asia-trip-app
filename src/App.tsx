@@ -152,6 +152,7 @@ function clearPersistedAssistantMessages(): void {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('itinerary');
+  const [mapEverOpened, setMapEverOpened] = useState(false);
   const [activeCityId, setActiveCityId] = useState<number | null>(null);
   const activeCityIdRef = useRef<number | null>(null);
   const [allTripOverview, setAllTripOverview] = useState<boolean>(false);
@@ -212,6 +213,7 @@ export default function App() {
   } = useToastNotifications();
 
   const handleResetUiState = useCallback(() => {
+    setMapEverOpened(false);
     setPlanModalOpen(false);
     setEditingItem(null);
     setMovingLocationTarget(null);
@@ -244,6 +246,7 @@ export default function App() {
     isOnline,
     syncing,
     pendingCount,
+    realtimeStatus,
     hasOfflineCachedAuth,
     useRemote,
     hasLiveSession,
@@ -260,6 +263,12 @@ export default function App() {
     showErrorNotice,
     clearToasts
   });
+
+  useEffect(() => {
+    if (activeTab === 'map') {
+      setMapEverOpened(true);
+    }
+  }, [activeTab]);
 
   useEffect(() => {
     activeCityIdRef.current = activeCityId;
@@ -401,7 +410,7 @@ export default function App() {
           <div className="flex gap-2">
             <button
               type="button"
-              onClick={refreshData}
+              onClick={() => void refreshData()}
               className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-xs font-semibold"
             >
               Retry Sync
@@ -438,7 +447,7 @@ export default function App() {
           <div className="flex gap-2">
             <button
               type="button"
-              onClick={refreshData}
+              onClick={() => void refreshData()}
               className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-xs font-semibold"
             >
               Retry Sync
@@ -871,7 +880,11 @@ export default function App() {
                     ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
                     : 'bg-emerald-50 text-emerald-700 border-emerald-200'
               }`}
-              title="Tap to sync latest trip data and check for app updates"
+              title={
+                realtimeStatus === 'connected'
+                  ? 'Live sync active · Tap to refresh or check for app updates'
+                  : 'Tap to sync latest trip data and check for app updates'
+              }
             >
               {syncing ? (
                 <RefreshCw className="w-3 h-3 animate-spin" />
@@ -1145,27 +1158,33 @@ export default function App() {
           )
         )}
 
-        {activeTab === 'map' && currentTraveler && (
-          <Suspense
-            fallback={
-              <div className="h-[420px] rounded-3xl bg-white border border-slate-200 flex items-center justify-center text-xs text-slate-500">
-                Loading interactive map…
-              </div>
-            }
+        {(activeTab === 'map' || mapEverOpened) && currentTraveler && (
+          <div
+            className={activeTab === 'map' ? undefined : 'hidden'}
+            aria-hidden={activeTab !== 'map'}
           >
-            <CityMapView
-              city={activeCity}
-              cities={barCities}
-              stays={tripData.stays}
-              items={tripData.itineraryItems}
-              travelers={tripData.travelers}
-              checkIns={tripData.checkIns ?? []}
-              currentTravelerId={currentTraveler.id}
-              focusedPinKey={focusedPinKey}
-              onSaveCheckIn={handleSaveCheckIn}
-              onClearCheckIn={handleClearCheckIn}
-            />
-          </Suspense>
+            <Suspense
+              fallback={
+                <div className="h-[420px] rounded-3xl bg-white border border-slate-200 flex items-center justify-center text-xs text-slate-500">
+                  Loading interactive map…
+                </div>
+              }
+            >
+              <CityMapView
+                isActive={activeTab === 'map'}
+                city={activeCity}
+                cities={barCities}
+                stays={tripData.stays}
+                items={tripData.itineraryItems}
+                travelers={tripData.travelers}
+                checkIns={tripData.checkIns ?? []}
+                currentTravelerId={currentTraveler.id}
+                focusedPinKey={focusedPinKey}
+                onSaveCheckIn={handleSaveCheckIn}
+                onClearCheckIn={handleClearCheckIn}
+              />
+            </Suspense>
+          </div>
         )}
 
         {activeTab === 'stays' && currentTraveler && (

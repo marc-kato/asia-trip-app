@@ -50,6 +50,63 @@ export function markCityCached(cityId: number): number[] {
   return next;
 }
 
+let persistentStoragePromise: Promise<boolean> | null = null;
+
+/**
+ * Asks the browser to mark origin storage (IndexedDB + Cache Storage) as persistent
+ * so mobile browsers (especially iOS Safari) are less likely to evict offline trip
+ * snapshots and downloaded map tiles mid-trip.
+ */
+export function requestPersistentStorage(): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !navigator.storage) {
+    return Promise.resolve(false);
+  }
+  if (!persistentStoragePromise) {
+    persistentStoragePromise = (async () => {
+      try {
+        if (typeof navigator.storage.persisted === 'function') {
+          const already = await navigator.storage.persisted();
+          if (already) return true;
+        }
+        if (typeof navigator.storage.persist === 'function') {
+          return await navigator.storage.persist();
+        }
+        return false;
+      } catch {
+        return false;
+      }
+    })();
+  }
+  return persistentStoragePromise;
+}
+
+export function resetPersistentStorageCacheForTest(): void {
+  persistentStoragePromise = null;
+}
+
+export async function getOfflineStorageStatus(): Promise<{
+  persisted: boolean;
+  usedMb: number | null;
+} | null> {
+  if (typeof navigator === 'undefined' || !navigator.storage) return null;
+  try {
+    const persisted =
+      typeof navigator.storage.persisted === 'function'
+        ? await navigator.storage.persisted()
+        : false;
+    let usedMb: number | null = null;
+    if (typeof navigator.storage.estimate === 'function') {
+      const est = await navigator.storage.estimate();
+      if (typeof est.usage === 'number' && Number.isFinite(est.usage) && est.usage >= 0) {
+        usedMb = Math.round((est.usage / (1024 * 1024)) * 10) / 10;
+      }
+    }
+    return { persisted, usedMb };
+  } catch {
+    return null;
+  }
+}
+
 function collectFontStacks(styleJson: StyleJson): string[] {
   const stacks = new Set<string>();
   for (const layer of styleJson.layers ?? []) {
@@ -167,6 +224,8 @@ export async function cacheCityMapForOffline(
   if (!('caches' in window)) {
     throw new Error('Offline Cache Storage is not supported in this browser.');
   }
+
+  void requestPersistentStorage();
 
   const [styleCache, tileCache] = await Promise.all([
     caches.open(STYLE_CACHE_NAME),

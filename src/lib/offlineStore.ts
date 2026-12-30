@@ -1,5 +1,6 @@
 import { openDB, type IDBPDatabase } from 'idb';
 import type { TripData } from '../data/fallbackSeed';
+import { requestPersistentStorage } from './mapCache';
 
 export type PendingMutation =
   | { id: string; seq?: number; table: 'itinerary_items'; action: 'insert'; payload: Record<string, unknown>; tempId: number; createdAt: string }
@@ -127,6 +128,7 @@ export async function saveCachedTrip(data: TripData, ownerUserId?: string | null
       await db.put(SNAPSHOT_STORE, ownerUserId, OWNER_KEY);
     }
     await db.put(SNAPSHOT_STORE, data, TRIP_KEY);
+    void requestPersistentStorage();
   } catch {
     // Ignore storage quota errors in private browsing
   }

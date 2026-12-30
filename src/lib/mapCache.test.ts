@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { City } from '../data/types';
 import {
   buildCityTileUrls,
   cacheCityMapForOffline,
-  DEFAULT_MAX_OFFLINE_TILES
+  DEFAULT_MAX_OFFLINE_TILES,
+  getOfflineStorageStatus,
+  requestPersistentStorage,
+  resetPersistentStorageCacheForTest
 } from './mapCache';
 
 const TOKYO: City = {
@@ -79,5 +82,35 @@ describe('cacheCityMapForOffline abort handling', () => {
     await expect(
       cacheCityMapForOffline(TOKYO, [], undefined, controller.signal)
     ).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('persistent offline storage helpers', () => {
+  const originalNavigator = globalThis.navigator;
+
+  afterEach(() => {
+    resetPersistentStorageCacheForTest();
+    Object.defineProperty(globalThis, 'navigator', {
+      value: originalNavigator,
+      configurable: true
+    });
+  });
+
+  it('requests persistent storage once and reports offline storage usage', async () => {
+    const persisted = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const persist = vi.fn().mockResolvedValue(true);
+    const estimate = vi.fn().mockResolvedValue({ usage: 12.6 * 1024 * 1024 });
+
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { storage: { persisted, persist, estimate } },
+      configurable: true
+    });
+
+    expect(await requestPersistentStorage()).toBe(true);
+    expect(await requestPersistentStorage()).toBe(true);
+    expect(persist).toHaveBeenCalledTimes(1);
+
+    const status = await getOfflineStorageStatus();
+    expect(status).toEqual({ persisted: true, usedMb: 12.6 });
   });
 });

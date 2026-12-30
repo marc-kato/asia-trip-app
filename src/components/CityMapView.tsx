@@ -50,7 +50,11 @@ import {
   type TravelMode,
   type TurnIconKind
 } from '../lib/routing';
-import { cacheCityMapForOffline, loadCachedCityIds } from '../lib/mapCache';
+import {
+  cacheCityMapForOffline,
+  getOfflineStorageStatus,
+  loadCachedCityIds
+} from '../lib/mapCache';
 import { loadSavedMapOrigin, saveMapOrigin, type SavedMapOrigin } from '../lib/mapOriginPrefs';
 import { useCheckInClock } from '../hooks/useCheckInClock';
 import {
@@ -79,6 +83,7 @@ import {
 export type { MapPinItem };
 
 interface CityMapViewProps {
+  isActive?: boolean;
   city: City;
   cities?: City[];
   stays: Stay[];
@@ -144,6 +149,7 @@ function TurnIcon({ kind, className = 'w-6 h-6' }: { kind: TurnIconKind; classNa
 }
 
 export function CityMapView({
+  isActive = true,
   city,
   cities = [],
   stays,
@@ -155,6 +161,10 @@ export function CityMapView({
   onSaveCheckIn,
   onClearCheckIn
 }: CityMapViewProps) {
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+  const pendingCityJumpRef = useRef(false);
+  const pendingFocusTargetRef = useRef<{ lat: number; lng: number } | null>(null);
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const mapLoadedRef = useRef(false);
@@ -584,9 +594,12 @@ export function CityMapView({
       );
       if (!mountedRef.current || controller.signal.aborted) return;
       setCachedCityIds(loadCachedCityIds());
+      const storageStatus = cachedCount > 0 ? await getOfflineStorageStatus() : null;
+      if (!mountedRef.current || controller.signal.aborted) return;
+      const storageNote = storageStatus?.persisted ? ' · storage protected' : '';
       setCacheLabel(
         cachedCount > 0
-          ? `Cached ${city.name} map (${cachedCount} tiles & fonts ready offline${failedCount > 0 ? `, ${failedCount} skipped` : ''})`
+          ? `Cached ${city.name} map (${cachedCount} tiles & fonts ready offline${failedCount > 0 ? `, ${failedCount} skipped` : ''}${storageNote})`
           : `Could not cache ${city.name} tiles right now. Try again on Wi-Fi.`
       );
     } catch (err) {
@@ -667,9 +680,12 @@ export function CityMapView({
 
       if (!mountedRef.current || controller.signal.aborted) return;
       setCachedCityIds(loadCachedCityIds());
+      const storageStatus = completedCities > 0 ? await getOfflineStorageStatus() : null;
+      if (!mountedRef.current || controller.signal.aborted) return;
+      const storageNote = storageStatus?.persisted ? ' · storage protected' : '';
       setCacheLabel(
         completedCities > 0
-          ? `Offline ready: cached ${completedCities} ${completedCities === 1 ? 'city' : 'cities'} (${totalTiles} tiles & fonts${failedCities > 0 ? `, ${failedCities} failed` : ''})`
+          ? `Offline ready: cached ${completedCities} ${completedCities === 1 ? 'city' : 'cities'} (${totalTiles} tiles & fonts${failedCities > 0 ? `, ${failedCities} failed` : ''}${storageNote})`
           : 'Could not cache city maps right now. Try again on Wi-Fi.'
       );
     } catch (err) {
@@ -701,18 +717,43 @@ export function CityMapView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Ensure the map canvas starts visible at the top when opening the Map tab (including after lazy load)
+  // Resize MapLibre canvas and apply any deferred city/pin jumps whenever the Map tab is shown
   useLayoutEffect(() => {
+    if (!isActive) return;
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+
+    const map = mapRef.current;
+    if (map) {
+      map.resize();
+      if (pendingFocusTargetRef.current) {
+        const target = pendingFocusTargetRef.current;
+        pendingFocusTargetRef.current = null;
+        pendingCityJumpRef.current = false;
+        map.jumpTo({
+          center: [target.lng, target.lat],
+          zoom: Math.max(map.getZoom(), 14)
+        });
+      } else if (pendingCityJumpRef.current) {
+        pendingCityJumpRef.current = false;
+        const origin = activeOriginRef.current;
+        map.jumpTo({
+          center: [origin.lng, origin.lat],
+          zoom: origin.isFallbackCenter ? 12.2 : 13.8
+        });
+      }
+    }
+
     const rafId = window.requestAnimationFrame(() => {
       window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+      mapRef.current?.resize();
     });
     return () => window.cancelAnimationFrame(rafId);
-  }, []);
+  }, [isActive]);
 
   useEffect(() => {
     if (!focusedPinKey) {
       lastAppliedFocusRef.current = null;
+      pendingFocusTargetRef.current = null;
       return;
     }
     if (lastAppliedFocusRef.current === focusedPinKey) return;
@@ -721,6 +762,10 @@ export function CityMapView({
     lastAppliedFocusRef.current = focusedPinKey;
     setSelectedKey(focusedPinKey);
     setFilterKind((prev) => (prev === 'all' || prev === target.kind ? prev : 'all'));
+    if (!isActiveRef.current) {
+      pendingFocusTargetRef.current = { lat: target.lat, lng: target.lng };
+      return;
+    }
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
     if (mapRef.current && mapLoadedRef.current) {
       mapRef.current.flyTo({
@@ -857,6 +902,10 @@ export function CityMapView({
     drawRouteOnMap(null, travelMode);
 
     if (focusedPinKey && pins.some((p) => p.key === focusedPinKey)) return;
+    if (!isActiveRef.current) {
+      pendingCityJumpRef.current = true;
+      return;
+    }
     map.flyTo({
       center: [activeOrigin.lng, activeOrigin.lat],
       zoom: activeOrigin.isFallbackCenter ? 12.2 : 13.8,
