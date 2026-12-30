@@ -183,7 +183,6 @@ export function TripOverviewView({
   const [scopeMode, setScopeMode] = useState<'mine' | 'everyone'>('mine');
   const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
   const [travelerPickerOpen, setTravelerPickerOpen] = useState(false);
-  const [showCalendar, setShowCalendar] = useState(true);
   const [selectedCalendarMonthKey, setSelectedCalendarMonthKey] = useState<string | null>(null);
   const [reorderMode, setReorderMode] = useState(false);
 
@@ -646,14 +645,6 @@ export function TripOverviewView({
                 Today
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setShowCalendar((v) => !v)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:border-teal-600 text-xs font-semibold text-slate-700 shrink-0 transition"
-            >
-              <CalendarDays className="w-3.5 h-3.5 text-teal-700" />
-              {showCalendar ? 'Hide Cal' : 'Mini Cal'}
-            </button>
             {canEdit && (
               <>
                 <button
@@ -796,7 +787,7 @@ export function TripOverviewView({
       )}
 
       {/* Compact Monthly Mini Calendar (Tap any date to jump; Prev/Next for multi-month trips) */}
-      {showCalendar && activeCalendarMonth && (
+      {activeCalendarMonth && (
         <div className="bg-white border border-slate-200 rounded-2xl p-3 space-y-2 shadow-2xs">
           {calendarMonths.length > 1 ? (
             <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
