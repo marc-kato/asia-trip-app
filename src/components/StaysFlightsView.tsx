@@ -1369,27 +1369,27 @@ export function StaysFlightsView({
             <div className="flex items-center gap-1.5 flex-wrap shrink-0">
               <button
                 type="button"
-                onClick={() => openAddTransport(transportKindFilter === 'all' ? 'bus' : transportKindFilter)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition"
+                onClick={() => openAddStay()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition"
               >
                 <Plus className="w-3.5 h-3.5" />
-                Transit
+                Stay
               </button>
               <button
                 type="button"
                 onClick={openAddFlight}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 transition"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Flight
               </button>
               <button
                 type="button"
-                onClick={() => openAddStay()}
+                onClick={() => openAddTransport(transportKindFilter === 'all' ? 'bus' : transportKindFilter)}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition"
               >
                 <Plus className="w-3.5 h-3.5" />
-                Stay
+                Transit
               </button>
             </div>
           )}

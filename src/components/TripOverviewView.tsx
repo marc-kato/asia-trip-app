@@ -656,7 +656,7 @@ export function TripOverviewView({
                   onClick={() =>
                     onAddTravelDay(tripDates.length > 0 ? addDaysIso(tripDates[0], -1) : '2027-01-03')
                   }
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 shrink-0 transition"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 transition"
                   title="Add a custom travel day card"
                 >
                   <Plus className="w-3.5 h-3.5" />
