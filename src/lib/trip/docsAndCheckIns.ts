@@ -7,6 +7,7 @@ import {
   updateQueuedInsertPayload
 } from '../offlineStore';
 import { supabase } from '../supabase';
+import { formatAddTravelerDbError, validateNewTravelerInput } from '../travelerAdmin';
 import {
   dbUpdateRequiredMessage,
   isMissingCheckInArrivingAtColumnError,
@@ -16,6 +17,7 @@ import {
   makeId,
   makeTempId,
   type NewDocInput,
+  type NewTravelerInput,
   type UpsertCheckInInput
 } from './shared';
 
@@ -555,4 +557,68 @@ export async function updateTravelerRole(
   };
   await saveCachedTrip(nextData);
   return { nextData, error: null };
+}
+
+export async function addTraveler(
+  input: NewTravelerInput,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; traveler: Traveler | null; error: string | null }> {
+  const validated = validateNewTravelerInput(input, currentData.travelers);
+  if (!validated.ok) {
+    return { nextData: currentData, traveler: null, error: validated.error };
+  }
+
+  const clean = validated.value;
+
+  if (useRemote && supabase) {
+    if (!navigator.onLine) {
+      return {
+        nextData: currentData,
+        traveler: null,
+        error: 'You need internet to add a traveler.'
+      };
+    }
+
+    const { data, error } = await supabase
+      .from('travelers')
+      .insert({
+        display_name: clean.display_name,
+        initials: clean.initials,
+        color: clean.color,
+        role: clean.role,
+        email: clean.email
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      return {
+        nextData: currentData,
+        traveler: null,
+        error: formatAddTravelerDbError(error)
+      };
+    }
+
+    const created = data as Traveler;
+    const nextData: TripData = {
+      ...currentData,
+      travelers: [...currentData.travelers, created],
+      lastSyncedAt: new Date().toISOString()
+    };
+    await saveCachedTrip(nextData);
+    return { nextData, traveler: created, error: null };
+  }
+
+  const created: Traveler = {
+    ...clean,
+    id: makeTempId(),
+    auth_user_id: null
+  };
+  const nextData: TripData = {
+    ...currentData,
+    travelers: [...currentData.travelers, created]
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, traveler: created, error: null };
 }

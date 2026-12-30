@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createFallbackTripData } from '../data/fallbackSeed';
 import { clearOfflineData, loadCachedTrip, saveCachedTrip } from './offlineStore';
 import {
+  addTraveler,
   batchUpdateDayEntrySortOrder,
   batchUpdateItinerarySortOrder,
   fetchTripData
@@ -106,5 +107,51 @@ describe('batch sort-order updates', () => {
     expect(res.nextData.itineraryItems.find((it) => it.id === plan.id)?.sort_order).toBe(3);
     expect(res.nextData.flights.find((f) => f.id === flight.id)?.sort_order).toBe(1);
     expect(res.nextData.travelDays?.find((td) => td.id === 501)?.sort_order).toBe(2);
+  });
+});
+
+describe('addTraveler', () => {
+  beforeEach(async () => {
+    await clearOfflineData();
+  });
+
+  it('adds a normalized traveler in local preview mode and rejects duplicates', async () => {
+    const trip = createFallbackTripData();
+    const initialCount = trip.travelers.length;
+
+    const added = await addTraveler(
+      {
+        display_name: '  Kenji Sato ',
+        initials: '',
+        color: '#0284C7',
+        role: 'editor',
+        email: '  Kenji@Example.com '
+      },
+      trip,
+      false
+    );
+
+    expect(added.error).toBeNull();
+    expect(added.traveler).not.toBeNull();
+    expect(added.traveler?.display_name).toBe('Kenji Sato');
+    expect(added.traveler?.initials).toBe('KS');
+    expect(added.traveler?.color).toBe('#0284c7');
+    expect(added.traveler?.email).toBe('kenji@example.com');
+    expect(added.nextData.travelers).toHaveLength(initialCount + 1);
+
+    const dup = await addTraveler(
+      {
+        display_name: 'kenji sato',
+        initials: 'KS',
+        color: '#0f766e',
+        role: 'viewer',
+        email: null
+      },
+      added.nextData,
+      false
+    );
+    expect(dup.traveler).toBeNull();
+    expect(dup.error).toContain('already exists');
+    expect(dup.nextData.travelers).toHaveLength(initialCount + 1);
   });
 });

@@ -17,6 +17,7 @@ import {
   addCity,
   addItineraryItem,
   addShoppingItem,
+  addTraveler,
   batchUpdateDayEntrySortOrder,
   batchUpdateItinerarySortOrder,
   clearCheckIn,
@@ -46,6 +47,7 @@ import {
   type NewStayInput,
   type NewTransportBookingInput,
   type NewTravelDayInput,
+  type NewTravelerInput,
   type SaveTicketInput,
   type UpsertCheckInInput
 } from '../lib/tripService';
@@ -320,6 +322,18 @@ export function useTripMutations({
     return error;
   }
 
+  async function handleAddTraveler(
+    input: NewTravelerInput
+  ): Promise<{ traveler: Traveler | null; error: string | null }> {
+    const latest = tripDataRef.current;
+    if (!latest) return { traveler: null, error: 'Trip data not loaded.' };
+    const { nextData, traveler, error } = await addTraveler(input, latest, useRemote);
+    if (!error && traveler) {
+      commitMutation(latest, nextData);
+    }
+    return { traveler, error };
+  }
+
   async function handleSaveCity(input: NewCityInput, editingCityId: number | null): Promise<string | null> {
     const latest = tripDataRef.current;
     if (!latest) return 'Trip data not loaded.';
@@ -408,6 +422,7 @@ export function useTripMutations({
     handleSaveTicket,
     handleDeleteTicket,
     handleChangeTravelerRole,
+    handleAddTraveler,
     handleSaveCity,
     handleDeleteCity,
     handleSaveTravelDay,

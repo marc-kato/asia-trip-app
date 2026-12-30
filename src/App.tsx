@@ -351,6 +351,7 @@ export default function App() {
     handleSaveTicket,
     handleDeleteTicket,
     handleChangeTravelerRole,
+    handleAddTraveler,
     handleSaveCity,
     handleDeleteCity,
     handleSaveTravelDay,
@@ -1498,6 +1499,7 @@ export default function App() {
             hasLiveSession={hasLiveSession}
             isOnline={isOnline}
             pendingCount={pendingCount}
+            onAddTraveler={handleAddTraveler}
             onChangeTravelerRole={handleChangeTravelerRole}
             onSignOut={handleSignOut}
             onPasswordUpdated={() => showSuccessNotice('Password updated!')}

@@ -6,6 +6,7 @@ export type {
   NewStayInput,
   NewTransportBookingInput,
   NewTravelDayInput,
+  NewTravelerInput,
   UpsertCheckInInput
 } from './trip/shared';
 
@@ -39,6 +40,7 @@ export {
 
 export {
   addShoppingItem,
+  addTraveler,
   clearCheckIn,
   deleteShoppingItem,
   saveTicketDoc,

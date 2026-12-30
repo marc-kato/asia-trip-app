@@ -17,6 +17,7 @@ export type NewTransportBookingInput = Omit<TransportBooking, 'id'>;
 export type NewDocInput = Omit<DocItem, 'id'>;
 export type UpsertCheckInInput = Omit<CheckIn, 'updated_at'>;
 export type NewTravelDayInput = Omit<TravelDay, 'id' | 'updated_at'>;
+export type { NewTravelerInput } from '../travelerAdmin';
 
 let tempIdSeq = 0;
 

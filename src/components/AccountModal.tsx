@@ -21,6 +21,7 @@ import {
   validatePasswordChange
 } from '../lib/passwordValidation';
 import { supabase } from '../lib/supabase';
+import type { NewTravelerInput } from '../lib/travelerAdmin';
 import { AdminPasswordPanel } from './AdminPasswordPanel';
 import { ModalShell } from './ModalShell';
 
@@ -33,6 +34,9 @@ interface AccountModalProps {
   hasLiveSession: boolean;
   isOnline: boolean;
   pendingCount: number;
+  onAddTraveler: (
+    input: NewTravelerInput
+  ) => Promise<{ traveler: Traveler | null; error: string | null }>;
   onChangeTravelerRole: (travelerId: number, role: TravelerRole) => Promise<string | null>;
   onSignOut: () => void | Promise<void>;
   onPasswordUpdated?: () => void;
@@ -48,6 +52,7 @@ export function AccountModal({
   hasLiveSession,
   isOnline,
   pendingCount,
+  onAddTraveler,
   onChangeTravelerRole,
   onSignOut,
   onPasswordUpdated,
@@ -225,6 +230,7 @@ export function AccountModal({
             currentTravelerId={traveler.id}
             useRemote={useRemote}
             isOnline={isOnline}
+            onAddTraveler={onAddTraveler}
             onChangeRole={onChangeTravelerRole}
           />
         ) : (
