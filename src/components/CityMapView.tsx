@@ -61,11 +61,11 @@ import {
   CHECKIN_PHASE_COLORS,
   CHECKIN_PHASE_LABELS,
   clampEtaMinutes,
-  DEFAULT_ON_THE_WAY_MINUTES,
   estimateWalkMinutes,
   formatCheckInStripText,
   formatEtaMinutes,
-  getCheckInState
+  getCheckInState,
+  NEARBY_ON_THE_WAY_MINUTES
 } from '../lib/checkIns';
 import {
   buildCityMapPins,
@@ -1911,7 +1911,7 @@ export function CityMapView({
                 ? clampEtaMinutes(Math.round(route.durationSeconds / 60))
                 : hasWalkEstimate
                   ? estimateWalkMinutes(straightMeters)
-                  : DEFAULT_ON_THE_WAY_MINUTES;
+                  : NEARBY_ON_THE_WAY_MINUTES;
             const suggestedEtaSourceLabel = hasActiveRouteEta
               ? `Active ${travelMode} route from ${activeOrigin.name}`
               : hasWalkEstimate

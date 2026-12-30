@@ -25,6 +25,7 @@ import {
   formatShortClockTime,
   getCheckInState,
   HERE_DURATION_PRESET_MINUTES,
+  NEARBY_ON_THE_WAY_MINUTES,
   ON_THE_WAY_ADD_MINUTES,
   ON_THE_WAY_PRESET_MINUTES
 } from '../lib/checkIns';
@@ -153,6 +154,9 @@ export function CheckInModal({
     if (initialBaselineEstimate) {
       return initialBaselineEstimate.minutes;
     }
+    if (origin && initialLat !== null && initialLng !== null) {
+      return NEARBY_ON_THE_WAY_MINUTES;
+    }
     return DEFAULT_ON_THE_WAY_MINUTES;
   })();
 
@@ -203,6 +207,9 @@ export function CheckInModal({
     setBaselineEstimate(nextEstimate);
     if (nextEstimate) {
       setEtaMinutes(nextEstimate.minutes);
+      setEtaTouched(false);
+    } else if (origin && nextLat !== null && nextLng !== null) {
+      setEtaMinutes(NEARBY_ON_THE_WAY_MINUTES);
       setEtaTouched(false);
     }
   }
@@ -721,6 +728,9 @@ export function CheckInModal({
                   setBaselineEstimate(nextEstimate);
                   if (nextEstimate) {
                     setEtaMinutes(nextEstimate.minutes);
+                    setEtaTouched(false);
+                  } else if (origin && nextLat !== null && nextLng !== null) {
+                    setEtaMinutes(NEARBY_ON_THE_WAY_MINUTES);
                     setEtaTouched(false);
                   }
                 }}
