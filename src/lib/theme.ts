@@ -67,6 +67,10 @@ export const THEME_OPTIONS: ThemeOption[] = [
   }
 ];
 
+// Intentionally stored per-device in localStorage rather than synced to the
+// traveler's Supabase profile so the theme applies synchronously before auth
+// loads (no light/dark flash), works offline and in preview mode, and lets a
+// traveler use different themes across devices (e.g. dark mode on phone only).
 const THEME_STORAGE_KEY = 'asia-2027-theme-v1';
 
 export function getSavedTheme(): ThemeId {

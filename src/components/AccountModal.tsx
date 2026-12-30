@@ -2,14 +2,18 @@ import { useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   Check,
+  ChevronDown,
   CloudOff,
   Eye,
   EyeOff,
   KeyRound,
   Lock,
   LogOut,
+  Moon,
+  Palette,
   ShieldAlert,
   ShieldCheck,
+  Sun,
   User,
   X
 } from 'lucide-react';
@@ -21,6 +25,7 @@ import {
   validatePasswordChange
 } from '../lib/passwordValidation';
 import { supabase } from '../lib/supabase';
+import { THEME_OPTIONS, type ThemeId } from '../lib/theme';
 import type { NewTravelerInput } from '../lib/travelerAdmin';
 import { AdminPasswordPanel } from './AdminPasswordPanel';
 import { ModalShell } from './ModalShell';
@@ -34,6 +39,8 @@ interface AccountModalProps {
   hasLiveSession: boolean;
   isOnline: boolean;
   pendingCount: number;
+  currentTheme: ThemeId;
+  onSelectTheme: (themeId: ThemeId) => void;
   onAddTraveler: (
     input: NewTravelerInput
   ) => Promise<{ traveler: Traveler | null; error: string | null }>;
@@ -52,6 +59,8 @@ export function AccountModal({
   hasLiveSession,
   isOnline,
   pendingCount,
+  currentTheme,
+  onSelectTheme,
   onAddTraveler,
   onChangeTravelerRole,
   onSignOut,
@@ -59,6 +68,7 @@ export function AccountModal({
   onClose
 }: AccountModalProps) {
   const [activeTab, setActiveTab] = useState<'account' | 'admin'>('account');
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -70,6 +80,7 @@ export function AccountModal({
 
   const normalizedEmail = (accountEmail ?? traveler.email ?? '').trim().toLowerCase();
   const canChangePassword = Boolean(!previewMode && hasLiveSession && supabase && normalizedEmail);
+  const activeThemeOption = THEME_OPTIONS.find((t) => t.id === currentTheme) ?? THEME_OPTIONS[0];
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -271,168 +282,268 @@ export function AccountModal({
           </div>
         </div>
 
-        {/* Change Password Section */}
-        <section className="space-y-2.5">
+        {/* App Theme Section (saved per-device in localStorage; see src/lib/theme.ts) */}
+        <section className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-              <KeyRound className="w-3.5 h-3.5 text-teal-700" />
-              Change Password
+              <Palette className="w-3.5 h-3.5 text-teal-700" />
+              App Theme
             </h3>
-            {canChangePassword && (
-              <button
-                type="button"
-                onClick={() => setShowPasswords((v) => !v)}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-800"
-              >
-                {showPasswords ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                {showPasswords ? 'Hide' : 'Show'}
-              </button>
-            )}
+            <span className="text-[11px] font-medium text-slate-500 truncate">
+              {activeThemeOption.name}
+            </span>
           </div>
 
-          {previewMode ? (
-            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-600 leading-relaxed">
-              Password changes aren&apos;t available in Local Preview Mode. Sign in with your traveler account to update your password.
-            </div>
-          ) : !hasLiveSession || !supabase ? (
-            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 flex items-start gap-2 leading-relaxed">
-              <CloudOff className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
-              <span>Connect to the internet and sync your session to change your password.</span>
-            </div>
-          ) : !normalizedEmail ? (
-            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 leading-relaxed">
-              No login email is linked to this traveler profile. Ask your trip admin for help.
-            </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-3">
-              {/* Hidden username field so password managers associate updates with this account */}
-              <input
-                type="email"
-                name="username"
-                autoComplete="username"
-                value={normalizedEmail}
-                readOnly
-                tabIndex={-1}
-                aria-hidden="true"
-                className="sr-only"
-              />
-
-              {!isOnline && (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 flex items-center gap-2">
-                  <CloudOff className="w-3.5 h-3.5 shrink-0 text-amber-700" />
-                  <span>You&apos;re offline. Reconnect to update your password.</span>
-                </div>
-              )}
-
-              <div className="space-y-1">
-                <label htmlFor="account-current-password" className="text-xs font-semibold text-slate-700">
-                  Current Password
-                </label>
-                <div className="relative">
-                  <Lock className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    id="account-current-password"
-                    type={showPasswords ? 'text' : 'password'}
-                    autoComplete="current-password"
-                    disabled={saving || !isOnline}
-                    required
-                    value={currentPassword}
-                    onChange={(e) => {
-                      setCurrentPassword(e.target.value);
-                      if (error) setError(null);
-                      if (success) setSuccess(null);
-                    }}
-                    placeholder="Enter current password"
-                    className="w-full pl-8 pr-3 py-2 text-base sm:text-xs rounded-xl border border-slate-300 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-teal-600 disabled:opacity-60"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="account-new-password" className="text-xs font-semibold text-slate-700">
-                  New Password
-                </label>
-                <div className="relative">
-                  <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    id="account-new-password"
-                    type={showPasswords ? 'text' : 'password'}
-                    autoComplete="new-password"
-                    disabled={saving || !isOnline}
-                    required
-                    minLength={MIN_PASSWORD_LENGTH}
-                    maxLength={MAX_PASSWORD_LENGTH}
-                    value={newPassword}
-                    onChange={(e) => {
-                      setNewPassword(e.target.value);
-                      if (error) setError(null);
-                      if (success) setSuccess(null);
-                    }}
-                    placeholder={`At least ${MIN_PASSWORD_LENGTH} characters`}
-                    className="w-full pl-8 pr-3 py-2 text-base sm:text-xs rounded-xl border border-slate-300 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-teal-600 disabled:opacity-60"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="account-confirm-password" className="text-xs font-semibold text-slate-700">
-                  Confirm New Password
-                </label>
-                <div className="relative">
-                  <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    id="account-confirm-password"
-                    type={showPasswords ? 'text' : 'password'}
-                    autoComplete="new-password"
-                    disabled={saving || !isOnline}
-                    required
-                    minLength={MIN_PASSWORD_LENGTH}
-                    maxLength={MAX_PASSWORD_LENGTH}
-                    value={confirmPassword}
-                    onChange={(e) => {
-                      setConfirmPassword(e.target.value);
-                      if (error) setError(null);
-                      if (success) setSuccess(null);
-                    }}
-                    placeholder="Re-enter new password"
-                    className="w-full pl-8 pr-3 py-2 text-base sm:text-xs rounded-xl border border-slate-300 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-teal-600 disabled:opacity-60"
-                  />
-                </div>
-              </div>
-
-              {error && (
-                <div
-                  role="alert"
-                  className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 flex items-start gap-1.5 leading-snug"
+          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="App theme">
+            {THEME_OPTIONS.map((t) => {
+              const active = t.id === currentTheme;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  title={t.subtitle}
+                  onClick={() => onSelectTheme(t.id)}
+                  className={`relative text-left px-2.5 py-2 rounded-2xl border flex items-center gap-2 transition ${
+                    active
+                      ? 'border-teal-700 bg-teal-50/60 ring-1 ring-teal-700'
+                      : 'border-slate-200 bg-slate-50/60 hover:border-slate-300'
+                  }`}
                 >
-                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                  <span>{error}</span>
+                  <div
+                    className="w-8 h-8 rounded-xl border border-slate-300/70 flex items-center justify-center shrink-0 shadow-2xs"
+                    style={{ backgroundColor: t.swatchBg }}
+                    aria-hidden="true"
+                  >
+                    <span
+                      className="w-3.5 h-3.5 rounded-full inline-block"
+                      style={{ backgroundColor: t.swatchPrimary }}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1 pr-3">
+                    <div className="text-xs font-bold text-slate-900 leading-tight">
+                      {t.name}
+                    </div>
+                    <div className="text-[10px] text-slate-500 flex items-center gap-1 mt-0.5">
+                      {t.isDark ? (
+                        <>
+                          <Moon className="w-2.5 h-2.5 text-teal-700 shrink-0" />
+                          <span>Dark</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sun className="w-2.5 h-2.5 text-amber-700 opacity-75 shrink-0" />
+                          <span>Light</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-teal-700 text-white flex items-center justify-center"
+                    >
+                      <Check className="w-2.5 h-2.5" />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <p className="text-[11px] text-slate-500 text-center leading-snug">
+            {activeThemeOption.subtitle} · Saved on this device.
+          </p>
+        </section>
+
+        {/* Change Password Section (collapsible to keep Account modal compact on mobile) */}
+        <section className="space-y-2.5">
+          <button
+            type="button"
+            onClick={() => setPasswordOpen((v) => !v)}
+            aria-expanded={passwordOpen}
+            aria-controls="account-password-panel"
+            className="w-full rounded-2xl border border-slate-200 bg-slate-50/70 hover:border-slate-300 px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <KeyRound className="w-4 h-4 text-teal-700 shrink-0" />
+              <span className="min-w-0">
+                <span className="block text-xs font-bold text-slate-900">Change Password</span>
+                <span className="block text-[11px] text-slate-500 truncate">
+                  {previewMode
+                    ? 'Unavailable in Local Preview Mode'
+                    : !hasLiveSession || !supabase
+                      ? 'Reconnect online to update'
+                      : 'Update your sign-in password'}
+                </span>
+              </span>
+            </span>
+            <ChevronDown
+              className={`w-4 h-4 text-slate-500 shrink-0 transition-transform ${
+                passwordOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {passwordOpen && (
+            <div id="account-password-panel" className="space-y-2">
+              {previewMode ? (
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-600 leading-relaxed">
+                  Password changes aren&apos;t available in Local Preview Mode. Sign in with your traveler account to update your password.
                 </div>
-              )}
-
-              {success && (
-                <div
-                  role="status"
-                  className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-700 font-medium flex items-start gap-1.5 leading-snug"
-                >
-                  <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                  <span>{success}</span>
+              ) : !hasLiveSession || !supabase ? (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 flex items-start gap-2 leading-relaxed">
+                  <CloudOff className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                  <span>Connect to the internet and sync your session to change your password.</span>
                 </div>
+              ) : !normalizedEmail ? (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 leading-relaxed">
+                  No login email is linked to this traveler profile. Ask your trip admin for help.
+                </div>
+              ) : (
+                <form onSubmit={handleSubmit} className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-3">
+                  {/* Hidden username field so password managers associate updates with this account */}
+                  <input
+                    type="email"
+                    name="username"
+                    autoComplete="username"
+                    value={normalizedEmail}
+                    readOnly
+                    tabIndex={-1}
+                    aria-hidden="true"
+                    className="sr-only"
+                  />
+
+                  <div className="flex items-center justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setShowPasswords((v) => !v)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-800"
+                    >
+                      {showPasswords ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      {showPasswords ? 'Hide passwords' : 'Show passwords'}
+                    </button>
+                  </div>
+
+                  {!isOnline && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 flex items-center gap-2">
+                      <CloudOff className="w-3.5 h-3.5 shrink-0 text-amber-700" />
+                      <span>You&apos;re offline. Reconnect to update your password.</span>
+                    </div>
+                  )}
+
+                  <div className="space-y-1">
+                    <label htmlFor="account-current-password" className="text-xs font-semibold text-slate-700">
+                      Current Password
+                    </label>
+                    <div className="relative">
+                      <Lock className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        id="account-current-password"
+                        type={showPasswords ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        disabled={saving || !isOnline}
+                        required
+                        value={currentPassword}
+                        onChange={(e) => {
+                          setCurrentPassword(e.target.value);
+                          if (error) setError(null);
+                          if (success) setSuccess(null);
+                        }}
+                        placeholder="Enter current password"
+                        className="w-full pl-8 pr-3 py-2 text-base sm:text-xs rounded-xl border border-slate-300 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-teal-600 disabled:opacity-60"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label htmlFor="account-new-password" className="text-xs font-semibold text-slate-700">
+                      New Password
+                    </label>
+                    <div className="relative">
+                      <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        id="account-new-password"
+                        type={showPasswords ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        disabled={saving || !isOnline}
+                        required
+                        minLength={MIN_PASSWORD_LENGTH}
+                        maxLength={MAX_PASSWORD_LENGTH}
+                        value={newPassword}
+                        onChange={(e) => {
+                          setNewPassword(e.target.value);
+                          if (error) setError(null);
+                          if (success) setSuccess(null);
+                        }}
+                        placeholder={`At least ${MIN_PASSWORD_LENGTH} characters`}
+                        className="w-full pl-8 pr-3 py-2 text-base sm:text-xs rounded-xl border border-slate-300 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-teal-600 disabled:opacity-60"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label htmlFor="account-confirm-password" className="text-xs font-semibold text-slate-700">
+                      Confirm New Password
+                    </label>
+                    <div className="relative">
+                      <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        id="account-confirm-password"
+                        type={showPasswords ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        disabled={saving || !isOnline}
+                        required
+                        minLength={MIN_PASSWORD_LENGTH}
+                        maxLength={MAX_PASSWORD_LENGTH}
+                        value={confirmPassword}
+                        onChange={(e) => {
+                          setConfirmPassword(e.target.value);
+                          if (error) setError(null);
+                          if (success) setSuccess(null);
+                        }}
+                        placeholder="Re-enter new password"
+                        className="w-full pl-8 pr-3 py-2 text-base sm:text-xs rounded-xl border border-slate-300 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-teal-600 disabled:opacity-60"
+                      />
+                    </div>
+                  </div>
+
+                  {error && (
+                    <div
+                      role="alert"
+                      className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 flex items-start gap-1.5 leading-snug"
+                    >
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>{error}</span>
+                    </div>
+                  )}
+
+                  {success && (
+                    <div
+                      role="status"
+                      className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-700 font-medium flex items-start gap-1.5 leading-snug"
+                    >
+                      <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>{success}</span>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={submitDisabled}
+                    className="w-full py-2.5 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition disabled:bg-slate-200 disabled:text-slate-600 disabled:cursor-not-allowed"
+                  >
+                    {saving ? 'Updating Password…' : 'Update Password'}
+                  </button>
+
+                  <p className="text-[11px] text-slate-500 flex items-center gap-1.5 justify-center">
+                    <ShieldCheck className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                    Stored securely by Supabase Auth (never in trip tables)
+                  </p>
+                </form>
               )}
-
-              <button
-                type="submit"
-                disabled={submitDisabled}
-                className="w-full py-2.5 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition disabled:bg-slate-200 disabled:text-slate-600 disabled:cursor-not-allowed"
-              >
-                {saving ? 'Updating Password…' : 'Update Password'}
-              </button>
-
-              <p className="text-[11px] text-slate-500 flex items-center gap-1.5 justify-center">
-                <ShieldCheck className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                Stored securely by Supabase Auth (never in trip tables)
-              </p>
-            </form>
+            </div>
           )}
         </section>
 

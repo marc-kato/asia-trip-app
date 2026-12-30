@@ -9,7 +9,6 @@ import {
   FileText,
   Luggage,
   Map as MapIcon,
-  Palette,
   Plus,
   RefreshCw,
   Search,
@@ -68,9 +67,6 @@ const AddCityModal = lazy(() =>
 );
 const TravelDayModal = lazy(() =>
   import('./components/TravelDayModal').then((mod) => ({ default: mod.TravelDayModal }))
-);
-const ThemePickerModal = lazy(() =>
-  import('./components/ThemePickerModal').then((mod) => ({ default: mod.ThemePickerModal }))
 );
 const CurrencyModal = lazy(() =>
   import('./components/CurrencyModal').then((mod) => ({ default: mod.CurrencyModal }))
@@ -189,7 +185,6 @@ export default function App() {
   const [travelDaySuggestedIcon, setTravelDaySuggestedIcon] = useState<TransitMode | null>(null);
   const [showAllSideCities, setShowAllSideCities] = useState(false);
   const [dismissedReminderKey, setDismissedReminderKey] = useState<string | null>(null);
-  const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [currencyModalOpen, setCurrencyModalOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -223,7 +218,6 @@ export default function App() {
     setEditingTravelDay(null);
     setAccountModalOpen(false);
     setCurrencyModalOpen(false);
-    setThemeModalOpen(false);
     setSearchOpen(false);
     setAssistantOpen(false);
     setAssistantMessages([]);
@@ -848,7 +842,7 @@ export default function App() {
               type="button"
               onClick={() => setAccountModalOpen(true)}
               className="block max-w-full text-left text-[11px] text-slate-500 hover:text-teal-700 truncate transition"
-              title="Open account settings"
+              title="Open account & theme settings"
             >
               {previewMode ? 'Local Preview Mode' : `Signed in as ${currentTraveler?.display_name ?? 'Traveler'}`}
             </button>
@@ -919,19 +913,9 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setThemeModalOpen(true)}
-              aria-label="Choose app theme"
-              title="Change theme / Dark Mode"
-              className="p-1.5 rounded-full text-slate-500 hover:text-teal-700 hover:bg-slate-100"
-            >
-              <Palette className="w-4 h-4" />
-            </button>
-
-            <button
-              type="button"
               onClick={() => setAccountModalOpen(true)}
-              aria-label="Account and password settings"
-              title="Account, change password, or sign out"
+              aria-label="Account, theme, and password settings"
+              title="Account, theme, password, or sign out"
               style={{ backgroundColor: currentTraveler.color || '#0f766e' }}
               className="w-7 h-7 rounded-full text-[11px] font-bold text-white flex items-center justify-center shadow-2xs hover:opacity-90 active:scale-95 transition shrink-0"
             >
@@ -1468,18 +1452,6 @@ export default function App() {
           />
         )}
 
-        {/* Theme Picker Modal */}
-        {themeModalOpen && (
-          <ThemePickerModal
-            currentTheme={themeId}
-            onSelectTheme={(next) => {
-              setThemeId(next);
-              applyTheme(next);
-            }}
-            onClose={() => setThemeModalOpen(false)}
-          />
-        )}
-
         {/* Offline Currency Converter Modal */}
         {currencyModalOpen && (
           <CurrencyModal
@@ -1488,7 +1460,7 @@ export default function App() {
           />
         )}
 
-        {/* Account & Password Modal */}
+        {/* Account, Theme & Password Modal */}
         {accountModalOpen && currentTraveler && (
           <AccountModal
             traveler={currentTraveler}
@@ -1499,6 +1471,11 @@ export default function App() {
             hasLiveSession={hasLiveSession}
             isOnline={isOnline}
             pendingCount={pendingCount}
+            currentTheme={themeId}
+            onSelectTheme={(next) => {
+              setThemeId(next);
+              applyTheme(next);
+            }}
             onAddTraveler={handleAddTraveler}
             onChangeTravelerRole={handleChangeTravelerRole}
             onSignOut={handleSignOut}
