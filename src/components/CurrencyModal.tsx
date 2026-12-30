@@ -53,16 +53,16 @@ export function CurrencyModal({ city, onClose }: CurrencyModalProps) {
         <div
           role="tablist"
           aria-label="Converter type"
-          className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200"
+          className="grid grid-cols-3 p-0.5 rounded-xl bg-slate-200/70 text-xs font-semibold"
         >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'currency'}
             onClick={() => setActiveTab('currency')}
-            className={`inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
+            className={`inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg transition whitespace-nowrap ${
               activeTab === 'currency'
-                ? 'bg-teal-700 text-white shadow-2xs'
+                ? 'bg-white text-teal-800 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -74,9 +74,9 @@ export function CurrencyModal({ city, onClose }: CurrencyModalProps) {
             role="tab"
             aria-selected={activeTab === 'weight'}
             onClick={() => setActiveTab('weight')}
-            className={`inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
+            className={`inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg transition whitespace-nowrap ${
               activeTab === 'weight'
-                ? 'bg-teal-700 text-white shadow-2xs'
+                ? 'bg-white text-teal-800 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -88,9 +88,9 @@ export function CurrencyModal({ city, onClose }: CurrencyModalProps) {
             role="tab"
             aria-selected={activeTab === 'length'}
             onClick={() => setActiveTab('length')}
-            className={`inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
+            className={`inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg transition whitespace-nowrap ${
               activeTab === 'length'
-                ? 'bg-teal-700 text-white shadow-2xs'
+                ? 'bg-white text-teal-800 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >

@@ -289,10 +289,10 @@ export function PlaceInsightsBar({
                     city
                   })
                 }
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200/80 text-amber-900 font-semibold transition"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200/80 text-amber-900 font-semibold transition"
               >
-                <Car className="w-3 h-3" />
-                Show to Taxi
+                <Car className="w-3 h-3 text-amber-700 shrink-0" />
+                Taxi Card
               </button>
             )}
             {mapsUrl && (

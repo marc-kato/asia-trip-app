@@ -303,9 +303,9 @@ export function TransportBookingCard({
                   city: bookingCity ?? activeCity
                 })
               }
-              className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 hover:text-amber-800 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-amber-50 transition"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-amber-900 px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200/80 transition"
             >
-              <Car className="w-3.5 h-3.5 text-amber-600" />
+              <Car className="w-3.5 h-3.5 text-amber-700 shrink-0" />
               Taxi Card
             </button>
           )}

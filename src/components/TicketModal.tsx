@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Bell, CheckSquare, FileCheck2, Ticket, UserCheck, Users, X } from 'lucide-react';
+import { Bell, CheckSquare, FileCheck2, Ticket, Trash2, UserCheck, Users, X } from 'lucide-react';
 import { ModalShell } from './ModalShell';
 import { describeReminderLeadTime, normalizeRemindTime } from '../lib/docReminders';
 import { normalizeUserUrlInput } from '../lib/url';
@@ -24,6 +24,7 @@ interface TicketModalProps {
   editingTicket: DocItem | null;
   onClose: () => void;
   onSave: (input: TicketFormInput, editingId: number | null) => Promise<string | null>;
+  onDelete?: (doc: DocItem) => Promise<boolean>;
 }
 
 type TrackingMode = 'per_person' | 'group';
@@ -33,7 +34,8 @@ export function TicketModal({
   travelers,
   editingTicket,
   onClose,
-  onSave
+  onSave,
+  onDelete
 }: TicketModalProps) {
   const isVisa = kind === 'visa';
   const initialAssigned = editingTicket?.traveler_ids ?? [];
@@ -455,18 +457,40 @@ export function TicketModal({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600"
+              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50 transition"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="flex-1 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold disabled:opacity-60"
+              className="flex-1 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold disabled:opacity-60 transition"
             >
               {saving ? 'Saving…' : editingTicket ? 'Save Changes' : isVisa ? 'Add Visa / Card' : 'Add Booking'}
             </button>
           </div>
+
+          {editingTicket && onDelete && (
+            <div className="pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={async () => {
+                  setSaving(true);
+                  try {
+                    const deleted = await onDelete(editingTicket);
+                    if (deleted) onClose();
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+                className="w-full py-2 rounded-xl border border-red-200 bg-red-50/70 hover:bg-red-50 text-red-600 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition disabled:opacity-60"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {isVisa ? 'Delete Visa / Card' : 'Delete Booking'}
+              </button>
+            </div>
+          )}
         </form>
     </ModalShell>
   );

@@ -35,7 +35,7 @@ interface DocsViewProps {
   onNotify?: (message: string) => void;
   onToggleDoc: (doc: DocItem, targetTravelerId: number) => Promise<void>;
   onSaveTicket: (input: TicketFormInput, editingId: number | null) => Promise<string | null>;
-  onDeleteTicket: (doc: DocItem) => Promise<void>;
+  onDeleteTicket: (doc: DocItem) => Promise<boolean>;
   onAddShopping: (title: string, targetTravelerId: number) => Promise<void>;
   onDeleteShopping: (doc: DocItem) => Promise<void>;
 }
@@ -525,7 +525,7 @@ export function DocsView({
                 onClick={() => setTicketFilter(val)}
                 className={`px-2.5 py-1 rounded-full text-xs font-medium border transition whitespace-nowrap ${
                   ticketFilter === val
-                    ? 'bg-slate-900 text-white border-slate-900'
+                    ? 'bg-teal-700 text-white border-teal-700'
                     : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
                 }`}
               >
@@ -644,7 +644,7 @@ export function DocsView({
                               Pending
                             </span>
                           ) : (
-                            <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-semibold">
+                            <span className="text-[11px] px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 font-semibold">
                               Group booking
                             </span>
                           )
@@ -764,7 +764,11 @@ export function DocsView({
             <ShoppingBag className="w-4 h-4 text-teal-700" />
             What to Buy ({selectedTraveler.display_name})
           </h2>
-          <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-medium">
+          <span
+            className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${
+              isOwnList ? 'bg-teal-50 text-teal-700' : 'bg-slate-100 text-slate-600'
+            }`}
+          >
             {isOwnList ? 'Your list' : canEditSelectedShopping ? 'Admin edit' : 'View only'}
           </span>
         </div>
@@ -840,6 +844,7 @@ export function DocsView({
             setEditingTicket(null);
           }}
           onSave={onSaveTicket}
+          onDelete={canManageTickets ? onDeleteTicket : undefined}
         />
       )}
     </div>

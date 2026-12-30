@@ -383,18 +383,6 @@ export function AddCityModal({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setScope('individual')}
-                className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border text-xs font-semibold transition ${
-                  scope === 'individual'
-                    ? 'bg-indigo-600 text-white border-indigo-600'
-                    : 'bg-white text-slate-700 border-slate-200'
-                }`}
-              >
-                <User className="w-4 h-4" />
-                Side Trip (Select)
-              </button>
-              <button
-                type="button"
                 onClick={() => setScope('all')}
                 className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border text-xs font-semibold transition ${
                   scope === 'all'
@@ -404,6 +392,18 @@ export function AddCityModal({
               >
                 <Users className="w-4 h-4" />
                 All Travelers
+              </button>
+              <button
+                type="button"
+                onClick={() => setScope('individual')}
+                className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border text-xs font-semibold transition ${
+                  scope === 'individual'
+                    ? 'bg-indigo-600 text-white border-indigo-600'
+                    : 'bg-white text-slate-700 border-slate-200'
+                }`}
+              >
+                <User className="w-4 h-4" />
+                Side Trip (Select)
               </button>
             </div>
             {scope === 'individual' && (

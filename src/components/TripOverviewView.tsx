@@ -625,17 +625,25 @@ export function TripOverviewView({
                 : ''}
             </p>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 flex-wrap shrink-0">
             {hasTodayInTrip && (
               <button
                 type="button"
                 onClick={() => scrollToDay(todayIso)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 transition"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 text-xs font-semibold shrink-0 transition"
                 title="Jump to today's schedule"
               >
                 Today
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setShowCalendar((v) => !v)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:border-teal-600 text-xs font-semibold text-slate-700 shrink-0 transition"
+            >
+              <CalendarDays className="w-3.5 h-3.5 text-teal-700" />
+              {showCalendar ? 'Hide Cal' : 'Mini Cal'}
+            </button>
             {canEdit && (
               <>
                 <button
@@ -643,7 +651,7 @@ export function TripOverviewView({
                   onClick={() => setReorderMode((v) => !v)}
                   className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-semibold shrink-0 transition ${
                     reorderMode
-                      ? 'bg-slate-900 text-white border-slate-900'
+                      ? 'bg-teal-700 text-white border-teal-700'
                       : 'bg-white text-slate-700 border-slate-200 hover:border-teal-600'
                   }`}
                   title="Reorder flights, booked transit, travel highlights, and plans within a day"
@@ -664,14 +672,6 @@ export function TripOverviewView({
                 </button>
               </>
             )}
-            <button
-              type="button"
-              onClick={() => setShowCalendar((v) => !v)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 shrink-0"
-            >
-              <CalendarDays className="w-3.5 h-3.5 text-teal-700" />
-              {showCalendar ? 'Hide Cal' : 'Mini Cal'}
-            </button>
           </div>
         </div>
 
@@ -722,7 +722,7 @@ export function TripOverviewView({
                 aria-expanded={travelerPickerOpen}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs font-semibold transition max-w-[140px] ${
                   selectedPerson !== null
-                    ? 'bg-slate-900 text-white border-slate-900'
+                    ? 'bg-teal-700 text-white border-teal-700'
                     : travelerPickerOpen
                       ? 'bg-teal-50 text-teal-800 border-teal-200'
                       : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'

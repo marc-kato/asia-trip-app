@@ -854,32 +854,35 @@ export function PlanModal({
           )}
 
           <div className="flex gap-2 pt-2">
-            {editingItem && onDelete && (
-              <button
-                type="button"
-                onClick={handleDelete}
-                aria-label="Delete plan"
-                title="Delete plan"
-                className="px-3 py-2.5 rounded-xl border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 text-sm font-semibold inline-flex items-center justify-center"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            )}
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600"
+              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50 transition"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="flex-1 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold disabled:opacity-60"
+              className="flex-1 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold disabled:opacity-60 transition"
             >
               {saving ? 'Saving…' : editingItem ? 'Save Changes' : 'Add Plan'}
             </button>
           </div>
+
+          {editingItem && onDelete && (
+            <div className="pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleDelete}
+                className="w-full py-2 rounded-xl border border-red-200 bg-red-50/70 hover:bg-red-50 text-red-600 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition disabled:opacity-60"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete Plan
+              </button>
+            </div>
+          )}
         </form>
     </ModalShell>
   );

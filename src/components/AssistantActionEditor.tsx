@@ -615,11 +615,10 @@ export function AssistantActionEditor({
       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
         <button
           type="button"
-          onClick={() => handleSave(true)}
-          className="flex-1 min-w-[120px] py-2 px-3 rounded-xl text-xs font-semibold bg-teal-700 hover:bg-teal-800 text-white transition inline-flex items-center justify-center gap-1.5"
+          onClick={onCancelEdit}
+          className="py-2 px-2.5 rounded-xl text-xs font-semibold border border-slate-200 text-slate-600 hover:bg-slate-50 transition"
         >
-          <Check className="w-3.5 h-3.5" />
-          Save &amp; Confirm
+          Cancel
         </button>
         <button
           type="button"
@@ -630,10 +629,11 @@ export function AssistantActionEditor({
         </button>
         <button
           type="button"
-          onClick={onCancelEdit}
-          className="py-2 px-2.5 rounded-xl text-xs font-semibold border border-slate-200 text-slate-600 hover:bg-slate-50 transition"
+          onClick={() => handleSave(true)}
+          className="flex-1 min-w-[120px] py-2 px-3 rounded-xl text-xs font-semibold bg-teal-700 hover:bg-teal-800 text-white transition inline-flex items-center justify-center gap-1.5"
         >
-          Cancel
+          <Check className="w-3.5 h-3.5" />
+          Save &amp; Confirm
         </button>
       </div>
     </div>

@@ -199,16 +199,16 @@ export function AccountModal({
           <div
             role="tablist"
             aria-label="Account sections"
-            className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200"
+            className="grid grid-cols-2 p-0.5 rounded-xl bg-slate-200/70 text-xs font-semibold"
           >
             <button
               type="button"
               role="tab"
               aria-selected={resolvedTab === 'account'}
               onClick={() => setActiveTab('account')}
-              className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg text-xs font-semibold transition ${
+              className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg transition ${
                 resolvedTab === 'account'
-                  ? 'bg-teal-700 text-white shadow-2xs'
+                  ? 'bg-white text-teal-800 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -220,9 +220,9 @@ export function AccountModal({
               role="tab"
               aria-selected={resolvedTab === 'admin'}
               onClick={() => setActiveTab('admin')}
-              className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg text-xs font-semibold transition ${
+              className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg transition ${
                 resolvedTab === 'admin'
-                  ? 'bg-teal-700 text-white shadow-2xs'
+                  ? 'bg-white text-teal-800 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >

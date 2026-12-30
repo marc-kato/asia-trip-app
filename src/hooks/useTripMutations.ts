@@ -299,17 +299,18 @@ export function useTripMutations({
     return null;
   }
 
-  async function handleDeleteTicket(doc: DocItem) {
+  async function handleDeleteTicket(doc: DocItem): Promise<boolean> {
     const latest = tripDataRef.current;
-    if (!latest) return;
-    if (!window.confirm(`Delete "${doc.title}"?`)) return;
+    if (!latest) return false;
+    if (!window.confirm(`Delete "${doc.title}"?`)) return false;
     const { nextData, error } = await deleteShoppingItem(doc.id, latest, useRemote);
     if (error) {
       showErrorNotice(error);
-      return;
+      return false;
     }
     commitMutation(latest, nextData);
     void syncPendingCount();
+    return true;
   }
 
   async function handleChangeTravelerRole(travelerId: number, role: TravelerRole): Promise<string | null> {

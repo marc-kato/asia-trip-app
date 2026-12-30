@@ -405,17 +405,17 @@ export default function App() {
           <div className="flex gap-2">
             <button
               type="button"
-              onClick={() => void refreshData()}
-              className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-xs font-semibold"
+              onClick={handleSignOut}
+              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition"
             >
-              Retry Sync
+              Sign Out
             </button>
             <button
               type="button"
-              onClick={handleSignOut}
-              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600"
+              onClick={() => void refreshData()}
+              className="flex-1 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition"
             >
-              Sign Out
+              Retry Sync
             </button>
           </div>
         </div>
@@ -442,17 +442,17 @@ export default function App() {
           <div className="flex gap-2">
             <button
               type="button"
-              onClick={() => void refreshData()}
-              className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-xs font-semibold"
+              onClick={handleSignOut}
+              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition"
             >
-              Retry Sync
+              Sign Out
             </button>
             <button
               type="button"
-              onClick={handleSignOut}
-              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600"
+              onClick={() => void refreshData()}
+              className="flex-1 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition"
             >
-              Sign Out
+              Retry Sync
             </button>
           </div>
         </div>
@@ -868,27 +868,46 @@ export default function App() {
               type="button"
               onClick={handleManualSync}
               disabled={syncing}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-semibold border transition ${
+              aria-label={
                 !isOnline
-                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                  ? 'Offline — tap to retry sync'
                   : pendingCount > 0
-                    ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
-                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    ? `${pendingCount} changes pending sync — tap to sync now`
+                    : syncing
+                      ? 'Syncing trip data'
+                      : 'Offline ready — live sync active. Tap to refresh or check for updates'
+              }
+              className={`inline-flex items-center gap-1 rounded-full text-[11px] font-semibold border transition ${
+                !isOnline || pendingCount > 0
+                  ? 'px-2 py-1 bg-amber-50 text-amber-800 border-amber-200'
+                  : syncing
+                    ? 'px-2 py-1 bg-teal-50 text-teal-800 border-teal-200'
+                    : 'p-1.5 bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100/80'
               }`}
               title={
-                realtimeStatus === 'connected'
-                  ? 'Live sync active · Tap to refresh or check for app updates'
-                  : 'Tap to sync latest trip data and check for app updates'
+                !isOnline
+                  ? 'Offline · Tap to retry sync'
+                  : pendingCount > 0
+                    ? `${pendingCount} pending · Tap to sync`
+                    : realtimeStatus === 'connected'
+                      ? 'Offline Ready · Live sync active · Tap to refresh or check for app updates'
+                      : 'Offline Ready · Tap to sync latest trip data and check for app updates'
               }
             >
               {syncing ? (
-                <RefreshCw className="w-3 h-3 animate-spin" />
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
               ) : isOnline ? (
-                <Wifi className="w-3 h-3" />
+                <Wifi className="w-3.5 h-3.5" />
               ) : (
-                <CloudOff className="w-3 h-3" />
+                <CloudOff className="w-3.5 h-3.5" />
               )}
-              {!isOnline ? 'Offline' : pendingCount > 0 ? `${pendingCount} pending` : 'Offline Ready'}
+              {!isOnline
+                ? 'Offline'
+                : pendingCount > 0
+                  ? `${pendingCount} pending`
+                  : syncing
+                    ? 'Syncing'
+                    : null}
             </button>
 
             <button
@@ -1300,9 +1319,9 @@ export default function App() {
             onClick={() => setAssistantOpen(true)}
             aria-label="Open AI Trip Assistant"
             title="Talk to Trip Assistant (Gemini)"
-            className="flex flex-col items-center gap-0.5 py-1 rounded-xl text-[11px] font-semibold bg-teal-700 hover:bg-teal-800 active:scale-95 text-white shadow-xs transition"
+            className="flex flex-col items-center gap-0.5 py-1 rounded-xl text-[11px] font-semibold bg-teal-50/90 hover:bg-teal-100 border border-teal-200/80 active:scale-95 text-teal-800 transition"
           >
-            <Sparkles className="w-5 h-5" />
+            <Sparkles className="w-5 h-5 text-teal-700" />
             <span>Assistant</span>
           </button>
         )}
