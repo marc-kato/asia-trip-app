@@ -406,11 +406,9 @@ export function TripOverviewView({
   const activeCalendarMonth =
     activeCalendarMonthIdx >= 0 ? calendarMonths[activeCalendarMonthIdx] : null;
 
-  const unscheduledCount = useMemo(
+  const scopedPlanCount = useMemo(
     () =>
-      items
-        .filter((it) => it.item_date === null)
-        .filter((it) => (!isFilteringToSinglePerson ? true : matchesFocusTraveler(it))).length,
+      items.filter((it) => (!isFilteringToSinglePerson ? true : matchesFocusTraveler(it))).length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [items, isFilteringToSinglePerson, focusTravelerId]
   );
@@ -619,170 +617,231 @@ export function TripOverviewView({
 
   return (
     <div className="space-y-3 pb-24 min-w-0 max-w-full">
-      {/* Compact Header & Controls */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5 shadow-2xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className="text-sm font-bold text-slate-900">Whole Trip at a Glance</h2>
-            <p className="text-xs text-slate-500">
-              {tripDates.length} days · {scopedCities.length} cities
-              {scopedFlights.length > 0
-                ? ` · ${scopedFlights.length} ${scopedFlights.length === 1 ? 'flight' : 'flights'}`
-                : ''}
-              {scopedTransportBookings.length > 0
-                ? ` · ${scopedTransportBookings.length} transit`
-                : ''}
-            </p>
-          </div>
-          <div className="flex items-center gap-1.5 flex-wrap shrink-0">
-            {hasTodayInTrip && (
-              <button
-                type="button"
-                onClick={handleJumpToToday}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 text-xs font-semibold shrink-0 transition"
-                title="Jump to today's schedule"
-              >
-                Today
-              </button>
-            )}
-            {canEdit && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setReorderMode((v) => !v)}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-semibold shrink-0 transition ${
-                    reorderMode
-                      ? 'bg-teal-700 text-white border-teal-700'
-                      : 'bg-white text-slate-700 border-slate-200 hover:border-teal-600'
-                  }`}
-                  title="Reorder flights, booked transit, travel highlights, and plans within a day"
-                >
-                  <ArrowUpDown className="w-3.5 h-3.5" />
-                  {reorderMode ? 'Done' : 'Reorder'}
-                </button>
+      {/* Editorial All Trip Hero & Controls Card (matches ItineraryView) */}
+      {(() => {
+        const tripRangeLabel =
+          tripDates.length > 0
+            ? formatDateRangeLabel(tripDates[0], tripDates[tripDates.length - 1])
+            : null;
+        const primaryMetaParts = [
+          tripRangeLabel,
+          tripDates.length > 0 ? `${tripDates.length} ${tripDates.length === 1 ? 'day' : 'days'}` : null,
+          scopedCities.length > 0
+            ? `${scopedCities.length} ${scopedCities.length === 1 ? 'city' : 'cities'}`
+            : null
+        ].filter(Boolean) as string[];
+        const secondaryMetaParts = [
+          scopedFlights.length > 0
+            ? `${scopedFlights.length} ${scopedFlights.length === 1 ? 'flight' : 'flights'}`
+            : null,
+          scopedPlanCount > 0
+            ? `${scopedPlanCount} ${scopedPlanCount === 1 ? 'plan' : 'plans'}`
+            : null
+        ].filter(Boolean) as string[];
+        const showActiveTravelerPill = selectedPerson !== null && !travelerPickerOpen;
+        return (
+          <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5 shadow-2xs">
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  {scopedCities.length > 0 && (
+                    <span className="inline-flex items-center -space-x-1 shrink-0" aria-hidden="true">
+                      {scopedCities.slice(0, 6).map((c) => (
+                        <span
+                          key={c.id}
+                          className="w-2.5 h-2.5 rounded-full ring-[1.5px] ring-white"
+                          style={{ backgroundColor: getCityStyle(c.slug).dot }}
+                        />
+                      ))}
+                    </span>
+                  )}
+                  <h2 className="text-base font-extrabold tracking-tight text-slate-900 truncate">
+                    All Trip
+                  </h2>
+                </div>
+                {(primaryMetaParts.length > 0 || hasTodayInTrip) && (
+                  <div className="flex items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 flex-wrap">
+                    {primaryMetaParts.length > 0 && <span>{primaryMetaParts.join(' · ')}</span>}
+                    {hasTodayInTrip && (
+                      <button
+                        type="button"
+                        onClick={handleJumpToToday}
+                        className="font-semibold text-teal-700 hover:underline shrink-0 transition"
+                        title="Jump to today's schedule"
+                      >
+                        Today ↓
+                      </button>
+                    )}
+                  </div>
+                )}
+                {secondaryMetaParts.length > 0 && (
+                  <div className="text-xs text-slate-500">{secondaryMetaParts.join(' · ')}</div>
+                )}
+              </div>
+
+              {canEdit && (
                 <button
                   type="button"
                   onClick={() =>
                     onAddTravelDay(tripDates.length > 0 ? addDaysIso(tripDates[0], -1) : '2027-01-03')
                   }
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 transition"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 shadow-2xs transition"
                   title="Add a custom travel day card"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  Day
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Standardized Scope Toggle: Me | Everyone + Traveler Picker */}
-        <div className="space-y-2 pt-2 border-t border-slate-200/70">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => {
-                  setScopeMode('mine');
-                  setSelectedPersonId(null);
-                }}
-                className={`px-3 py-1 rounded-lg transition ${
-                  scopeMode === 'mine' && selectedPerson === null
-                    ? 'bg-white text-teal-800 shadow-2xs'
-                    : 'text-slate-600'
-                }`}
-              >
-                Me ({travelerName})
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setScopeMode('everyone');
-                  setSelectedPersonId(null);
-                }}
-                className={`px-3 py-1 rounded-lg transition ${
-                  scopeMode === 'everyone' && selectedPerson === null
-                    ? 'bg-white text-teal-800 shadow-2xs'
-                    : 'text-slate-600'
-                }`}
-              >
-                Everyone
-              </button>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              {unscheduledCount > 0 && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700">
-                  <Sparkles className="w-3 h-3" />
-                  {unscheduledCount} Anytime
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => setTravelerPickerOpen((v) => !v)}
-                aria-expanded={travelerPickerOpen}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs font-semibold transition max-w-[140px] ${
-                  selectedPerson !== null
-                    ? 'bg-teal-700 text-white border-teal-700'
-                    : travelerPickerOpen
-                      ? 'bg-teal-50 text-teal-800 border-teal-200'
-                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
-                }`}
-              >
-                <Users className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">
-                  {selectedPerson ? selectedPerson.display_name : 'Traveler'}
-                </span>
-              </button>
-              {selectedPerson !== null && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedPersonId(null)}
-                  aria-label="Clear traveler filter"
-                  className="p-1 rounded-xl border border-slate-200 bg-white text-slate-500 hover:text-slate-800 transition shrink-0"
-                >
-                  <X className="w-3.5 h-3.5" />
+                  Add Day
                 </button>
               )}
             </div>
-          </div>
 
-          {travelerPickerOpen && (
-            <div className="pt-2 border-t border-slate-100 flex flex-wrap gap-1.5">
-              {travelers.map((t) => {
-                const active = selectedPersonId === t.id;
-                return (
+            {/* Integrated Scope Toggle (Me | Everyone) + Compact Utility Icons */}
+            <div className="space-y-2 pt-2.5 border-t border-slate-100">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 text-xs font-semibold min-w-0">
                   <button
-                    key={t.id}
                     type="button"
-                    onClick={() =>
-                      setSelectedPersonId((prev) => (prev === t.id ? null : t.id))
-                    }
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition whitespace-nowrap ${
-                      active
-                        ? 'bg-teal-700 text-white border-teal-700'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
+                    onClick={() => {
+                      setScopeMode('mine');
+                      setSelectedPersonId(null);
+                    }}
+                    className={`px-3 py-1 rounded-lg transition truncate ${
+                      scopeMode === 'mine' && selectedPerson === null
+                        ? 'bg-white text-teal-800 shadow-2xs'
+                        : 'text-slate-600'
                     }`}
                   >
+                    Me ({travelerName})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScopeMode('everyone');
+                      setSelectedPersonId(null);
+                    }}
+                    className={`px-3 py-1 rounded-lg transition shrink-0 ${
+                      scopeMode === 'everyone' && selectedPerson === null
+                        ? 'bg-white text-teal-800 shadow-2xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    Everyone
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setTravelerPickerOpen((v) => !v)}
+                    aria-expanded={travelerPickerOpen}
+                    aria-label={
+                      selectedPerson
+                        ? `Traveler filter: ${selectedPerson.display_name}`
+                        : 'Filter by traveler'
+                    }
+                    title={
+                      selectedPerson
+                        ? `Filtering by ${selectedPerson.display_name}`
+                        : 'Filter trip by traveler'
+                    }
+                    className={`p-1.5 rounded-xl border transition ${
+                      selectedPerson !== null
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : travelerPickerOpen
+                          ? 'bg-teal-50 text-teal-800 border-teal-200'
+                          : 'bg-white text-slate-700 border-slate-200 hover:border-teal-600'
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                  </button>
+
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => setReorderMode((v) => !v)}
+                      aria-pressed={reorderMode}
+                      aria-label={reorderMode ? 'Finish reordering items' : 'Reorder day items'}
+                      title={
+                        reorderMode
+                          ? 'Finish reordering items'
+                          : 'Reorder flights, booked transit, travel highlights, and plans within a day'
+                      }
+                      className={`p-1.5 rounded-xl border transition ${
+                        reorderMode
+                          ? 'bg-teal-700 text-white border-teal-700'
+                          : 'bg-white text-slate-700 border-slate-200 hover:border-teal-600'
+                      }`}
+                    >
+                      <ArrowUpDown className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {showActiveTravelerPill && selectedPerson && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-0.5 rounded-full bg-teal-50 border border-teal-200 text-teal-800 text-[11px] font-semibold">
                     <span
                       className="w-2 h-2 rounded-full shrink-0"
-                      style={{ backgroundColor: active ? '#ffffff' : t.color }}
+                      style={{ backgroundColor: selectedPerson.color }}
                     />
-                    <span>
-                      {t.display_name}
-                      {t.id === currentTravelerId ? ' (You)' : ''}
-                    </span>
-                  </button>
-                );
-              })}
+                    <span>{selectedPerson.display_name}</span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPersonId(null)}
+                      aria-label="Clear traveler filter"
+                      className="p-0.5 rounded-full hover:bg-teal-100 transition"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                </div>
+              )}
+
+              {travelerPickerOpen && (
+                <div className="pt-2 border-t border-slate-100 flex flex-wrap gap-1.5">
+                  {travelers.map((t) => {
+                    const active = selectedPersonId === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() =>
+                          setSelectedPersonId((prev) => (prev === t.id ? null : t.id))
+                        }
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition whitespace-nowrap ${
+                          active
+                            ? 'bg-teal-700 text-white border-teal-700'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
+                        }`}
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: active ? '#ffffff' : t.color }}
+                        />
+                        <span>
+                          {t.display_name}
+                          {t.id === currentTravelerId ? ' (You)' : ''}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      </div>
+          </div>
+        );
+      })()}
 
       {reorderMode && canEdit && (
-        <div className="bg-teal-50 border border-teal-200 rounded-xl px-3 py-2 text-xs text-teal-800">
-          Tap <strong>↑</strong> or <strong>↓</strong> on any item to adjust its order in the day (updates mini-calendar icons too). Saves for everyone.
+        <div className="bg-teal-50 border border-teal-200 rounded-xl px-3 py-2 text-xs text-teal-800 flex items-center justify-between gap-2">
+          <span>Tap <strong>↑</strong> or <strong>↓</strong> on any item to adjust its order in the day (updates mini-calendar icons too). Saves for everyone.</span>
+          <button
+            type="button"
+            onClick={() => setReorderMode(false)}
+            className="px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold shrink-0 transition"
+          >
+            Done
+          </button>
         </div>
       )}
 
