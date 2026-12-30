@@ -7,6 +7,7 @@ import {
   Bus,
   CalendarDays,
   Car,
+  ChevronLeft,
   ChevronRight,
   MapPin,
   Pencil,
@@ -49,6 +50,10 @@ import {
 import { bookingAppliesToTraveler, TRANSPORT_KIND_META } from '../lib/transportBookings';
 import { matchesTravelerSeat } from '../lib/travelerMatch';
 import { getCityStyle } from '../lib/cityColors';
+import {
+  groupTripDatesByMonth,
+  resolveActiveCalendarMonthIndex
+} from '../lib/tripCalendar';
 
 export interface OpenTravelDayRequest {
   dateIso: string;
@@ -179,6 +184,7 @@ export function TripOverviewView({
   const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
   const [travelerPickerOpen, setTravelerPickerOpen] = useState(false);
   const [showCalendar, setShowCalendar] = useState(true);
+  const [selectedCalendarMonthKey, setSelectedCalendarMonthKey] = useState<string | null>(null);
   const [reorderMode, setReorderMode] = useState(false);
 
   const cityById = useMemo(() => new Map(cities.map((c) => [c.id, c])), [cities]);
@@ -268,7 +274,7 @@ export function TripOverviewView({
     const list: string[] = [];
     let cur = start;
     let guard = 0;
-    while (cur <= end && guard < 180) {
+    while (cur <= end && guard < 366) {
       list.push(cur);
       cur = addDaysIso(cur, 1);
       guard += 1;
@@ -392,17 +398,14 @@ export function TripOverviewView({
     [daySummaries]
   );
 
-  // Build 7-column Sun-Sat mini-calendar cells padded to full weeks
-  const calendarCells = useMemo(() => {
-    if (tripDates.length === 0) return [];
-    const firstDow = formatDayParts(tripDates[0]).dow;
-    const lastDow = formatDayParts(tripDates[tripDates.length - 1]).dow;
-    const cells: Array<string | null> = [];
-    for (let i = 0; i < firstDow; i++) cells.push(null);
-    for (const iso of tripDates) cells.push(iso);
-    for (let i = lastDow + 1; i < 7; i++) cells.push(null);
-    return cells;
-  }, [tripDates]);
+  // Group trip dates by month so multi-month trips paginate cleanly with Prev/Next
+  const calendarMonths = useMemo(() => groupTripDatesByMonth(tripDates), [tripDates]);
+  const activeCalendarMonthIdx = useMemo(
+    () => resolveActiveCalendarMonthIndex(calendarMonths, selectedCalendarMonthKey, todayIso),
+    [calendarMonths, selectedCalendarMonthKey, todayIso]
+  );
+  const activeCalendarMonth =
+    activeCalendarMonthIdx >= 0 ? calendarMonths[activeCalendarMonthIdx] : null;
 
   const unscheduledCount = useMemo(
     () =>
@@ -608,6 +611,13 @@ export function TripOverviewView({
     }
   }
 
+  function handleJumpToToday() {
+    if (hasTodayInTrip) {
+      setSelectedCalendarMonthKey(todayIso.slice(0, 7));
+    }
+    scrollToDay(todayIso);
+  }
+
   return (
     <div className="space-y-3 pb-24 min-w-0 max-w-full">
       {/* Compact Header & Controls */}
@@ -629,7 +639,7 @@ export function TripOverviewView({
             {hasTodayInTrip && (
               <button
                 type="button"
-                onClick={() => scrollToDay(todayIso)}
+                onClick={handleJumpToToday}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 text-xs font-semibold shrink-0 transition"
                 title="Jump to today's schedule"
               >
@@ -785,90 +795,141 @@ export function TripOverviewView({
         </div>
       )}
 
-      {/* Compact 3-Week Mini Calendar Strip (Tap any date to jump) */}
-      {showCalendar && calendarCells.length > 0 && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-3 space-y-1.5 shadow-2xs">
-          <div className="grid grid-cols-7 text-center text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((d) => (
-              <div key={d}>{d}</div>
-            ))}
-          </div>
-          <div className="grid grid-cols-7 gap-1">
-            {calendarCells.map((iso, idx) => {
-              if (!iso) return <div key={`blank-${idx}`} className="h-10" />;
-              const sum = summaryByIso.get(iso);
-              const { dayNum, monthDay } = formatDayParts(iso);
-              const dayCities = sum?.dayCities ?? [];
-              const isMultiCity = dayCities.length >= 2;
-              const fromDot = isMultiCity ? getCityStyle(dayCities[0].slug).dot : null;
-              const toDot = isMultiCity
-                ? getCityStyle(dayCities[dayCities.length - 1].slug).dot
-                : null;
-              const singleDot = getCityStyle(sum?.city?.slug).dot;
-              const isToday = iso === todayIso;
-              const transitModes = sum?.transitModes ?? [];
-              const planCount = sum?.dayPlans.length ?? 0;
+      {/* Compact Monthly Mini Calendar (Tap any date to jump; Prev/Next for multi-month trips) */}
+      {showCalendar && activeCalendarMonth && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-3 space-y-2 shadow-2xs">
+          {calendarMonths.length > 1 ? (
+            <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
+              <button
+                type="button"
+                onClick={() => {
+                  const prev = calendarMonths[activeCalendarMonthIdx - 1];
+                  if (prev) setSelectedCalendarMonthKey(prev.monthKey);
+                }}
+                disabled={activeCalendarMonthIdx <= 0}
+                aria-label="Previous month"
+                className="inline-flex items-center gap-0.5 px-2 py-1 rounded-xl border border-slate-200 bg-slate-50 hover:border-teal-600 text-xs font-semibold text-slate-700 disabled:opacity-35 disabled:pointer-events-none transition shrink-0"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span>Prev</span>
+              </button>
+              <div className="text-center min-w-0 flex-1">
+                <div className="text-xs font-bold text-slate-900 truncate">
+                  {activeCalendarMonth.monthLabel}
+                </div>
+                <div className="text-[10px] font-medium text-slate-500 truncate">
+                  Month {activeCalendarMonthIdx + 1} of {calendarMonths.length} ·{' '}
+                  {activeCalendarMonth.shortRangeLabel}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = calendarMonths[activeCalendarMonthIdx + 1];
+                  if (next) setSelectedCalendarMonthKey(next.monthKey);
+                }}
+                disabled={activeCalendarMonthIdx >= calendarMonths.length - 1}
+                aria-label="Next month"
+                className="inline-flex items-center gap-0.5 px-2 py-1 rounded-xl border border-slate-200 bg-slate-50 hover:border-teal-600 text-xs font-semibold text-slate-700 disabled:opacity-35 disabled:pointer-events-none transition shrink-0"
+              >
+                <span>Next</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-100">
+              <span className="text-xs font-bold text-slate-900 truncate">
+                {activeCalendarMonth.monthLabel}
+              </span>
+              <span className="text-[11px] font-medium text-slate-500 shrink-0">
+                {activeCalendarMonth.shortRangeLabel}
+              </span>
+            </div>
+          )}
 
-              const cellTitle =
-                dayCities.length > 0
-                  ? `${monthDay}: ${dayCities.map((c) => c.name).join(' → ')}${sum?.travelDay ? ` · ${sum.travelDay.title}` : ''}`
-                  : sum?.travelDay
-                    ? `${monthDay}: ${sum.travelDay.title}`
-                    : sum?.inFlightFlights && sum.inFlightFlights.length > 0
-                      ? `${monthDay}: In Flight (${sum.inFlightFlights[0].route})`
-                      : monthDay;
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-7 text-center text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((d) => (
+                <div key={d}>{d}</div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7 gap-1">
+              {activeCalendarMonth.cells.map((iso, idx) => {
+                if (!iso) return <div key={`blank-${activeCalendarMonth.monthKey}-${idx}`} className="h-10" />;
+                const sum = summaryByIso.get(iso);
+                const { dayNum, monthDay } = formatDayParts(iso);
+                const dayCities = sum?.dayCities ?? [];
+                const isMultiCity = dayCities.length >= 2;
+                const fromDot = isMultiCity ? getCityStyle(dayCities[0].slug).dot : null;
+                const toDot = isMultiCity
+                  ? getCityStyle(dayCities[dayCities.length - 1].slug).dot
+                  : null;
+                const singleDot = getCityStyle(sum?.city?.slug).dot;
+                const isToday = iso === todayIso;
+                const transitModes = sum?.transitModes ?? [];
+                const planCount = sum?.dayPlans.length ?? 0;
 
-              return (
-                <button
-                  key={iso}
-                  type="button"
-                  title={cellTitle}
-                  onClick={() => scrollToDay(iso)}
-                  className={`h-10 rounded-xl border flex flex-col items-center justify-center gap-0.5 transition text-xs font-bold relative ${
-                    isToday
-                      ? 'ring-2 ring-teal-700 bg-teal-50 border-teal-600 text-teal-900'
-                      : 'bg-slate-50 border-slate-200 hover:border-teal-600 text-slate-800'
-                  }`}
-                >
-                  <span className="leading-none">{dayNum}</span>
-                  <span className="flex items-center gap-0.5 h-2.5">
-                    {isMultiCity && fromDot && toDot ? (
-                      <span className="inline-flex items-center gap-[2px] shrink-0">
-                        <span
-                          className="w-1.5 h-1.5 rounded-full shrink-0"
-                          style={{ backgroundColor: fromDot }}
-                        />
-                        <span
-                          className="w-1.5 h-1.5 rounded-full shrink-0"
-                          style={{ backgroundColor: toDot }}
-                        />
-                      </span>
-                    ) : (
-                      <span
-                        className="w-[7px] h-[7px] rounded-full shrink-0"
-                        style={{ backgroundColor: singleDot }}
-                      />
-                    )}
-                    {transitModes.map((m) =>
-                      m === 'plane' ? (
-                        <Plane key={m} className="w-2.5 h-2.5 text-slate-500 shrink-0" />
-                      ) : m === 'car' ? (
-                        <Car key={m} className="w-2.5 h-2.5 text-slate-500 shrink-0" />
-                      ) : m === 'train' ? (
-                        <TrainFront key={m} className="w-2.5 h-2.5 text-slate-500 shrink-0" />
+                const cellTitle =
+                  dayCities.length > 0
+                    ? `${monthDay}: ${dayCities.map((c) => c.name).join(' → ')}${sum?.travelDay ? ` · ${sum.travelDay.title}` : ''}`
+                    : sum?.travelDay
+                      ? `${monthDay}: ${sum.travelDay.title}`
+                      : sum?.inFlightFlights && sum.inFlightFlights.length > 0
+                        ? `${monthDay}: In Flight (${sum.inFlightFlights[0].route})`
+                        : monthDay;
+
+                return (
+                  <button
+                    key={iso}
+                    type="button"
+                    title={cellTitle}
+                    onClick={() => scrollToDay(iso)}
+                    className={`h-10 rounded-xl border flex flex-col items-center justify-center gap-0.5 transition text-xs font-bold relative ${
+                      isToday
+                        ? 'ring-2 ring-teal-700 bg-teal-50 border-teal-600 text-teal-900'
+                        : 'bg-slate-50 border-slate-200 hover:border-teal-600 text-slate-800'
+                    }`}
+                  >
+                    <span className="leading-none">{dayNum}</span>
+                    <span className="flex items-center gap-0.5 h-2.5">
+                      {isMultiCity && fromDot && toDot ? (
+                        <span className="inline-flex items-center gap-[2px] shrink-0">
+                          <span
+                            className="w-1.5 h-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: fromDot }}
+                          />
+                          <span
+                            className="w-1.5 h-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: toDot }}
+                          />
+                        </span>
                       ) : (
-                        <Ship key={m} className="w-2.5 h-2.5 text-slate-500 shrink-0" />
-                      )
-                    )}
-                    {transitModes.length === 0 && planCount > 0 && (
-                      <span className="text-[9px] font-semibold text-slate-400 leading-none">
-                        {planCount}
-                      </span>
-                    )}
-                  </span>
-                </button>
-              );
-            })}
+                        <span
+                          className="w-[7px] h-[7px] rounded-full shrink-0"
+                          style={{ backgroundColor: singleDot }}
+                        />
+                      )}
+                      {transitModes.map((m) =>
+                        m === 'plane' ? (
+                          <Plane key={m} className="w-2.5 h-2.5 text-slate-500 shrink-0" />
+                        ) : m === 'car' ? (
+                          <Car key={m} className="w-2.5 h-2.5 text-slate-500 shrink-0" />
+                        ) : m === 'train' ? (
+                          <TrainFront key={m} className="w-2.5 h-2.5 text-slate-500 shrink-0" />
+                        ) : (
+                          <Ship key={m} className="w-2.5 h-2.5 text-slate-500 shrink-0" />
+                        )
+                      )}
+                      {transitModes.length === 0 && planCount > 0 && (
+                        <span className="text-[9px] font-semibold text-slate-400 leading-none">
+                          {planCount}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
