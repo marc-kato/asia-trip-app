@@ -53,7 +53,10 @@ export interface CheckInModalDraft {
   lng: number;
   mode: CheckInMode;
   etaMinutes?: number;
+  baselineEtaMinutes?: number;
   etaSourceLabel?: string;
+  /** When true, render a focused sheet showing only arrival & stay-here time controls. */
+  timingOnly?: boolean;
 }
 
 interface BaselineEtaEstimate {
@@ -90,6 +93,7 @@ export function CheckInModal({
   onClear
 }: CheckInModalProps) {
   const resolvedNowMs = nowMs ?? Date.now();
+  const isTimingOnly = Boolean(initialDraft?.timingOnly);
   const myState = myCheckIn ? getCheckInState(myCheckIn, resolvedNowMs) : null;
   const visibleCheckIn = myCheckIn && myState?.isVisible ? myCheckIn : null;
 
@@ -130,10 +134,11 @@ export function CheckInModal({
   const initialLat = initialDraft?.lat ?? visibleCheckIn?.lat ?? null;
   const initialLng = initialDraft?.lng ?? visibleCheckIn?.lng ?? null;
 
+  const draftBaselineMinutes = initialDraft?.baselineEtaMinutes ?? initialDraft?.etaMinutes;
   const initialBaselineEstimate: BaselineEtaEstimate | null =
-    initialDraft?.etaMinutes !== undefined && initialDraft.etaSourceLabel
+    draftBaselineMinutes !== undefined && initialDraft?.etaSourceLabel
       ? {
-          minutes: clampEtaMinutes(initialDraft.etaMinutes),
+          minutes: clampEtaMinutes(draftBaselineMinutes),
           sourceLabel: initialDraft.etaSourceLabel
         }
       : computeWalkEstimate(initialLat, initialLng);
@@ -377,10 +382,12 @@ export function CheckInModal({
   }
 
   return (
-    <ModalShell onClose={onClose} ariaLabel="Traveler Check-In">
+    <ModalShell onClose={onClose} ariaLabel={isTimingOnly ? 'On the Way Timing' : 'Traveler Check-In'}>
       <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
         <div className="min-w-0">
-          <h2 className="text-base font-bold text-slate-900">Traveler Check-In</h2>
+          <h2 className="text-base font-bold text-slate-900">
+            {isTimingOnly ? 'On the Way' : 'Traveler Check-In'}
+          </h2>
           {placeName.trim() && (
             <p
               className={`text-xs font-medium truncate mt-0.5 ${
@@ -404,7 +411,7 @@ export function CheckInModal({
       <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
         <div className="p-5 overflow-y-auto space-y-4 flex-1 min-h-0">
           {/* Current Active / Last Seen Check-In Banner */}
-          {visibleCheckIn && myState && (
+          {!isTimingOnly && visibleCheckIn && myState && (
             <div
               className={`rounded-2xl border p-3.5 space-y-2.5 ${
                 myState.phase === 'on_the_way'
@@ -443,34 +450,38 @@ export function CheckInModal({
           )}
 
           {/* Mode Picker: Here Now vs On the Way */}
-          <div className="space-y-2">
-            <label className="text-xs font-semibold text-slate-700">Where are you?</label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => handleSelectMode('here')}
-                className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border text-xs font-semibold transition ${
-                  mode === 'here'
-                    ? 'bg-emerald-600 text-white border-emerald-600'
-                    : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300'
-                }`}
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                Here Now
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectMode('on_the_way')}
-                className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border text-xs font-semibold transition ${
-                  mode === 'on_the_way'
-                    ? 'bg-indigo-600 text-white border-indigo-600'
-                    : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300'
-                }`}
-              >
-                <Footprints className="w-4 h-4" />
-                On the Way
-              </button>
-            </div>
+          <div className="space-y-3">
+            {!isTimingOnly && (
+              <>
+                <label className="text-xs font-semibold text-slate-700">Where are you?</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectMode('here')}
+                    className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border text-xs font-semibold transition ${
+                      mode === 'here'
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300'
+                    }`}
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    Here Now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectMode('on_the_way')}
+                    className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border text-xs font-semibold transition ${
+                      mode === 'on_the_way'
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300'
+                    }`}
+                  >
+                    <Footprints className="w-4 h-4" />
+                    On the Way
+                  </button>
+                </div>
+              </>
+            )}
 
             {/* On the Way: Quick Chips + Hour/Minute Picker + Buffer Controls */}
             {mode === 'on_the_way' && (
@@ -652,81 +663,85 @@ export function CheckInModal({
             </div>
           </div>
 
-          {/* 1-Tap GPS or Saved Places */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-semibold text-slate-700">Quick Pick in {city.name}</label>
-              <button
-                type="button"
-                onClick={handleUseGps}
-                disabled={locating}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-[11px] font-semibold"
-              >
-                {locating ? <Loader2 className="w-3 h-3 animate-spin" /> : <LocateFixed className="w-3 h-3" />}
-                Use My Live GPS
-              </button>
-            </div>
+          {!isTimingOnly && (
+            <>
+              {/* 1-Tap GPS or Saved Places */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-700">Quick Pick in {city.name}</label>
+                  <button
+                    type="button"
+                    onClick={handleUseGps}
+                    disabled={locating}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-[11px] font-semibold"
+                  >
+                    {locating ? <Loader2 className="w-3 h-3 animate-spin" /> : <LocateFixed className="w-3 h-3" />}
+                    Use My Live GPS
+                  </button>
+                </div>
 
-            {quickPlaces.length > 0 && (
-              <div className="flex gap-1.5 overflow-x-auto pb-1">
-                {quickPlaces.map((qp) => {
-                  const active = placeName === qp.name && lat === qp.lat && lng === qp.lng;
-                  return (
-                    <button
-                      key={qp.key}
-                      type="button"
-                      onClick={() => applyDestination(qp.name, qp.lat, qp.lng)}
-                      className={`px-2.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap border inline-flex items-center gap-1 transition ${
-                        active
-                          ? 'bg-teal-700 text-white border-teal-700'
-                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-teal-600'
-                      }`}
-                    >
-                      <MapPin className="w-3 h-3 shrink-0" />
-                      {qp.name}
-                    </button>
-                  );
-                })}
+                {quickPlaces.length > 0 && (
+                  <div className="flex gap-1.5 overflow-x-auto pb-1">
+                    {quickPlaces.map((qp) => {
+                      const active = placeName === qp.name && lat === qp.lat && lng === qp.lng;
+                      return (
+                        <button
+                          key={qp.key}
+                          type="button"
+                          onClick={() => applyDestination(qp.name, qp.lat, qp.lng)}
+                          className={`px-2.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap border inline-flex items-center gap-1 transition ${
+                            active
+                              ? 'bg-teal-700 text-white border-teal-700'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-teal-600'
+                          }`}
+                        >
+                          <MapPin className="w-3 h-3 shrink-0" />
+                          {qp.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
 
-          {/* Search Any Place */}
-          <PlaceSearchBox
-            city={city}
-            label="Or Search Any Place / Bar / Hotel"
-            placeholder={`Search a spot in ${city.name}…`}
-            locationText={placeName}
-            lat={lat}
-            lng={lng}
-            onLocationTextChange={setPlaceName}
-            onSelectPlace={(p) => applyDestination(p.name, p.lat, p.lng)}
-            onCoordsChange={(nextLat, nextLng) => {
-              setLat(nextLat);
-              setLng(nextLng);
-              const nextEstimate = computeWalkEstimate(nextLat, nextLng);
-              setBaselineEstimate(nextEstimate);
-              if (nextEstimate) {
-                setEtaMinutes(nextEstimate.minutes);
-                setEtaTouched(false);
-              }
-            }}
-          />
+              {/* Search Any Place */}
+              <PlaceSearchBox
+                city={city}
+                label="Or Search Any Place / Bar / Hotel"
+                placeholder={`Search a spot in ${city.name}…`}
+                locationText={placeName}
+                lat={lat}
+                lng={lng}
+                onLocationTextChange={setPlaceName}
+                onSelectPlace={(p) => applyDestination(p.name, p.lat, p.lng)}
+                onCoordsChange={(nextLat, nextLng) => {
+                  setLat(nextLat);
+                  setLng(nextLng);
+                  const nextEstimate = computeWalkEstimate(nextLat, nextLng);
+                  setBaselineEstimate(nextEstimate);
+                  if (nextEstimate) {
+                    setEtaMinutes(nextEstimate.minutes);
+                    setEtaTouched(false);
+                  }
+                }}
+              />
 
-          <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700">Quick Note (optional)</label>
-            <input
-              type="text"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder={
-                mode === 'on_the_way'
-                  ? 'e.g., Walking over for coffee, meet you there!'
-                  : 'e.g., Grabbing drinks at the bar, come join!'
-              }
-              className="w-full px-3 py-2 text-base rounded-xl border border-slate-300"
-            />
-          </div>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-700">Quick Note (optional)</label>
+                <input
+                  type="text"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder={
+                    mode === 'on_the_way'
+                      ? 'e.g., Walking over for coffee, meet you there!'
+                      : 'e.g., Grabbing drinks at the bar, come join!'
+                  }
+                  className="w-full px-3 py-2 text-base rounded-xl border border-slate-300"
+                />
+              </div>
+            </>
+          )}
         </div>
 
         <div className="px-5 py-3 border-t border-slate-200 bg-white space-y-2 shrink-0">

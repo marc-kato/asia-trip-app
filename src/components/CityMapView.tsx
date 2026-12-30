@@ -1970,9 +1970,20 @@ export function CityMapView({
                   <>
                     <button
                       type="button"
-                      onClick={() => openCheckInModal()}
+                      onClick={() =>
+                        openCheckInModal({
+                          placeName: selectedPin.name,
+                          lat: selectedPin.lat,
+                          lng: selectedPin.lng,
+                          mode: 'on_the_way',
+                          etaMinutes: myCheckInState?.etaMinutes ?? suggestedEtaMinutes,
+                          baselineEtaMinutes: suggestedEtaMinutes,
+                          etaSourceLabel: suggestedEtaSourceLabel,
+                          timingOnly: true
+                        })
+                      }
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition"
-                      title="Tap to adjust your arrival time or note"
+                      title="Tap to adjust your arrival or stay time"
                     >
                       <Footprints className="w-3.5 h-3.5" />
                       On the way · ~{formatEtaMinutes(myCheckInState?.etaMinutes ?? 1)}
@@ -2017,7 +2028,8 @@ export function CityMapView({
                           lng: selectedPin.lng,
                           mode: 'on_the_way',
                           etaMinutes: suggestedEtaMinutes,
-                          etaSourceLabel: suggestedEtaSourceLabel
+                          etaSourceLabel: suggestedEtaSourceLabel,
+                          timingOnly: true
                         })
                       }
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold transition disabled:opacity-60"
