@@ -634,6 +634,7 @@ export function TripOverviewView({
           scopedFlights.length > 0
             ? `${scopedFlights.length} ${scopedFlights.length === 1 ? 'flight' : 'flights'}`
             : null,
+          scopedTransportBookings.length > 0 ? `${scopedTransportBookings.length} transit` : null,
           scopedPlanCount > 0
             ? `${scopedPlanCount} ${scopedPlanCount === 1 ? 'plan' : 'plans'}`
             : null
