@@ -1928,25 +1928,25 @@ export function StaysFlightsView({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700">Check-in *</label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="min-w-0 space-y-1">
+                <label className="block text-xs font-semibold text-slate-700">Check-in *</label>
                 <input
                   type="date"
                   required
                   value={checkIn}
                   onChange={(e) => setCheckIn(e.target.value)}
-                  className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300"
+                  className="block w-full min-w-0 max-w-full appearance-none px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300 bg-white"
                 />
               </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700">Check-out *</label>
+              <div className="min-w-0 space-y-1">
+                <label className="block text-xs font-semibold text-slate-700">Check-out *</label>
                 <input
                   type="date"
                   required
                   value={checkOut}
                   onChange={(e) => setCheckOut(e.target.value)}
-                  className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300"
+                  className="block w-full min-w-0 max-w-full appearance-none px-3 py-2 text-base sm:text-sm rounded-xl border border-slate-300 bg-white"
                 />
               </div>
             </div>
