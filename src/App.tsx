@@ -332,7 +332,7 @@ export default function App() {
     handleDeleteFlight,
     handleSaveTransportBooking,
     handleDeleteTransportBooking,
-    handleToggleRsvp,
+    handleVoteLocation,
     handleToggleDoc,
     handleAddShopping,
     handleDeleteShopping,
@@ -1084,7 +1084,7 @@ export default function App() {
               onDeleteClick={(item) => {
                 void handleDeletePlan(item);
               }}
-              onToggleRsvp={handleToggleRsvp}
+              onVoteLocation={handleVoteLocation}
               onOpenOnMap={(item, locationIndex = 0) => {
                 if (item.city_id !== null) {
                   setActiveCityId(item.city_id);

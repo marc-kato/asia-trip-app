@@ -87,7 +87,13 @@ export function needsLocationsColumn(locations: NewItineraryInput['locations']):
   const first = locations[0];
   return Boolean(
     first &&
-      (first.note || first.url || first.hours_note || first.google_place_id || first.google_maps_uri)
+      (first.note ||
+        first.url ||
+        first.hours_note ||
+        first.google_place_id ||
+        first.google_maps_uri ||
+        (first.up_ids && first.up_ids.length > 0) ||
+        (first.down_ids && first.down_ids.length > 0))
   );
 }
 

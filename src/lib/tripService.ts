@@ -24,6 +24,7 @@ export {
   moveItineraryLocation,
   toggleItineraryRsvp,
   updateItineraryItem,
+  voteItineraryLocation,
   type MoveLocationDestination,
   type MoveLocationRequest
 } from './trip/itinerary';

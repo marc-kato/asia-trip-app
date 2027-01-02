@@ -23,6 +23,7 @@ import {
   Ship,
   SlidersHorizontal,
   Sparkles,
+  ThumbsDown,
   ThumbsUp,
   TrainFront,
   Trash2,
@@ -35,6 +36,7 @@ import type {
   Flight,
   ItemStatus,
   ItineraryItem,
+  LocationVote,
   Stay,
   TransportBooking,
   Traveler
@@ -81,7 +83,7 @@ interface ItineraryViewProps {
   onAddClick: () => void;
   onEditClick: (item: ItineraryItem) => void;
   onDeleteClick: (item: ItineraryItem) => void;
-  onToggleRsvp: (item: ItineraryItem) => void;
+  onVoteLocation: (item: ItineraryItem, locationIndex: number, vote: LocationVote) => void;
   onOpenOnMap: (item: ItineraryItem, locationIndex?: number) => void;
   onOpenFlights?: () => void;
   onOpenTransport?: (booking: TransportBooking) => void;
@@ -156,7 +158,7 @@ export function ItineraryView({
   onAddClick,
   onEditClick,
   onDeleteClick,
-  onToggleRsvp,
+  onVoteLocation,
   onOpenOnMap,
   onOpenFlights,
   onOpenTransport,
@@ -1162,11 +1164,6 @@ export function ItineraryView({
               const assignedNames = item.traveler_ids
                 .map((id) => travelerById.get(id)?.display_name)
                 .filter(Boolean) as string[];
-              const rsvpIds = item.rsvp_ids ?? [];
-              const rsvpNames = rsvpIds
-                .map((id) => travelerById.get(id)?.display_name)
-                .filter(Boolean) as string[];
-              const isUserIn = rsvpIds.includes(currentTravelerId);
               const isPending = item.id < 0;
               const spots = getItemLocations(item);
               const hasMultipleSpots = spots.length > 1;
@@ -1359,6 +1356,16 @@ export function ItineraryView({
                           const spotLabel = (spot.name || item.title).trim();
                           const spotKey = `${item.id}-loc-${spotIdx}`;
                           const showMoveBtn = canEditCity && (hasMultipleSpots || reorderMode);
+                          const upIds = spot.up_ids ?? [];
+                          const downIds = spot.down_ids ?? [];
+                          const upNames = upIds
+                            .map((id) => travelerById.get(id)?.display_name)
+                            .filter(Boolean) as string[];
+                          const downNames = downIds
+                            .map((id) => travelerById.get(id)?.display_name)
+                            .filter(Boolean) as string[];
+                          const isUserUp = upIds.includes(currentTravelerId);
+                          const isUserDown = downIds.includes(currentTravelerId);
                           return (
                             <div
                               key={spotKey}
@@ -1422,7 +1429,7 @@ export function ItineraryView({
                                   </span>
                                 </div>
                               )}
-                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -1443,7 +1450,67 @@ export function ItineraryView({
                                   <Car className="w-3 h-3 text-amber-700 shrink-0" />
                                   Taxi Card
                                 </button>
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => onVoteLocation(item, spotIdx, 'up')}
+                                    aria-pressed={isUserUp}
+                                    aria-label={`Thumbs up for ${spotLabel}${upIds.length > 0 ? ` (${upIds.length})` : ''}`}
+                                    title={
+                                      upNames.length > 0
+                                        ? `Thumbs up: ${upNames.join(', ')}`
+                                        : `Thumbs up ${spotLabel}`
+                                    }
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold border transition ${
+                                      isUserUp
+                                        ? 'bg-teal-700 text-white border-teal-700'
+                                        : upIds.length > 0
+                                          ? 'bg-teal-50 text-teal-800 border-teal-200 hover:border-teal-500'
+                                          : 'bg-white text-slate-500 border-slate-200 hover:border-teal-500 hover:text-teal-700'
+                                    }`}
+                                  >
+                                    <ThumbsUp className="w-3 h-3 shrink-0" />
+                                    {upIds.length > 0 && <span>{upIds.length}</span>}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onVoteLocation(item, spotIdx, 'down')}
+                                    aria-pressed={isUserDown}
+                                    aria-label={`Thumbs down for ${spotLabel}${downIds.length > 0 ? ` (${downIds.length})` : ''}`}
+                                    title={
+                                      downNames.length > 0
+                                        ? `Thumbs down: ${downNames.join(', ')}`
+                                        : `Thumbs down ${spotLabel}`
+                                    }
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold border transition ${
+                                      isUserDown
+                                        ? 'bg-rose-600 text-white border-rose-600'
+                                        : downIds.length > 0
+                                          ? 'bg-rose-50 text-rose-700 border-rose-200 hover:border-rose-400'
+                                          : 'bg-white text-slate-500 border-slate-200 hover:border-rose-400 hover:text-rose-600'
+                                    }`}
+                                  >
+                                    <ThumbsDown className="w-3 h-3 shrink-0" />
+                                    {downIds.length > 0 && <span>{downIds.length}</span>}
+                                  </button>
+                                </div>
                               </div>
+                              {(upNames.length > 0 || downNames.length > 0) && (
+                                <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px]">
+                                  {upNames.length > 0 && (
+                                    <span className="inline-flex items-center gap-1 text-teal-700">
+                                      <ThumbsUp className="w-2.5 h-2.5 shrink-0" />
+                                      <span>{upNames.join(', ')}</span>
+                                    </span>
+                                  )}
+                                  {downNames.length > 0 && (
+                                    <span className="inline-flex items-center gap-1 text-rose-600">
+                                      <ThumbsDown className="w-2.5 h-2.5 shrink-0" />
+                                      <span>{downNames.join(', ')}</span>
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                               <PlaceInsightsBar
                                 location={spot}
                                 fallbackTitle={spot.name || item.title}
@@ -1472,68 +1539,44 @@ export function ItineraryView({
                     </div>
                   )}
 
-                  {/* Card Footer: 1-Tap "I'm In" RSVP + Plan Link on left, Edit/Delete on right */}
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                    <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
-                      <button
-                        type="button"
-                        onClick={() => onToggleRsvp(item)}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition shrink-0 ${
-                          isUserIn
-                            ? 'bg-teal-700 text-white border-teal-700'
-                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-teal-600'
-                        }`}
-                      >
-                        <ThumbsUp className="w-3.5 h-3.5" />
-                        {isUserIn ? "I'm in" : "I'm in?"}
-                        {rsvpIds.length > 0 && (
-                          <span
-                            className={`px-1.5 py-0.5 rounded-full text-[10px] ${
-                              isUserIn ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
-                            }`}
+                  {/* Card Footer: Plan Link on left, Edit/Delete on right */}
+                  {(safeHttpUrl(item.url) || canEditCity) && (
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+                        {safeHttpUrl(item.url) && (
+                          <a
+                            href={safeHttpUrl(item.url)!}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800 shrink-0"
                           >
-                            {rsvpIds.length}
-                          </span>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            Link
+                          </a>
                         )}
-                      </button>
-                      {rsvpNames.length > 0 && (
-                        <span className="text-[11px] text-slate-500 truncate max-w-[180px] sm:max-w-[240px]">
-                          {rsvpNames.join(', ')}
-                        </span>
-                      )}
-                      {safeHttpUrl(item.url) && (
-                        <a
-                          href={safeHttpUrl(item.url)!}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800 shrink-0"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          Link
-                        </a>
+                      </div>
+                      {canEditCity && (
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onEditClick(item)}
+                            aria-label="Edit plan"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteClick(item)}
+                            aria-label="Delete plan"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       )}
                     </div>
-                    {canEditCity && (
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => onEditClick(item)}
-                          aria-label="Edit plan"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteClick(item)}
-                          aria-label="Delete plan"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    )}
-                  </div>
+                  )}
                 </article>
               );
             })}

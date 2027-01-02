@@ -6,6 +6,7 @@ import type {
   ItemStatus,
   ItineraryItem,
   ItineraryLocation,
+  LocationVote,
   TransitMode,
   TransportKind,
   Traveler
@@ -29,8 +30,8 @@ import {
   saveTransportBooking,
   saveTravelDay,
   toggleDocCheck,
-  toggleItineraryRsvp,
   updateItineraryItem,
+  voteItineraryLocation,
   type NewItineraryInput,
   type NewTransportBookingInput,
   type NewTravelDayInput
@@ -162,24 +163,40 @@ export async function executeAssistantAction(
   const args = action.args;
 
   switch (action.tool) {
-    case 'toggle_rsvp': {
+    case 'vote_location': {
       const itemId = typeof args.item_id === 'number' ? args.item_id : null;
       const item = itemId !== null ? latest.itineraryItems.find((it) => it.id === itemId) : null;
       if (!item) return { error: 'Could not find that itinerary item.' };
 
-      const currentlyGoing = (item.rsvp_ids ?? []).includes(deps.currentTraveler.id);
-      const desiredGoing = typeof args.going === 'boolean' ? args.going : !currentlyGoing;
-      if (currentlyGoing === desiredGoing) {
-        return {
-          error: null,
-          detailText: desiredGoing
-            ? `You're already marked going to "${item.title}".`
-            : `You're already not RSVPed to "${item.title}".`
-        };
+      const locs = getItemLocations(item);
+      if (locs.length === 0) {
+        return { error: `"${item.title}" does not have any locations to vote on.` };
       }
 
-      const { nextData, error } = await toggleItineraryRsvp(
+      const locationIndex =
+        typeof args.location_index === 'number' && Number.isInteger(args.location_index)
+          ? args.location_index
+          : 0;
+      const targetLoc = locs[locationIndex];
+      if (!targetLoc) {
+        return { error: 'Could not find that location on the itinerary item.' };
+      }
+
+      const vote: LocationVote | null =
+        args.vote === 'up' || args.vote === 'down' ? args.vote : null;
+      if (!vote) {
+        return { error: 'Vote must be "up" or "down".' };
+      }
+
+      const prevUp = (targetLoc.up_ids ?? []).includes(deps.currentTraveler.id);
+      const prevDown = (targetLoc.down_ids ?? []).includes(deps.currentTraveler.id);
+      const prevVote: LocationVote | null = prevUp ? 'up' : prevDown ? 'down' : null;
+      const clearing = prevVote === vote;
+
+      const { nextData, error } = await voteItineraryLocation(
         item,
+        locationIndex,
+        vote,
         deps.currentTraveler.id,
         latest,
         deps.useRemote
@@ -189,19 +206,23 @@ export async function executeAssistantAction(
       void deps.syncPendingCount();
 
       const updatedItem = nextData.itineraryItems.find((it) => it.id === item.id) ?? item;
+      const spotLabel = targetLoc.name || item.title;
       return {
         error: null,
-        detailText: desiredGoing
-          ? `Marked going to "${item.title}".`
-          : `Removed RSVP from "${item.title}".`,
+        detailText: clearing
+          ? `Removed your thumbs ${vote} on "${spotLabel}".`
+          : `Gave "${spotLabel}" a thumbs ${vote}.`,
         undoLabel: 'Undo',
         undoFn: async () => {
           const cur = deps.getLatestData();
           if (!cur) return 'Trip data unavailable.';
           const curItem = cur.itineraryItems.find((it) => it.id === updatedItem.id);
           if (!curItem) return 'Item no longer exists.';
-          const res = await toggleItineraryRsvp(
+          const undoVote: LocationVote = prevVote ?? vote;
+          const res = await voteItineraryLocation(
             curItem,
+            locationIndex,
+            undoVote,
             deps.currentTraveler.id,
             cur,
             deps.useRemote

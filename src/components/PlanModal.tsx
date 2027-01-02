@@ -35,6 +35,8 @@ interface LocationDraft {
   hoursNote: string;
   googlePlaceId: string | null;
   googleMapsUri: string | null;
+  upIds?: number[];
+  downIds?: number[];
   showExtras: boolean;
 }
 
@@ -107,6 +109,8 @@ export function PlanModal({
         hoursNote: loc.hours_note ?? '',
         googlePlaceId: loc.google_place_id ?? null,
         googleMapsUri: loc.google_maps_uri ?? null,
+        upIds: loc.up_ids,
+        downIds: loc.down_ids,
         showExtras: Boolean(loc.note || loc.url || loc.hours_note)
       }));
     }
@@ -396,7 +400,9 @@ export function PlanModal({
         url: locUrlCheck.value,
         hours_note: draft.hoursNote.trim() || null,
         google_place_id: draft.googlePlaceId,
-        google_maps_uri: draft.googleMapsUri
+        google_maps_uri: draft.googleMapsUri,
+        ...(draft.upIds && draft.upIds.length > 0 ? { up_ids: draft.upIds } : {}),
+        ...(draft.downIds && draft.downIds.length > 0 ? { down_ids: draft.downIds } : {})
       });
     }
 

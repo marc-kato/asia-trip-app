@@ -44,6 +44,8 @@ export interface Stay {
   notes: string | null;
 }
 
+export type LocationVote = 'up' | 'down';
+
 export interface ItineraryLocation {
   name: string;
   lat: number | null;
@@ -53,6 +55,8 @@ export interface ItineraryLocation {
   hours_note?: string | null;
   google_place_id?: string | null;
   google_maps_uri?: string | null;
+  up_ids?: number[];
+  down_ids?: number[];
 }
 
 export interface ItineraryItem {

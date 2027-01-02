@@ -8,7 +8,7 @@ import type { CapturedVoiceClip } from './voiceInput';
 export type AssistantActionTier = 'auto' | 'confirm';
 
 export type AssistantToolName =
-  | 'toggle_rsvp'
+  | 'vote_location'
   | 'toggle_doc_check'
   | 'add_shopping_item'
   | 'delete_shopping_item'
@@ -239,9 +239,16 @@ export function buildCompactTripContext(
         scope: it.scope,
         ...(it.scope === 'individual' ? { traveler_ids: it.traveler_ids } : {}),
         ...(locs.length > 0
-          ? { locations: locs.map((l) => (l.note ? `${l.name} (${l.note})` : l.name)) }
+          ? {
+              locations: locs.map((l, idx) => ({
+                index: idx,
+                name: l.name,
+                ...(l.note ? { note: l.note } : {}),
+                ...(l.up_ids && l.up_ids.length > 0 ? { up_ids: l.up_ids } : {}),
+                ...(l.down_ids && l.down_ids.length > 0 ? { down_ids: l.down_ids } : {})
+              }))
+            }
           : {}),
-        rsvp_ids: it.rsvp_ids ?? [],
         notes: truncateText(it.notes, 160)
       };
     }),

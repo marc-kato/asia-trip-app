@@ -1,5 +1,6 @@
 import { openDB, type IDBPDatabase } from 'idb';
 import type { TripData } from '../data/fallbackSeed';
+import type { LocationVote } from '../data/types';
 import { requestPersistentStorage } from './mapCache';
 
 export type PendingMutation =
@@ -7,6 +8,7 @@ export type PendingMutation =
   | { id: string; seq?: number; table: 'itinerary_items'; action: 'update'; rowId: number; payload: Record<string, unknown>; createdAt: string }
   | { id: string; seq?: number; table: 'itinerary_items'; action: 'delete'; rowId: number; createdAt: string }
   | { id: string; seq?: number; table: 'itinerary_items'; action: 'rpc_toggle_rsvp'; rowId: number; travelerId: number; createdAt: string }
+  | { id: string; seq?: number; table: 'itinerary_items'; action: 'rpc_vote_location'; rowId: number; locationIndex: number; travelerId: number; vote: LocationVote; createdAt: string }
   | { id: string; seq?: number; table: 'stays'; action: 'insert'; payload: Record<string, unknown>; tempId: number; createdAt: string }
   | { id: string; seq?: number; table: 'stays'; action: 'update'; rowId: number; payload: Record<string, unknown>; createdAt: string }
   | { id: string; seq?: number; table: 'stays'; action: 'delete'; rowId: number; createdAt: string }

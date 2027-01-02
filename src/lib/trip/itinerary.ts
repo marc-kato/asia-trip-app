@@ -4,9 +4,10 @@ import type {
   ItemScope,
   ItemStatus,
   ItineraryItem,
+  LocationVote,
   TransitMode
 } from '../../data/types';
-import { buildLocationFields, getItemLocations } from '../itineraryLocations';
+import { applyLocationVote, buildLocationFields, getItemLocations } from '../itineraryLocations';
 import type { DayEntrySortUpdate } from '../itinerarySort';
 import {
   enqueueMutation,
@@ -720,6 +721,131 @@ export async function toggleItineraryRsvp(
     ...currentData,
     itineraryItems: currentData.itineraryItems.map((it) =>
       it.id === item.id ? { ...it, rsvp_ids: nextRsvps, updated_at: new Date().toISOString() } : it
+    )
+  };
+  await saveCachedTrip(nextData);
+  return { nextData, queued, error: null };
+}
+
+export async function voteItineraryLocation(
+  item: ItineraryItem,
+  locationIndex: number,
+  vote: LocationVote,
+  travelerId: number,
+  currentData: TripData,
+  useRemote: boolean
+): Promise<{ nextData: TripData; queued: boolean; error: string | null }> {
+  const baseLocations = getItemLocations(item);
+  if (locationIndex < 0 || locationIndex >= baseLocations.length) {
+    return { nextData: currentData, queued: false, error: 'That location could not be found.' };
+  }
+
+  if (useRemote && supabase && navigator.onLine && item.id > 0) {
+    // Prefer atomic Postgres RPC (migration 028): works for viewers & prevents concurrent overwrite races
+    const rpcRes = await supabase.rpc('vote_itinerary_location', {
+      p_item_id: item.id,
+      p_location_index: locationIndex,
+      p_vote: vote
+    });
+    if (!rpcRes.error && rpcRes.data) {
+      const nextData: TripData = {
+        ...currentData,
+        itineraryItems: currentData.itineraryItems.map((it) =>
+          it.id === item.id ? (rpcRes.data as ItineraryItem) : it
+        ),
+        lastSyncedAt: new Date().toISOString()
+      };
+      await saveCachedTrip(nextData);
+      return { nextData, queued: false, error: null };
+    }
+
+    if (rpcRes.error && !isMissingRpcError(rpcRes.error)) {
+      if (isPermanentDbError(rpcRes.error)) {
+        return {
+          nextData: currentData,
+          queued: false,
+          error: `Could not save vote: ${rpcRes.error.message}`
+        };
+      }
+      // Transient network error: fall through to offline queue below
+    } else {
+      // Fallback when migration 028 hasn't been run yet: direct locations jsonb update (works for editors/admins)
+      const { data: latestRow, error: readErr } = await supabase
+        .from('itinerary_items')
+        .select('locations, location_name, lat, lng')
+        .eq('id', item.id)
+        .single();
+
+      const latestLocations =
+        !readErr && latestRow
+          ? getItemLocations(latestRow as Pick<ItineraryItem, 'location_name' | 'lat' | 'lng' | 'locations'>)
+          : baseLocations;
+      const nextLocations = applyLocationVote(latestLocations, locationIndex, travelerId, vote);
+
+      const { data, error } = await supabase
+        .from('itinerary_items')
+        .update({ locations: nextLocations })
+        .eq('id', item.id)
+        .select('*')
+        .single();
+
+      if (!error && data) {
+        const nextData: TripData = {
+          ...currentData,
+          itineraryItems: currentData.itineraryItems.map((it) => (it.id === item.id ? (data as ItineraryItem) : it)),
+          lastSyncedAt: new Date().toISOString()
+        };
+        await saveCachedTrip(nextData);
+        return { nextData, queued: false, error: null };
+      }
+
+      if (error && isPermanentDbError(error)) {
+        const msgLower = error.message.toLowerCase();
+        const isRlsOrMissingCol =
+          msgLower.includes('row-level security') ||
+          msgLower.includes('permission denied') ||
+          error.code === '42501';
+        return {
+          nextData: currentData,
+          queued: false,
+          error: isMissingLocationsColumnError(error)
+            ? dbUpdateRequiredMessage('save location votes', '017_itinerary_locations')
+            : isRlsOrMissingCol
+              ? dbUpdateRequiredMessage('let all travelers vote on locations', '028_location_votes')
+              : `Could not save vote: ${error.message}`
+        };
+      }
+    }
+  }
+
+  const nextLocations = applyLocationVote(baseLocations, locationIndex, travelerId, vote);
+  const nextFields = buildLocationFields(nextLocations);
+
+  let queued = false;
+  if (useRemote && supabase) {
+    if (item.id > 0) {
+      await enqueueMutation({
+        id: makeId(),
+        table: 'itinerary_items',
+        action: 'rpc_vote_location',
+        rowId: item.id,
+        locationIndex,
+        travelerId,
+        vote,
+        createdAt: new Date().toISOString()
+      });
+      queued = true;
+    } else {
+      await updateQueuedInsertPayload('itinerary_items', item.id, { locations: nextFields.locations });
+    }
+  }
+
+  const nextData: TripData = {
+    ...currentData,
+    itineraryItems: currentData.itineraryItems.map((it) =>
+      it.id === item.id
+        ? { ...it, locations: nextFields.locations, updated_at: new Date().toISOString() }
+        : it
     )
   };
   await saveCachedTrip(nextData);

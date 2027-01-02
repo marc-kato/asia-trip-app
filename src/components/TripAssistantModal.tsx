@@ -41,6 +41,7 @@ import {
   VolumeX,
   X
 } from 'lucide-react';
+import { getItemLocations } from '../lib/itineraryLocations';
 import { safeHttpUrl } from '../lib/url';
 import type { TripData } from '../data/fallbackSeed';
 import type { City, TransportKind, Traveler } from '../data/types';
@@ -137,7 +138,7 @@ function getActionIcon(tool: string) {
     case 'delete_shopping_item':
     case 'delete_transport_booking':
       return Trash2;
-    case 'toggle_rsvp':
+    case 'vote_location':
       return CheckCircle2;
     case 'toggle_doc_check':
       return CheckSquare;
@@ -1113,19 +1114,27 @@ export function TripAssistantModal({
       );
     }
 
-    if (action.tool === 'toggle_rsvp') {
+    if (action.tool === 'vote_location') {
       const item =
         typeof args.item_id === 'number'
           ? tripData.itineraryItems.find((it) => it.id === args.item_id)
           : null;
       if (!item) return null;
+      const locs = getItemLocations(item);
+      const locIdx =
+        typeof args.location_index === 'number' && Number.isInteger(args.location_index)
+          ? args.location_index
+          : 0;
+      const spot = locs[locIdx] ?? null;
       const cityName =
         item.city_id !== null
           ? tripData.cities.find((c) => c.id === item.city_id)?.name
           : 'Trip-wide';
       return (
         <div className="space-y-1 text-[11px] text-slate-600">
-          <div className="font-semibold text-slate-800">{item.title}</div>
+          <div className="font-semibold text-slate-800">
+            {spot?.name ? `${spot.name} (${item.title})` : item.title}
+          </div>
           <div className="flex flex-wrap gap-1.5">
             {cityName && (
               <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium">
@@ -1478,7 +1487,7 @@ export function TripAssistantModal({
                 {canUseVoiceToText
                   ? 'Tap the mic for voice-to-text or type below. '
                   : 'Type your question or request below. '}
-                Personal toggles (RSVPs, checklists, shopping) apply right away with Undo; shared plan edits always ask you to confirm first, and you can edit any detail before saving.
+                Personal toggles (location votes, checklists, shopping) apply right away with Undo; shared plan edits always ask you to confirm first, and you can edit any detail before saving.
               </p>
             </div>
 

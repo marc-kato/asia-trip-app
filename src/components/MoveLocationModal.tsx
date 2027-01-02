@@ -108,9 +108,7 @@ export function MoveLocationModal({
   const spotDetailsMap = usePlaceDetails(spotPlaceIds);
   const spotDetails = spot?.google_place_id ? (spotDetailsMap[spot.google_place_id] ?? null) : null;
   const isLastLocation = sourceLocations.length === 1;
-  const sourceHasExtraDetails = Boolean(
-    sourceItem.notes?.trim() || sourceItem.url?.trim() || (sourceItem.rsvp_ids?.length ?? 0) > 0
-  );
+  const sourceHasExtraDetails = Boolean(sourceItem.notes?.trim() || sourceItem.url?.trim());
 
   const hasOtherPlansInSameCity = useMemo(
     () => items.some((it) => it.id !== sourceItem.id && it.city_id === sourceItem.city_id),
@@ -775,7 +773,7 @@ export function MoveLocationModal({
               locations left)
               {sourceHasExtraDetails && (
                 <span className="block text-[11px] text-amber-800 mt-0.5">
-                  Unchecked by default because this plan has notes, a link, or RSVPs.
+                  Unchecked by default because this plan has notes or a link.
                 </span>
               )}
             </span>

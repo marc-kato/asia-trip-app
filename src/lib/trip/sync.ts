@@ -1,4 +1,6 @@
 import { createFallbackTripData, type TripData } from '../../data/fallbackSeed';
+import type { ItineraryItem } from '../../data/types';
+import { applyLocationVote, getItemLocations } from '../itineraryLocations';
 import {
   loadCachedTrip,
   loadPendingMutations,
@@ -141,6 +143,30 @@ async function runFlushPendingMutations(): Promise<FlushResult> {
           const upd = await supabase
             .from('itinerary_items')
             .update({ rsvp_ids: nextRsvps })
+            .eq('id', m.rowId);
+          err = upd.error;
+        } else {
+          err = rpcRes.error;
+        }
+      } else if (m.action === 'rpc_vote_location') {
+        const rpcRes = await supabase.rpc('vote_itinerary_location', {
+          p_item_id: m.rowId,
+          p_location_index: m.locationIndex,
+          p_vote: m.vote
+        });
+        if (rpcRes.error && isMissingRpcError(rpcRes.error)) {
+          const { data: latest } = await supabase
+            .from('itinerary_items')
+            .select('locations, location_name, lat, lng')
+            .eq('id', m.rowId)
+            .single();
+          const baseLocs = latest
+            ? getItemLocations(latest as Pick<ItineraryItem, 'location_name' | 'lat' | 'lng' | 'locations'>)
+            : [];
+          const nextLocs = applyLocationVote(baseLocs, m.locationIndex, m.travelerId, m.vote);
+          const upd = await supabase
+            .from('itinerary_items')
+            .update({ locations: nextLocs })
             .eq('id', m.rowId);
           err = upd.error;
         } else {

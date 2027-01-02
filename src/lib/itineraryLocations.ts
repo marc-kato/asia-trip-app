@@ -1,4 +1,4 @@
-import type { ItineraryItem, ItineraryLocation } from '../data/types';
+import type { ItineraryItem, ItineraryLocation, LocationVote } from '../data/types';
 import { safeHttpUrl } from './url';
 
 function isValidCoordPair(lat: unknown, lng: unknown): lat is number {
@@ -12,6 +12,20 @@ function isValidCoordPair(lat: unknown, lng: unknown): lat is number {
     lng >= -180 &&
     lng <= 180
   );
+}
+
+function sanitizeVoterIds(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<number>();
+  const clean: number[] = [];
+  for (const val of raw) {
+    const id = typeof val === 'number' ? val : Number(val);
+    if (Number.isInteger(id) && id > 0 && !seen.has(id)) {
+      seen.add(id);
+      clean.push(id);
+    }
+  }
+  return clean;
 }
 
 /**
@@ -36,6 +50,9 @@ export function normalizeItineraryLocations(
         : null;
     const google_maps_uri =
       typeof entry.google_maps_uri === 'string' ? safeHttpUrl(entry.google_maps_uri) : null;
+    const up_ids = sanitizeVoterIds(entry.up_ids);
+    const upSet = new Set(up_ids);
+    const down_ids = sanitizeVoterIds(entry.down_ids).filter((id) => !upSet.has(id));
     const validCoords = isValidCoordPair(entry.lat, entry.lng);
     const lat = validCoords ? (entry.lat as number) : null;
     const lng = validCoords ? (entry.lng as number) : null;
@@ -50,11 +67,68 @@ export function normalizeItineraryLocations(
       ...(url ? { url } : {}),
       ...(hours_note ? { hours_note } : {}),
       ...(google_place_id ? { google_place_id } : {}),
-      ...(google_maps_uri ? { google_maps_uri } : {})
+      ...(google_maps_uri ? { google_maps_uri } : {}),
+      ...(up_ids.length > 0 ? { up_ids } : {}),
+      ...(down_ids.length > 0 ? { down_ids } : {})
     });
   }
 
   return result;
+}
+
+/**
+ * Toggles a traveler's thumbs-up or thumbs-down vote on the location at `locationIndex`.
+ * Tapping the same vote again clears it; tapping the opposite vote switches it.
+ */
+export function applyLocationVote(
+  locations: ReadonlyArray<ItineraryLocation>,
+  locationIndex: number,
+  travelerId: number,
+  vote: LocationVote
+): ItineraryLocation[] {
+  const normalized = normalizeItineraryLocations(locations);
+  if (locationIndex < 0 || locationIndex >= normalized.length) {
+    return normalized;
+  }
+
+  return normalized.map((loc, idx) => {
+    if (idx !== locationIndex) return loc;
+    const prevUp = loc.up_ids ?? [];
+    const prevDown = loc.down_ids ?? [];
+    let nextUp: number[];
+    let nextDown: number[];
+
+    if (vote === 'up') {
+      if (prevUp.includes(travelerId)) {
+        nextUp = prevUp.filter((id) => id !== travelerId);
+        nextDown = prevDown.filter((id) => id !== travelerId);
+      } else {
+        nextUp = [...prevUp, travelerId];
+        nextDown = prevDown.filter((id) => id !== travelerId);
+      }
+    } else {
+      if (prevDown.includes(travelerId)) {
+        nextDown = prevDown.filter((id) => id !== travelerId);
+        nextUp = prevUp.filter((id) => id !== travelerId);
+      } else {
+        nextDown = [...prevDown, travelerId];
+        nextUp = prevUp.filter((id) => id !== travelerId);
+      }
+    }
+
+    const updated: ItineraryLocation = { ...loc };
+    if (nextUp.length > 0) {
+      updated.up_ids = nextUp;
+    } else {
+      delete updated.up_ids;
+    }
+    if (nextDown.length > 0) {
+      updated.down_ids = nextDown;
+    } else {
+      delete updated.down_ids;
+    }
+    return updated;
+  });
 }
 
 /**

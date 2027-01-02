@@ -6,7 +6,8 @@ import {
   addTraveler,
   batchUpdateDayEntrySortOrder,
   batchUpdateItinerarySortOrder,
-  fetchTripData
+  fetchTripData,
+  voteItineraryLocation
 } from './tripService';
 
 describe('fetchTripData offline & fallback safety', () => {
@@ -153,5 +154,60 @@ describe('addTraveler', () => {
     expect(dup.traveler).toBeNull();
     expect(dup.error).toContain('already exists');
     expect(dup.nextData.travelers).toHaveLength(initialCount + 1);
+  });
+});
+
+describe('voteItineraryLocation', () => {
+  beforeEach(async () => {
+    await clearOfflineData();
+  });
+
+  it('votes independently on each location in a multi-location plan and materializes legacy locations', async () => {
+    const trip = createFallbackTripData();
+    const baseItem = trip.itineraryItems[0];
+    const barOptionsItem = {
+      ...baseItem,
+      id: 901,
+      title: 'Bar Options',
+      location_name: 'Bar One',
+      lat: 22.19,
+      lng: 113.54,
+      locations: [
+        { name: 'Bar One', lat: 22.19, lng: 113.54 },
+        { name: 'Bar Two', lat: 22.20, lng: 113.55 }
+      ]
+    };
+    const legacyItem = {
+      ...baseItem,
+      id: 902,
+      title: 'Single Spot',
+      location_name: 'Solo Cafe',
+      lat: 22.21,
+      lng: 113.56,
+      locations: []
+    };
+    const seed = {
+      ...trip,
+      itineraryItems: [...trip.itineraryItems, barOptionsItem, legacyItem]
+    };
+
+    const r1 = await voteItineraryLocation(barOptionsItem, 1, 'up', 1, seed, false);
+    expect(r1.error).toBeNull();
+    const afterR1 = r1.nextData.itineraryItems.find((it) => it.id === 901)!;
+    expect(afterR1.locations?.[0].up_ids).toBeUndefined();
+    expect(afterR1.locations?.[1].up_ids).toEqual([1]);
+
+    const r2 = await voteItineraryLocation(afterR1, 1, 'down', 1, r1.nextData, false);
+    expect(r2.error).toBeNull();
+    const afterR2 = r2.nextData.itineraryItems.find((it) => it.id === 901)!;
+    expect(afterR2.locations?.[1].up_ids).toBeUndefined();
+    expect(afterR2.locations?.[1].down_ids).toEqual([1]);
+
+    const rLegacy = await voteItineraryLocation(legacyItem, 0, 'up', 2, r2.nextData, false);
+    expect(rLegacy.error).toBeNull();
+    const afterLegacy = rLegacy.nextData.itineraryItems.find((it) => it.id === 902)!;
+    expect(afterLegacy.locations).toHaveLength(1);
+    expect(afterLegacy.locations?.[0].name).toBe('Solo Cafe');
+    expect(afterLegacy.locations?.[0].up_ids).toEqual([2]);
   });
 });

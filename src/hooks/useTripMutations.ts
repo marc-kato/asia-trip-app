@@ -5,6 +5,7 @@ import type {
   DocItem,
   Flight,
   ItineraryItem,
+  LocationVote,
   Stay,
   TransportBooking,
   TravelDay,
@@ -34,10 +35,10 @@ import {
   saveTransportBooking,
   saveTravelDay,
   toggleDocCheck,
-  toggleItineraryRsvp,
   updateCity,
   updateItineraryItem,
   updateTravelerRole,
+  voteItineraryLocation,
   type MoveLocationRequest,
   type NewCityInput,
   type NewFlightInput,
@@ -232,10 +233,17 @@ export function useTripMutations({
     return true;
   }
 
-  async function handleToggleRsvp(item: ItineraryItem) {
+  async function handleVoteLocation(item: ItineraryItem, locationIndex: number, vote: LocationVote) {
     const latest = tripDataRef.current;
     if (!latest || !currentTraveler) return;
-    const { nextData, error } = await toggleItineraryRsvp(item, currentTraveler.id, latest, useRemote);
+    const { nextData, error } = await voteItineraryLocation(
+      item,
+      locationIndex,
+      vote,
+      currentTraveler.id,
+      latest,
+      useRemote
+    );
     if (error) {
       showErrorNotice(error);
       return;
@@ -395,7 +403,7 @@ export function useTripMutations({
     handleDeleteFlight,
     handleSaveTransportBooking,
     handleDeleteTransportBooking,
-    handleToggleRsvp,
+    handleVoteLocation,
     handleToggleDoc,
     handleAddShopping,
     handleDeleteShopping,

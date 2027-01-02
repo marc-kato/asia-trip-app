@@ -213,20 +213,28 @@ describe('executeAssistantAction RBAC, navigation, and concurrent merge safety',
 
     const res = await executeAssistantAction(
       {
-        id: 'rsvp-1',
-        tool: 'toggle_rsvp',
+        id: 'vote-1',
+        tool: 'vote_location',
         tier: 'auto',
-        summary: 'RSVP',
-        args: { item_id: targetItem.id, going: true }
+        summary: 'Thumbs up location',
+        args: { item_id: targetItem.id, location_index: 0, vote: 'up' }
       },
       deps
     );
 
     expect(res.error).toBeNull();
     expect(state.docs.find((d) => d.id === targetDoc.id)?.title).toBe('Concurrent Doc Edit');
-    expect(state.itineraryItems.find((it) => it.id === targetItem.id)?.rsvp_ids).toContain(
+    expect(state.itineraryItems.find((it) => it.id === targetItem.id)?.locations?.[0]?.up_ids).toContain(
       deps.currentTraveler.id
     );
+
+    if (res.undoFn) {
+      const undoErr = await res.undoFn();
+      expect(undoErr).toBeNull();
+      expect(
+        state.itineraryItems.find((it) => it.id === targetItem.id)?.locations?.[0]?.up_ids ?? []
+      ).not.toContain(deps.currentTraveler.id);
+    }
   });
 
   it('adds, updates, undoes, and deletes Travel -> Transit bookings', async () => {
