@@ -115,12 +115,6 @@ export function mergeTripDataMutation(
       (tb) => tb.id
     ),
     docs: mergeCollectionByKey(base.docs, mutated.docs, current.docs, (d) => d.id),
-    checkIns: mergeCollectionByKey(
-      base.checkIns ?? [],
-      mutated.checkIns ?? [],
-      current.checkIns ?? [],
-      (c) => c.traveler_id
-    ),
     travelDays: sortedTravelDays,
     lastSyncedAt: latestSyncedAt
   };

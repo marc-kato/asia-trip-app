@@ -1,5 +1,4 @@
 import type {
-  CheckIn,
   City,
   DocItem,
   Flight,
@@ -15,7 +14,6 @@ export type NewStayInput = Omit<Stay, 'id'>;
 export type NewFlightInput = Omit<Flight, 'id'>;
 export type NewTransportBookingInput = Omit<TransportBooking, 'id'>;
 export type NewDocInput = Omit<DocItem, 'id'>;
-export type UpsertCheckInInput = Omit<CheckIn, 'updated_at'>;
 export type NewTravelDayInput = Omit<TravelDay, 'id' | 'updated_at'>;
 export type { NewTravelerInput } from '../travelerAdmin';
 
@@ -125,20 +123,4 @@ export function isMissingTransportBookingsTableError(
         msg.includes('Could not find the table') ||
         msg.includes('schema cache')))
   );
-}
-
-export function isMissingCheckInArrivingAtColumnError(
-  error: { code?: string; message?: string } | null | undefined
-): boolean {
-  if (!error) return false;
-  const msg = error.message ?? '';
-  return (error.code === '42703' || error.code === 'PGRST204') && msg.includes('arriving_at');
-}
-
-export function isMissingCheckInExpiresAtColumnError(
-  error: { code?: string; message?: string } | null | undefined
-): boolean {
-  if (!error) return false;
-  const msg = error.message ?? '';
-  return (error.code === '42703' || error.code === 'PGRST204') && msg.includes('expires_at');
 }

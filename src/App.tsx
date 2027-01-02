@@ -30,13 +30,6 @@ import type { DocsSectionTab } from './components/DocsView';
 import type { OpenTravelDayRequest } from './components/TripOverviewView';
 import { UpdateBanner } from './components/UpdateBanner';
 import { useAppUpdate } from './lib/useAppUpdate';
-import {
-  buildArrivingAtIso,
-  clampEtaMinutes,
-  formatEtaMinutes,
-  getCheckInState
-} from './lib/checkIns';
-import { useCheckInClock } from './hooks/useCheckInClock';
 import { useToastNotifications } from './hooks/useToastNotifications';
 import { getLocalTodayIso, useTripSessionAndSync } from './hooks/useTripSessionAndSync';
 import { useTripMutations } from './hooks/useTripMutations';
@@ -350,9 +343,7 @@ export default function App() {
     handleSaveCity,
     handleDeleteCity,
     handleSaveTravelDay,
-    handleDeleteTravelDay,
-    handleSaveCheckIn,
-    handleClearCheckIn
+    handleDeleteTravelDay
   } = useTripMutations({
     tripDataRef,
     useRemote,
@@ -370,8 +361,6 @@ export default function App() {
       setActiveCityId(fallbackCityId);
     }
   });
-
-  const checkInNowMs = useCheckInClock(tripData?.checkIns ?? []);
 
   if (!authChecked) {
     return (
@@ -608,47 +597,6 @@ export default function App() {
     setActiveTab('stays');
   }
 
-  async function handleQuickCheckIn(input: {
-    city_id: number;
-    place_name: string;
-    lat: number;
-    lng: number;
-    etaMinutes?: number | null;
-  }) {
-    if (!currentTraveler) return;
-    const eta =
-      typeof input.etaMinutes === 'number' && input.etaMinutes > 0
-        ? clampEtaMinutes(input.etaMinutes)
-        : null;
-    const err = await handleSaveCheckIn({
-      traveler_id: currentTraveler.id,
-      city_id: input.city_id,
-      place_name: input.place_name,
-      lat: input.lat,
-      lng: input.lng,
-      status: 'here',
-      arriving_at: eta !== null ? buildArrivingAtIso(eta) : null,
-      expires_at: null,
-      note: null
-    });
-    if (err) {
-      showErrorNotice(err);
-    } else if (eta !== null) {
-      showSuccessNotice(`On the way to ${input.place_name} (~${formatEtaMinutes(eta)})`);
-    } else {
-      showSuccessNotice(`Checked in at ${input.place_name}!`);
-    }
-  }
-
-  async function handleQuickClearCheckIn() {
-    const err = await handleClearCheckIn();
-    if (err) {
-      showErrorNotice(err);
-    } else {
-      showSuccessNotice('Check-in cleared.');
-    }
-  }
-
   function handleEditSavedAssistantItem(itemId: number) {
     const latest = tripDataRef.current;
     const item = latest?.itineraryItems.find((it) => it.id === itemId) ?? null;
@@ -722,12 +670,6 @@ export default function App() {
   const canAddCity = currentTraveler?.role === 'admin' || currentTraveler?.role === 'editor';
   const showOverviewForActiveTab =
     (activeTab === 'itinerary' || activeTab === 'stays') && allTripOverview;
-
-  // Count active (On the way or Here) check-ins in the active city to badge the Map tab
-  const activeHereCheckInCount = (tripData.checkIns ?? []).filter((ci) => {
-    if (ci.city_id !== null && ci.city_id !== activeCity.id) return false;
-    return getCheckInState(ci, checkInNowMs).isActive;
-  }).length;
 
   return (
     <div className="min-h-screen w-full bg-slate-50 text-slate-900 flex flex-col max-w-lg mx-auto border-x border-slate-200/70 overflow-x-clip">
@@ -1101,7 +1043,6 @@ export default function App() {
               stays={tripData.stays}
               flights={tripData.flights}
               transportBookings={tripData.transportBookings ?? []}
-              checkIns={tripData.checkIns ?? []}
               travelers={tripData.travelers}
               currentTravelerId={currentTraveler.id}
               todayIso={todayIso}
@@ -1157,12 +1098,6 @@ export default function App() {
                 setActiveTab('stays');
               }}
               onOpenTransport={handleOpenTransportBooking}
-              onOpenMapCheckIns={() => {
-                setFocusedPinKey(null);
-                setActiveTab('map');
-              }}
-              onQuickCheckIn={handleQuickCheckIn}
-              onClearCheckIn={handleQuickClearCheckIn}
               onMoveLocation={(item, locationIndex) => {
                 setMovingLocationTarget({ itemId: item.id, locationIndex });
               }}
@@ -1190,12 +1125,9 @@ export default function App() {
                 stays={tripData.stays}
                 items={tripData.itineraryItems}
                 travelers={tripData.travelers}
-                checkIns={tripData.checkIns ?? []}
                 currentTravelerId={currentTraveler.id}
                 todayIso={todayIso}
                 focusedPinKey={focusedPinKey}
-                onSaveCheckIn={handleSaveCheckIn}
-                onClearCheckIn={handleClearCheckIn}
               />
             </Suspense>
           </div>
@@ -1284,20 +1216,10 @@ export default function App() {
         ).map(([id, label, Icon]) => {
           const active = activeTab === id;
           const reminderBadgeCount = id === 'docs' ? actionableReminders.length : 0;
-          const checkInBadgeCount = id === 'map' ? activeHereCheckInCount : 0;
-          const badgeCount = reminderBadgeCount || checkInBadgeCount;
-          const badgeColorClass =
-            id === 'map'
-              ? 'bg-emerald-600'
-              : hasUrgentReminder
-                ? 'bg-red-600'
-                : 'bg-amber-600';
+          const badgeCount = reminderBadgeCount;
+          const badgeColorClass = hasUrgentReminder ? 'bg-red-600' : 'bg-amber-600';
           const ariaLabel =
-            reminderBadgeCount > 0
-              ? `${label} (${reminderBadgeCount} due reminders)`
-              : checkInBadgeCount > 0
-                ? `${label} (${checkInBadgeCount} active check-${checkInBadgeCount === 1 ? 'in' : 'ins'} in ${activeCity.name})`
-                : label;
+            reminderBadgeCount > 0 ? `${label} (${reminderBadgeCount} due reminders)` : label;
           return (
             <button
               key={id}

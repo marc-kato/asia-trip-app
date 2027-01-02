@@ -1,6 +1,5 @@
 import type { TripData } from '../data/fallbackSeed';
 import type { City, ItineraryLocation } from '../data/types';
-import { getCheckInState } from './checkIns';
 import { getItemLocations } from './itineraryLocations';
 import { searchPlaces, type PlaceResult } from './placeSearch';
 import { isSupabaseConfigured, supabase, supabaseKey, supabaseUrl } from './supabase';
@@ -13,8 +12,6 @@ export type AssistantToolName =
   | 'toggle_doc_check'
   | 'add_shopping_item'
   | 'delete_shopping_item'
-  | 'check_in'
-  | 'clear_check_in'
   | 'navigate_app'
   | 'add_plan'
   | 'update_plan'
@@ -271,21 +268,7 @@ export function buildCompactTripContext(
       checked_by: d.checked_by,
       created_by: d.created_by,
       notes: truncateText(d.notes, 120)
-    })),
-    checkIns: (tripData.checkIns ?? []).map((ci) => {
-      const state = getCheckInState(ci);
-      return {
-        traveler_id: ci.traveler_id,
-        city_id: ci.city_id,
-        place_name: ci.place_name,
-        phase: state.phase,
-        eta_minutes: state.etaMinutes,
-        arriving_at: ci.arriving_at ?? null,
-        expires_at: ci.expires_at ?? null,
-        note: truncateText(ci.note, 100),
-        updated_at: ci.updated_at
-      };
-    })
+    }))
   };
 }
 

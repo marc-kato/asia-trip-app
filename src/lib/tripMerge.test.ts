@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createFallbackTripData, type TripData } from '../data/fallbackSeed';
-import type { CheckIn, City } from '../data/types';
+import type { City } from '../data/types';
 import { mergeTripDataMutation } from './tripMerge';
 
 function makeBase(): TripData {
@@ -108,41 +108,6 @@ describe('mergeTripDataMutation', () => {
 
     const merged = mergeTripDataMutation(base, mutated, current);
     expect(merged.cities[0].id).toBe(888);
-  });
-
-  it('merges check-ins per traveler_id without clobbering another traveler check-in', () => {
-    const base: TripData = {
-      ...makeBase(),
-      checkIns: []
-    };
-    const checkInA: CheckIn = {
-      traveler_id: 1,
-      city_id: base.cities[0].id,
-      place_name: 'Shibuya Crossing',
-      lat: 35.6595,
-      lng: 139.7004,
-      status: 'here',
-      note: null,
-      updated_at: '2027-03-01T10:00:00Z'
-    };
-    const checkInB: CheckIn = {
-      traveler_id: 2,
-      city_id: base.cities[0].id,
-      place_name: 'Senso-ji',
-      lat: 35.7148,
-      lng: 139.7967,
-      status: 'here',
-      note: 'By the gate',
-      updated_at: '2027-03-01T10:01:00Z'
-    };
-
-    const current: TripData = { ...base, checkIns: [checkInA] };
-    const mutated: TripData = { ...base, checkIns: [checkInB] };
-
-    const merged = mergeTripDataMutation(base, mutated, current);
-    expect(merged.checkIns).toHaveLength(2);
-    expect(merged.checkIns?.find((c) => c.traveler_id === 1)?.place_name).toBe('Shibuya Crossing');
-    expect(merged.checkIns?.find((c) => c.traveler_id === 2)?.place_name).toBe('Senso-ji');
   });
 
   it('keeps the newer lastSyncedAt timestamp', () => {

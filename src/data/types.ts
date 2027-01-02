@@ -151,22 +151,6 @@ export interface DocItem {
   created_by: number | null;
 }
 
-export type CheckInStatus = 'here' | 'left';
-export type CheckInPhase = 'on_the_way' | 'here' | 'last_seen' | 'expired';
-
-export interface CheckIn {
-  traveler_id: number;
-  city_id: number | null;
-  place_name: string;
-  lat: number;
-  lng: number;
-  status: CheckInStatus;
-  note: string | null;
-  arriving_at?: string | null;
-  expires_at?: string | null;
-  updated_at: string;
-}
-
 export interface TravelDay {
   id: number;
   day_date: string;

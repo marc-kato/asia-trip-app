@@ -20,7 +20,6 @@ import {
   addTraveler,
   batchUpdateDayEntrySortOrder,
   batchUpdateItinerarySortOrder,
-  clearCheckIn,
   deleteCity,
   deleteFlight,
   deleteItineraryItem,
@@ -39,7 +38,6 @@ import {
   updateCity,
   updateItineraryItem,
   updateTravelerRole,
-  upsertCheckIn,
   type MoveLocationRequest,
   type NewCityInput,
   type NewFlightInput,
@@ -48,8 +46,7 @@ import {
   type NewTransportBookingInput,
   type NewTravelDayInput,
   type NewTravelerInput,
-  type SaveTicketInput,
-  type UpsertCheckInInput
+  type SaveTicketInput
 } from '../lib/tripService';
 
 export interface UseTripMutationsParams {
@@ -386,24 +383,6 @@ export function useTripMutations({
     return null;
   }
 
-  async function handleSaveCheckIn(input: UpsertCheckInInput): Promise<string | null> {
-    const latest = tripDataRef.current;
-    if (!latest) return 'Trip data not loaded.';
-    const { nextData, error } = await upsertCheckIn(input, latest, useRemote);
-    if (error) return error;
-    commitMutation(latest, nextData);
-    return null;
-  }
-
-  async function handleClearCheckIn(): Promise<string | null> {
-    const latest = tripDataRef.current;
-    if (!latest || !currentTraveler) return 'Trip data not loaded.';
-    const { nextData, error } = await clearCheckIn(currentTraveler.id, latest, useRemote);
-    if (error) return error;
-    commitMutation(latest, nextData);
-    return null;
-  }
-
   return {
     handleSavePlan,
     handleDeletePlan,
@@ -427,8 +406,6 @@ export function useTripMutations({
     handleSaveCity,
     handleDeleteCity,
     handleSaveTravelDay,
-    handleDeleteTravelDay,
-    handleSaveCheckIn,
-    handleClearCheckIn
+    handleDeleteTravelDay
   };
 }

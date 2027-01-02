@@ -1,5 +1,5 @@
 import type { TripData } from '../../data/fallbackSeed';
-import type { CheckIn, DocItem, Traveler, TravelerRole } from '../../data/types';
+import type { DocItem, Traveler, TravelerRole } from '../../data/types';
 import {
   enqueueMutation,
   removeQueuedInsert,
@@ -10,15 +10,12 @@ import { supabase } from '../supabase';
 import { formatAddTravelerDbError, validateNewTravelerInput } from '../travelerAdmin';
 import {
   dbUpdateRequiredMessage,
-  isMissingCheckInArrivingAtColumnError,
-  isMissingCheckInExpiresAtColumnError,
   isMissingRpcError,
   isPermanentDbError,
   makeId,
   makeTempId,
   type NewDocInput,
-  type NewTravelerInput,
-  type UpsertCheckInInput
+  type NewTravelerInput
 } from './shared';
 
 export async function toggleDocCheck(
@@ -409,118 +406,6 @@ export async function saveTicketDoc(
   };
   await saveCachedTrip(nextData);
   return { nextData, queued: useRemote, error: null };
-}
-
-export async function upsertCheckIn(
-  input: UpsertCheckInInput,
-  currentData: TripData,
-  useRemote: boolean
-): Promise<{ nextData: TripData; error: string | null }> {
-  const now = new Date().toISOString();
-  const normalizedInput: UpsertCheckInInput = {
-    ...input,
-    status: input.status ?? 'here',
-    arriving_at: input.arriving_at ?? null,
-    expires_at: input.expires_at ?? null
-  };
-
-  if (useRemote && supabase) {
-    if (!navigator.onLine) {
-      return { nextData: currentData, error: 'You need internet to share a check-in with the group.' };
-    }
-
-    const payload: Record<string, unknown> = {
-      ...normalizedInput,
-      updated_at: now
-    };
-    let res = await supabase
-      .from('check_ins')
-      .upsert(payload, { onConflict: 'traveler_id' })
-      .select('*')
-      .single();
-
-    // Retry cleanly if optional timestamp columns haven't been migrated yet
-    for (let attempt = 0; attempt < 2 && res.error; attempt++) {
-      if (isMissingCheckInExpiresAtColumnError(res.error)) {
-        if (normalizedInput.expires_at) {
-          return {
-            nextData: currentData,
-            error: dbUpdateRequiredMessage('set a custom check-in end time', '026_checkin_expires_at')
-          };
-        }
-        delete payload.expires_at;
-        res = await supabase
-          .from('check_ins')
-          .upsert(payload, { onConflict: 'traveler_id' })
-          .select('*')
-          .single();
-      } else if (isMissingCheckInArrivingAtColumnError(res.error)) {
-        if (normalizedInput.arriving_at) {
-          return {
-            nextData: currentData,
-            error: dbUpdateRequiredMessage('share an On the way ETA', '025_checkin_arriving_at')
-          };
-        }
-        delete payload.arriving_at;
-        res = await supabase
-          .from('check_ins')
-          .upsert(payload, { onConflict: 'traveler_id' })
-          .select('*')
-          .single();
-      } else {
-        break;
-      }
-    }
-
-    if (res.error || !res.data) {
-      const msg = res.error?.message ?? 'Failed to save check-in.';
-      return {
-        nextData: currentData,
-        error: msg.includes('check_ins')
-          ? dbUpdateRequiredMessage('share a check-in', '007_check_ins')
-          : msg
-      };
-    }
-    const saved = res.data as CheckIn;
-    const nextCheckIns = [
-      saved,
-      ...(currentData.checkIns ?? []).filter((c) => c.traveler_id !== saved.traveler_id)
-    ];
-    const nextData: TripData = { ...currentData, checkIns: nextCheckIns, lastSyncedAt: now };
-    await saveCachedTrip(nextData);
-    return { nextData, error: null };
-  }
-
-  const saved: CheckIn = { ...normalizedInput, updated_at: now };
-  const nextCheckIns = [
-    saved,
-    ...(currentData.checkIns ?? []).filter((c) => c.traveler_id !== saved.traveler_id)
-  ];
-  const nextData: TripData = { ...currentData, checkIns: nextCheckIns };
-  await saveCachedTrip(nextData);
-  return { nextData, error: null };
-}
-
-export async function clearCheckIn(
-  travelerId: number,
-  currentData: TripData,
-  useRemote: boolean
-): Promise<{ nextData: TripData; error: string | null }> {
-  if (useRemote && supabase) {
-    if (!navigator.onLine) {
-      return { nextData: currentData, error: 'You need internet to clear your check-in.' };
-    }
-    const { error } = await supabase.from('check_ins').delete().eq('traveler_id', travelerId);
-    if (error) {
-      return { nextData: currentData, error: error.message };
-    }
-  }
-  const nextData: TripData = {
-    ...currentData,
-    checkIns: (currentData.checkIns ?? []).filter((c) => c.traveler_id !== travelerId)
-  };
-  await saveCachedTrip(nextData);
-  return { nextData, error: null };
 }
 
 export async function updateTravelerRole(

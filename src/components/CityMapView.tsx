@@ -25,7 +25,6 @@ import {
   LocateFixed,
   Martini,
   Navigation,
-  Radio,
   RefreshCw,
   RotateCcw,
   TrainFront,
@@ -34,9 +33,7 @@ import {
   VolumeX,
   X
 } from 'lucide-react';
-import type { CheckIn, City, ItineraryItem, Stay, Traveler } from '../data/types';
-import type { UpsertCheckInInput } from '../lib/tripService';
-import { CheckInModal, type CheckInModalDraft } from './CheckInModal';
+import type { City, ItineraryItem, Stay, Traveler } from '../data/types';
 import { SetStartAreaModal } from './SetStartAreaModal';
 import { PlaceInsightsBar } from './PlaceInsightsBar';
 import { TaxiCardModal, type TaxiCardTarget } from './TaxiCardModal';
@@ -64,20 +61,8 @@ import {
   loadCachedCityIds
 } from '../lib/mapCache';
 import { loadSavedMapOrigin, saveMapOrigin, type SavedMapOrigin } from '../lib/mapOriginPrefs';
-import { useCheckInClock } from '../hooks/useCheckInClock';
-import {
-  CHECKIN_PHASE_COLORS,
-  CHECKIN_PHASE_LABELS,
-  clampEtaMinutes,
-  estimateWalkMinutes,
-  formatCheckInStripText,
-  formatEtaMinutes,
-  getCheckInState,
-  NEARBY_ON_THE_WAY_MINUTES
-} from '../lib/checkIns';
 import {
   buildCityMapPins,
-  filterRecentCityCheckIns,
   PIN_COLORS,
   PIN_LABELS,
   resolveActiveOrigin,
@@ -96,18 +81,15 @@ interface CityMapViewProps {
   stays: Stay[];
   items: ItineraryItem[];
   travelers: Traveler[];
-  checkIns: CheckIn[];
   currentTravelerId: number;
   todayIso?: string;
   focusedPinKey: string | null;
-  onSaveCheckIn: (input: UpsertCheckInInput) => Promise<string | null>;
-  onClearCheckIn: () => Promise<string | null>;
 }
 
 const ROUTE_SOURCE_ID = 'active-route-source';
 const ROUTE_LAYER_ID = 'active-route-layer';
 
-const MARKER_ICON_PATHS: Record<Exclude<MapPinKind, 'checkin'>, string> = {
+const MARKER_ICON_PATHS: Record<MapPinKind, string> = {
   hotel:
     '<path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/>',
   food:
@@ -143,8 +125,6 @@ function PinKindIcon({
       return <Landmark className={className} style={style} aria-hidden="true" />;
     case 'transit':
       return <TrainFront className={className} style={style} aria-hidden="true" />;
-    case 'checkin':
-      return <Radio className={className} style={style} aria-hidden="true" />;
   }
 }
 
@@ -163,12 +143,9 @@ export function CityMapView({
   stays,
   items,
   travelers,
-  checkIns,
   currentTravelerId,
   todayIso,
-  focusedPinKey,
-  onSaveCheckIn,
-  onClearCheckIn
+  focusedPinKey
 }: CityMapViewProps) {
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
@@ -217,8 +194,6 @@ export function CityMapView({
   const [useGpsOrigin, setUseGpsOrigin] = useState(false);
   const [travelMode, setTravelMode] = useState<TravelMode>('walking');
   const [directionsOpen, setDirectionsOpen] = useState(false);
-  const [locatingForDirections, setLocatingForDirections] = useState(false);
-  const [locatingPinKey, setLocatingPinKey] = useState<string | null>(null);
   const [routeLoading, setRouteLoading] = useState(false);
   const [route, setRoute] = useState<RouteResult | null>(null);
   const [showSteps, setShowSteps] = useState(true);
@@ -299,41 +274,8 @@ export function CityMapView({
   const [cacheLabel, setCacheLabel] = useState<string | null>(null);
   const [cachedCityIds, setCachedCityIds] = useState<number[]>(() => loadCachedCityIds());
   const [offlineCacheOpen, setOfflineCacheOpen] = useState(false);
-  const [checkInModalOpen, setCheckInModalOpen] = useState(false);
-  const [checkInDraft, setCheckInDraft] = useState<CheckInModalDraft | null>(null);
-  const [quickCheckInBusy, setQuickCheckInBusy] = useState<'here' | 'clear' | null>(null);
   const [startAreaModalOpen, setStartAreaModalOpen] = useState(false);
   const [taxiTarget, setTaxiTarget] = useState<TaxiCardTarget | null>(null);
-
-  function openCheckInModal(draft: CheckInModalDraft | null = null) {
-    setCheckInDraft(draft);
-    setCheckInModalOpen(true);
-  }
-
-  function closeCheckInModal() {
-    setCheckInModalOpen(false);
-    setCheckInDraft(null);
-  }
-
-  const checkInNowMs = useCheckInClock(checkIns);
-
-  const travelerObjById = useMemo(() => new Map(travelers.map((t) => [t.id, t])), [travelers]);
-
-  const myCheckIn = useMemo(
-    () => checkIns.find((c) => c.traveler_id === currentTravelerId) ?? null,
-    [checkIns, currentTravelerId]
-  );
-
-  const myCheckInState = useMemo(
-    () => (myCheckIn ? getCheckInState(myCheckIn, checkInNowMs) : null),
-    [myCheckIn, checkInNowMs]
-  );
-
-  // Recent check-ins in this city (auto-transitioning On the way -> Here -> Last seen)
-  const cityCheckIns = useMemo(
-    () => filterRecentCityCheckIns(checkIns, city.id, checkInNowMs),
-    [checkIns, city.id, checkInNowMs]
-  );
 
   const pins = useMemo<MapPinItem[]>(
     () =>
@@ -341,12 +283,10 @@ export function CityMapView({
         cityId: city.id,
         stays,
         items,
-        cityCheckIns,
         travelers,
-        currentTravelerId,
-        nowMs: checkInNowMs
+        currentTravelerId
       }),
-    [city.id, stays, items, cityCheckIns, travelers, currentTravelerId, checkInNowMs]
+    [city.id, stays, items, travelers, currentTravelerId]
   );
 
   const localTodayIso = useMemo(() => {
@@ -428,11 +368,7 @@ export function CityMapView({
   );
 
   const hotelPins = useMemo(() => pins.filter((p) => p.kind === 'hotel'), [pins]);
-  const planPins = useMemo(
-    () => pins.filter((p) => p.kind !== 'hotel' && p.kind !== 'checkin'),
-    [pins]
-  );
-  const checkInPins = useMemo(() => pins.filter((p) => p.kind === 'checkin'), [pins]);
+  const planPins = useMemo(() => pins.filter((p) => p.kind !== 'hotel'), [pins]);
 
   // Automatic base origin: user's assigned hotel in this city > first hotel > city center
   const autoBaseOrigin = useMemo(() => resolveAutoBaseOrigin(pins, city), [pins, city]);
@@ -652,8 +588,6 @@ export function CityMapView({
     stopNavigation();
     useGpsOriginRef.current = false;
     setUseGpsOrigin(false);
-    setLocatingForDirections(false);
-    setLocatingPinKey(null);
     setDirectionsOpen(false);
     setRoute(null);
     setCacheLabel(null);
@@ -731,7 +665,6 @@ export function CityMapView({
           cityId: targetCity.id,
           stays,
           items,
-          cityCheckIns: filterRecentCityCheckIns(checkIns, targetCity.id),
           travelers,
           currentTravelerId
         });
@@ -1016,7 +949,7 @@ export function CityMapView({
   // Fetch route when Directions panel is open
   useEffect(() => {
     const origin = activeOriginRef.current;
-    if (!directionsOpen || locatingForDirections || !selectedPin || origin.key === selectedPin.key) {
+    if (!directionsOpen || !selectedPin || origin.key === selectedPin.key) {
       setRoute(null);
       drawRouteOnMap(null, travelMode);
       return;
@@ -1051,7 +984,7 @@ export function CityMapView({
 
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [directionsOpen, locatingForDirections, selectedPin?.key, routeOriginKey, travelMode, rerouteTick]);
+  }, [directionsOpen, selectedPin?.key, routeOriginKey, travelMode, rerouteTick]);
 
   const applyMarkerStyle = (
     el: HTMLButtonElement,
@@ -1060,11 +993,10 @@ export function CityMapView({
     closedStatus?: LocationClosedTodayStatus | null
   ) => {
     const kindLabel = PIN_LABELS[pin.kind];
-    const isClosed = Boolean(pin.kind !== 'checkin' && closedStatus?.isClosed);
-    const isClosedNow = Boolean(pin.kind !== 'checkin' && closedStatus?.kind === 'closed_now');
+    const isClosed = Boolean(closedStatus?.isClosed);
+    const isClosedNow = Boolean(closedStatus?.kind === 'closed_now');
     const isClosedAllDay = isClosed && !isClosedNow;
-    const statusSuffix =
-      pin.kind !== 'checkin' && closedStatus?.label ? ` · ${closedStatus.label}` : '';
+    const statusSuffix = closedStatus?.label ? ` · ${closedStatus.label}` : '';
     el.title = `${pin.name} (${kindLabel}${statusSuffix})`;
     el.setAttribute('aria-label', `${pin.name}, ${kindLabel}${statusSuffix}`);
 
@@ -1077,107 +1009,80 @@ export function CityMapView({
     el.style.cursor = 'pointer';
     el.style.overflow = 'visible';
 
-    if (pin.kind === 'checkin') {
-      const phase = pin.checkInPhase ?? 'here';
-      const bg = CHECKIN_PHASE_COLORS[phase];
-      const halo =
-        phase === 'on_the_way'
-          ? 'rgba(79,70,229,0.35)'
-          : phase === 'here'
-            ? 'rgba(5,150,105,0.35)'
-            : 'rgba(100,116,139,0.3)';
-      el.textContent = pin.initials ?? '?';
-      el.style.width = isSelected ? '34px' : '28px';
-      el.style.height = isSelected ? '34px' : '28px';
-      el.style.backgroundColor = bg;
-      el.style.fontSize = '11px';
-      el.style.fontWeight = '700';
-      el.style.opacity = phase === 'last_seen' && !isSelected ? '0.82' : '1';
-      el.style.border =
-        phase === 'on_the_way'
-          ? '2.5px dashed #e0e7ff'
-          : phase === 'here'
-            ? '3px solid #ffffff'
-            : '2.5px solid #e2e8f0';
-      el.style.boxShadow = isSelected
-        ? `0 0 0 5px ${halo}, 0 4px 10px rgba(0,0,0,0.3)`
-        : '0 2px 8px rgba(0,0,0,0.28)';
-    } else {
-      const size = isSelected ? 34 : 26;
-      const iconSize = isSelected ? 17 : 13;
-      el.style.width = `${size}px`;
-      el.style.height = `${size}px`;
-      el.style.lineHeight = '0';
-      el.style.backgroundColor = PIN_COLORS[pin.kind];
-      el.style.opacity = isSelected
-        ? '1'
-        : isClosedAllDay
-          ? '0.60'
-          : isClosedNow
-            ? '0.78'
-            : '1';
-      el.style.border = isClosedAllDay
-        ? isSelected
-          ? '3px solid #dc2626'
-          : '2.5px solid #fecaca'
+    const size = isSelected ? 34 : 26;
+    const iconSize = isSelected ? 17 : 13;
+    el.style.width = `${size}px`;
+    el.style.height = `${size}px`;
+    el.style.lineHeight = '0';
+    el.style.backgroundColor = PIN_COLORS[pin.kind];
+    el.style.opacity = isSelected
+      ? '1'
+      : isClosedAllDay
+        ? '0.60'
         : isClosedNow
-          ? isSelected
-            ? '3px solid #d97706'
-            : '2.5px solid #fde68a'
-          : isSelected
-            ? '3px solid #ffffff'
-            : '2.5px solid #ffffff';
-      el.style.boxShadow = isSelected
-        ? isClosedAllDay
-          ? '0 0 0 4px rgba(220, 38, 38, 0.28), 0 4px 12px rgba(0,0,0,0.32)'
-          : isClosedNow
-            ? '0 0 0 4px rgba(217, 119, 6, 0.28), 0 4px 12px rgba(0,0,0,0.32)'
-            : '0 0 0 4px rgba(15, 118, 110, 0.3), 0 4px 12px rgba(0,0,0,0.32)'
-        : '0 2px 6px rgba(0,0,0,0.28)';
+          ? '0.78'
+          : '1';
+    el.style.border = isClosedAllDay
+      ? isSelected
+        ? '3px solid #dc2626'
+        : '2.5px solid #fecaca'
+      : isClosedNow
+        ? isSelected
+          ? '3px solid #d97706'
+          : '2.5px solid #fde68a'
+        : isSelected
+          ? '3px solid #ffffff'
+          : '2.5px solid #ffffff';
+    el.style.boxShadow = isSelected
+      ? isClosedAllDay
+        ? '0 0 0 4px rgba(220, 38, 38, 0.28), 0 4px 12px rgba(0,0,0,0.32)'
+        : isClosedNow
+          ? '0 0 0 4px rgba(217, 119, 6, 0.28), 0 4px 12px rgba(0,0,0,0.32)'
+          : '0 0 0 4px rgba(15, 118, 110, 0.3), 0 4px 12px rgba(0,0,0,0.32)'
+      : '0 2px 6px rgba(0,0,0,0.28)';
 
-      let svg = el.querySelector('svg');
-      if (!svg) {
-        svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        svg.setAttribute('viewBox', '0 0 24 24');
-        svg.setAttribute('fill', 'none');
-        svg.setAttribute('stroke', 'currentColor');
-        svg.setAttribute('stroke-width', '2.25');
-        svg.setAttribute('stroke-linecap', 'round');
-        svg.setAttribute('stroke-linejoin', 'round');
-        svg.setAttribute('aria-hidden', 'true');
-        svg.style.pointerEvents = 'none';
-        svg.innerHTML = MARKER_ICON_PATHS[pin.kind];
-        el.replaceChildren(svg);
-      }
-      svg.setAttribute('width', String(iconSize));
-      svg.setAttribute('height', String(iconSize));
-
-      const existingDot = el.querySelector<HTMLSpanElement>('[data-closed-dot="true"]');
-      if (isClosed) {
-        const dotColor = isClosedNow ? '#f59e0b' : '#dc2626';
-        if (!existingDot) {
-          const dot = document.createElement('span');
-          dot.setAttribute('data-closed-dot', 'true');
-          dot.setAttribute('aria-hidden', 'true');
-          dot.style.position = 'absolute';
-          dot.style.top = '-3px';
-          dot.style.right = '-3px';
-          dot.style.width = '10px';
-          dot.style.height = '10px';
-          dot.style.borderRadius = '9999px';
-          dot.style.backgroundColor = dotColor;
-          dot.style.border = '1.5px solid #ffffff';
-          dot.style.boxShadow = '0 1px 2px rgba(0,0,0,0.35)';
-          dot.style.pointerEvents = 'none';
-          el.appendChild(dot);
-        } else {
-          existingDot.style.backgroundColor = dotColor;
-        }
-      } else if (existingDot) {
-        existingDot.remove();
-      }
+    let svg = el.querySelector('svg');
+    if (!svg) {
+      svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2.25');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      svg.setAttribute('aria-hidden', 'true');
+      svg.style.pointerEvents = 'none';
+      svg.innerHTML = MARKER_ICON_PATHS[pin.kind];
+      el.replaceChildren(svg);
     }
-    el.style.zIndex = isSelected ? '20' : pin.kind === 'checkin' ? '10' : '1';
+    svg.setAttribute('width', String(iconSize));
+    svg.setAttribute('height', String(iconSize));
+
+    const existingDot = el.querySelector<HTMLSpanElement>('[data-closed-dot="true"]');
+    if (isClosed) {
+      const dotColor = isClosedNow ? '#f59e0b' : '#dc2626';
+      if (!existingDot) {
+        const dot = document.createElement('span');
+        dot.setAttribute('data-closed-dot', 'true');
+        dot.setAttribute('aria-hidden', 'true');
+        dot.style.position = 'absolute';
+        dot.style.top = '-3px';
+        dot.style.right = '-3px';
+        dot.style.width = '10px';
+        dot.style.height = '10px';
+        dot.style.borderRadius = '9999px';
+        dot.style.backgroundColor = dotColor;
+        dot.style.border = '1.5px solid #ffffff';
+        dot.style.boxShadow = '0 1px 2px rgba(0,0,0,0.35)';
+        dot.style.pointerEvents = 'none';
+        el.appendChild(dot);
+      } else {
+        existingDot.style.backgroundColor = dotColor;
+      }
+    } else if (existingDot) {
+      existingDot.remove();
+    }
+    el.style.zIndex = isSelected ? '20' : '1';
   };
 
   // Create/update MapLibre markers only when visiblePins changes (reusing DOM nodes across taps)
@@ -1247,8 +1152,6 @@ export function CityMapView({
 
   function closeDirections() {
     gpsRequestIdRef.current += 1;
-    setLocatingForDirections(false);
-    setLocatingPinKey(null);
     setDirectionsOpen(false);
     setRoute(null);
     drawRouteOnMap(null, travelMode);
@@ -1270,8 +1173,6 @@ export function CityMapView({
         useGpsOriginRef.current = true;
         setGpsCoords(coords);
         setUseGpsOrigin(true);
-        setLocatingForDirections(false);
-        setLocatingPinKey(null);
         setRerouteTick((n) => n + 1);
         setGpsStatus('GPS locked — distances now measured from your location');
         placeOrMoveGpsDot(latitude, longitude);
@@ -1280,92 +1181,6 @@ export function CityMapView({
       () => {
         if (!mountedRef.current || gpsRequestIdRef.current !== reqId) return;
         setGpsStatus('Location permission denied or unavailable.');
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
-  }
-
-  function handleDirectionsFromCurrentLocation(targetPinKey: string) {
-    const reqId = ++gpsRequestIdRef.current;
-    setFilterKind('all');
-    setSelectedKey(targetPinKey);
-    setDirectionsOpen(true);
-    setShowSteps(true);
-
-    const existingGps = gpsCoordsRef.current;
-    if (existingGps) {
-      useGpsOriginRef.current = true;
-      setUseGpsOrigin(true);
-      setLocatingForDirections(false);
-      setLocatingPinKey(null);
-      setRerouteTick((n) => n + 1);
-      placeOrMoveGpsDot(existingGps.lat, existingGps.lng);
-
-      // Silently refresh GPS in the background in case the traveler moved
-      if ('geolocation' in navigator) {
-        navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            if (!mountedRef.current || gpsRequestIdRef.current !== reqId) return;
-            const { latitude, longitude } = pos.coords;
-            const movedMeters = haversineMeters(existingGps.lat, existingGps.lng, latitude, longitude);
-            const nextCoords = { lat: latitude, lng: longitude };
-            gpsCoordsRef.current = nextCoords;
-            setGpsCoords(nextCoords);
-            placeOrMoveGpsDot(latitude, longitude);
-            if (movedMeters > 25) {
-              setRerouteTick((n) => n + 1);
-            }
-          },
-          () => {
-            // Keep routing smoothly from the last known GPS fix
-          },
-          { enableHighAccuracy: true, maximumAge: 15000, timeout: 10000 }
-        );
-      }
-      return;
-    }
-
-    if (!('geolocation' in navigator)) {
-      setLocatingForDirections(false);
-      setLocatingPinKey(null);
-      const fallbackName =
-        activeOriginRef.current.key === targetPinKey ? autoBaseOrigin.name : activeOriginRef.current.name;
-      if (activeOriginRef.current.key === targetPinKey) {
-        applySavedOrigin({ type: 'auto' }, false);
-      }
-      setGpsStatus(`GPS not supported — showing directions from ${fallbackName}.`);
-      return;
-    }
-
-    setLocatingForDirections(true);
-    setLocatingPinKey(targetPinKey);
-    setGpsStatus('Finding your current location…');
-
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        if (!mountedRef.current || gpsRequestIdRef.current !== reqId) return;
-        const { latitude, longitude } = pos.coords;
-        const coords = { lat: latitude, lng: longitude };
-        gpsCoordsRef.current = coords;
-        useGpsOriginRef.current = true;
-        setGpsCoords(coords);
-        setUseGpsOrigin(true);
-        setLocatingForDirections(false);
-        setLocatingPinKey(null);
-        setRerouteTick((n) => n + 1);
-        setGpsStatus('GPS locked — showing directions from your location');
-        placeOrMoveGpsDot(latitude, longitude);
-      },
-      () => {
-        if (!mountedRef.current || gpsRequestIdRef.current !== reqId) return;
-        setLocatingForDirections(false);
-        setLocatingPinKey(null);
-        const sameAsTarget = activeOriginRef.current.key === targetPinKey;
-        const fallbackName = sameAsTarget ? autoBaseOrigin.name : activeOriginRef.current.name;
-        if (sameAsTarget) {
-          applySavedOrigin({ type: 'auto' }, false);
-        }
-        setGpsStatus(`Location unavailable — showing directions from ${fallbackName}.`);
       },
       { enableHighAccuracy: true, timeout: 10000 }
     );
@@ -1473,8 +1288,7 @@ export function CityMapView({
                 ['coffee', 'Coffee'],
                 ['bars', 'Bars'],
                 ['sight', 'Sights'],
-                ['transit', 'Transit'],
-                ...(cityCheckIns.length > 0 ? ([['checkin', 'Check-Ins']] as const) : [])
+                ['transit', 'Transit']
               ] as const
             ).map(([val, label]) => {
               const isActive = filterKind === val;
@@ -1505,56 +1319,9 @@ export function CityMapView({
             })}
           </div>
 
-          {/* Row 2: Dedicated Map Actions (Check-In + Clear + Cache + GPS) */}
+          {/* Row 2: Dedicated Map Actions (Hide Closed + Cache + GPS) */}
           <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
             <div className="flex items-center gap-1.5 shrink-0">
-              {myCheckInState?.isActive ? (
-                <div
-                  className={`inline-flex items-stretch rounded-full border text-xs font-semibold whitespace-nowrap overflow-hidden transition ${
-                    myCheckInState.phase === 'on_the_way'
-                      ? 'border-indigo-600 bg-indigo-600 text-white'
-                      : 'border-emerald-600 bg-emerald-600 text-white'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => openCheckInModal()}
-                    className="inline-flex items-center gap-1 pl-2.5 pr-2 py-1.5 hover:bg-black/10 transition"
-                    title="Update your check-in"
-                  >
-                    {myCheckInState.phase === 'on_the_way' ? (
-                      <Footprints className="w-3.5 h-3.5 shrink-0" />
-                    ) : (
-                      <Radio className="w-3.5 h-3.5 shrink-0" />
-                    )}
-                    {myCheckInState.phase === 'on_the_way'
-                      ? `On the way · ${formatEtaMinutes(myCheckInState.etaMinutes ?? 1)}`
-                      : 'Here'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const err = await onClearCheckIn();
-                      if (err) window.alert(err);
-                    }}
-                    aria-label="Clear check-in"
-                    title="Clear your check-in pin"
-                    className="inline-flex items-center justify-center px-2 py-1.5 border-l border-white/25 hover:bg-black/15 transition"
-                  >
-                    <X className="w-3.5 h-3.5 shrink-0" />
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => openCheckInModal()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-slate-200 bg-white text-slate-700 hover:border-teal-600 text-xs font-semibold whitespace-nowrap transition"
-                  title="Check in, set On the way, or update your pin"
-                >
-                  <Radio className="w-3.5 h-3.5 shrink-0" />
-                  Check In
-                </button>
-              )}
               {(closedCountInCategory > 0 || hideClosed) && (
                 <button
                   type="button"
@@ -1701,107 +1468,6 @@ export function CityMapView({
               </div>
             );
           })()}
-
-          {/* Active Group Check-Ins Strip (Indigo = On the way, Emerald = Here, Slate = Last seen) */}
-          {cityCheckIns.length > 0 && (
-            <div className="flex gap-1.5 overflow-x-auto max-w-full pb-0.5">
-              {cityCheckIns.map((ci) => {
-                const t = travelerObjById.get(ci.traveler_id);
-                if (!t) return null;
-                const state = getCheckInState(ci, checkInNowMs);
-                if (!state.isVisible || state.phase === 'expired') return null;
-                const isOnTheWay = state.phase === 'on_the_way';
-                const isHere = state.phase === 'here';
-                const isMine = ci.traveler_id === currentTravelerId;
-                const pinKey = `checkin-${ci.traveler_id}`;
-                const isSelected = selectedPin?.key === pinKey;
-                const isLocatingThis = locatingForDirections && locatingPinKey === pinKey;
-                const isRoutingThis = directionsOpen && isSelected;
-                return (
-                  <div
-                    key={ci.traveler_id}
-                    className={`inline-flex items-stretch rounded-full border text-[11px] font-semibold whitespace-nowrap shrink-0 overflow-hidden transition ${
-                      isOnTheWay
-                        ? `bg-indigo-50 text-indigo-800 border-indigo-200 ${isSelected ? 'ring-1 ring-indigo-500' : ''}`
-                        : isHere
-                          ? `bg-emerald-50 text-emerald-800 border-emerald-200 ${isSelected ? 'ring-1 ring-emerald-500' : ''}`
-                          : `bg-slate-100 text-slate-600 border-slate-200 ${isSelected ? 'ring-1 ring-slate-400' : ''}`
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFilterKind('all');
-                        setSelectedKey(pinKey);
-                        mapRef.current?.flyTo({ center: [ci.lng, ci.lat], zoom: 14.5, duration: 450 });
-                      }}
-                      className="inline-flex items-center gap-1.5 pl-2.5 pr-2 py-1 text-left"
-                    >
-                      <span
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          isOnTheWay
-                            ? 'bg-indigo-600'
-                            : isHere
-                              ? 'bg-emerald-600'
-                              : 'bg-slate-400'
-                        }`}
-                      />
-                      <span>{t.display_name}</span>
-                      <span className="opacity-75">
-                        {formatCheckInStripText(ci, checkInNowMs)}
-                      </span>
-                    </button>
-                    {isMine ? (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const err = await onClearCheckIn();
-                          if (err) window.alert(err);
-                        }}
-                        aria-label="Clear my check-in pin"
-                        title="Clear my check-in pin"
-                        className={`inline-flex items-center justify-center px-2 py-1 border-l transition ${
-                          isOnTheWay
-                            ? 'border-indigo-200 hover:bg-indigo-100 hover:text-red-600'
-                            : isHere
-                              ? 'border-emerald-200 hover:bg-emerald-100 hover:text-red-600'
-                              : 'border-slate-200 hover:bg-slate-200 hover:text-red-600'
-                        }`}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleDirectionsFromCurrentLocation(pinKey)}
-                        aria-label={`Directions from current location to ${t.display_name} at ${ci.place_name}`}
-                        title={`Directions from current location to ${ci.place_name}`}
-                        className={`inline-flex items-center justify-center px-2 py-1 border-l transition ${
-                          isRoutingThis
-                            ? isOnTheWay
-                              ? 'bg-indigo-600 text-white border-indigo-600'
-                              : isHere
-                                ? 'bg-emerald-600 text-white border-emerald-600'
-                                : 'bg-slate-600 text-white border-slate-600'
-                            : isOnTheWay
-                              ? 'border-indigo-200 hover:bg-indigo-100'
-                              : isHere
-                                ? 'border-emerald-200 hover:bg-emerald-100'
-                                : 'border-slate-200 hover:bg-slate-200'
-                        }`}
-                      >
-                        {isLocatingThis ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : (
-                          <Navigation className="w-3 h-3" />
-                        )}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
         </div>
       )}
 
@@ -1919,15 +1585,6 @@ export function CityMapView({
                 ))}
               </optgroup>
             )}
-            {checkInPins.length > 0 && (
-              <optgroup label="Check-Ins">
-                {checkInPins.map((p) => (
-                  <option key={p.key} value={p.key}>
-                    {p.name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
           </select>
           <div className="flex items-center gap-1 shrink-0">
             {(savedOrigin.type !== 'auto' || useGpsOrigin) && (
@@ -1971,16 +1628,11 @@ export function CityMapView({
                 <span
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold text-white shrink-0"
                   style={{
-                    backgroundColor:
-                      selectedPin.kind === 'checkin'
-                        ? CHECKIN_PHASE_COLORS[selectedPin.checkInPhase ?? 'here']
-                        : PIN_COLORS[selectedPin.kind]
+                    backgroundColor: PIN_COLORS[selectedPin.kind]
                   }}
                 >
                   <PinKindIcon kind={selectedPin.kind} className="w-3 h-3" />
-                  {selectedPin.kind === 'checkin'
-                    ? CHECKIN_PHASE_LABELS[selectedPin.checkInPhase ?? 'here']
-                    : PIN_LABELS[selectedPin.kind]}
+                  {PIN_LABELS[selectedPin.kind]}
                 </span>
                 {selectedPinClosedStatus?.isClosed && selectedPinClosedStatus.label ? (
                   selectedPinClosedStatus.kind === 'closed_now' ? (
@@ -2017,233 +1669,39 @@ export function CityMapView({
               <p className="text-xs text-slate-600">{selectedPin.subtitle}</p>
             </div>
 
-            {!navigating && (activeOrigin.key !== selectedPin.key || selectedPin.kind === 'checkin') && (
+            {!navigating && activeOrigin.key !== selectedPin.key && (
               <div className="flex flex-col items-end gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
                     if (directionsOpen) {
                       closeDirections();
-                    } else if (selectedPin.kind === 'checkin') {
-                      handleDirectionsFromCurrentLocation(selectedPin.key);
                     } else {
                       setDirectionsOpen(true);
                       setShowSteps(true);
                     }
                   }}
-                  title={
-                    selectedPin.kind === 'checkin' && !directionsOpen
-                      ? 'Route from your current GPS location to this check-in'
-                      : undefined
-                  }
                   className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition ${
                     directionsOpen
                       ? 'bg-slate-100 hover:bg-slate-200/80 text-slate-800 border border-slate-300'
                       : 'bg-teal-700 hover:bg-teal-800 text-white'
                   }`}
                 >
-                  {locatingForDirections && locatingPinKey === selectedPin.key ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Navigation className="w-3.5 h-3.5" />
-                  )}
+                  <Navigation className="w-3.5 h-3.5" />
                   {directionsOpen ? 'Hide Route' : 'Directions'}
                 </button>
-                {activeOrigin.key !== selectedPin.key && (
-                  <button
-                    type="button"
-                    onClick={() => applySavedOrigin({ type: 'pin', pinKey: selectedPin.key }, false)}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:underline"
-                    title={`Use ${selectedPin.name} as your default starting point in ${city.name}`}
-                  >
-                    <Crosshair className="w-3 h-3" />
-                    Set as Start
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => applySavedOrigin({ type: 'pin', pinKey: selectedPin.key }, false)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:underline"
+                  title={`Use ${selectedPin.name} as your default starting point in ${city.name}`}
+                >
+                  <Crosshair className="w-3 h-3" />
+                  Set as Start
+                </button>
               </div>
             )}
           </div>
-
-          {!navigating && selectedPin.key === `checkin-${currentTravelerId}` && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => openCheckInModal()}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold transition"
-              >
-                <Radio className="w-3.5 h-3.5 text-teal-700" />
-                Update Check-In
-              </button>
-              <button
-                type="button"
-                disabled={quickCheckInBusy !== null}
-                onClick={async () => {
-                  setQuickCheckInBusy('clear');
-                  try {
-                    const err = await onClearCheckIn();
-                    if (err) window.alert(err);
-                  } finally {
-                    setQuickCheckInBusy(null);
-                  }
-                }}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-red-600 hover:border-red-300 text-xs font-semibold transition disabled:opacity-60"
-              >
-                <X className="w-3.5 h-3.5" />
-                {quickCheckInBusy === 'clear' ? 'Clearing…' : 'Clear My Pin'}
-              </button>
-            </div>
-          )}
-
-          {!navigating && selectedPin.kind !== 'checkin' && (() => {
-            const isCheckedInAtSelected =
-              Boolean(
-                myCheckIn &&
-                  myCheckInState?.isActive &&
-                  myCheckIn.city_id === city.id &&
-                  myCheckIn.place_name.trim().toLowerCase() ===
-                    selectedPin.name.trim().toLowerCase()
-              );
-            const isHereHere = isCheckedInAtSelected && myCheckInState?.phase === 'here';
-            const isOnTheWayHere = isCheckedInAtSelected && myCheckInState?.phase === 'on_the_way';
-            const hasActiveRouteEta = Boolean(directionsOpen && route && !locatingForDirections);
-            const hasWalkEstimate = straightMeters !== null && straightMeters > 100;
-            const suggestedEtaMinutes =
-              hasActiveRouteEta && route
-                ? clampEtaMinutes(Math.round(route.durationSeconds / 60))
-                : hasWalkEstimate
-                  ? estimateWalkMinutes(straightMeters)
-                  : NEARBY_ON_THE_WAY_MINUTES;
-            const suggestedEtaSourceLabel = hasActiveRouteEta
-              ? `Active ${travelMode} route from ${activeOrigin.name}`
-              : hasWalkEstimate
-                ? `Est. walk from ${activeOrigin.name}`
-                : undefined;
-
-            async function handlePinQuickHere() {
-              if (!selectedPin) return;
-              setQuickCheckInBusy('here');
-              try {
-                const err = await onSaveCheckIn({
-                  traveler_id: currentTravelerId,
-                  city_id: city.id,
-                  place_name: selectedPin.name,
-                  lat: selectedPin.lat,
-                  lng: selectedPin.lng,
-                  status: 'here',
-                  arriving_at: null,
-                  expires_at: null,
-                  note: null
-                });
-                if (err) window.alert(err);
-              } finally {
-                setQuickCheckInBusy(null);
-              }
-            }
-
-            async function handlePinQuickClear() {
-              setQuickCheckInBusy('clear');
-              try {
-                const err = await onClearCheckIn();
-                if (err) window.alert(err);
-              } finally {
-                setQuickCheckInBusy(null);
-              }
-            }
-
-            return (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {isHereHere ? (
-                  <>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-600 text-white text-xs font-semibold">
-                      <Check className="w-3.5 h-3.5" />
-                      Checked in here
-                    </span>
-                    <button
-                      type="button"
-                      disabled={quickCheckInBusy !== null}
-                      onClick={handlePinQuickClear}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-red-600 hover:border-red-300 text-xs font-semibold transition disabled:opacity-60"
-                    >
-                      {quickCheckInBusy === 'clear' ? 'Clearing…' : 'Clear'}
-                    </button>
-                  </>
-                ) : isOnTheWayHere ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openCheckInModal({
-                          placeName: selectedPin.name,
-                          lat: selectedPin.lat,
-                          lng: selectedPin.lng,
-                          mode: 'on_the_way',
-                          etaMinutes: myCheckInState?.etaMinutes ?? suggestedEtaMinutes,
-                          baselineEtaMinutes: suggestedEtaMinutes,
-                          etaSourceLabel: suggestedEtaSourceLabel,
-                          timingOnly: true
-                        })
-                      }
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition"
-                      title="Tap to adjust your arrival or stay time"
-                    >
-                      <Footprints className="w-3.5 h-3.5" />
-                      On the way · ~{formatEtaMinutes(myCheckInState?.etaMinutes ?? 1)}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={quickCheckInBusy !== null}
-                      onClick={handlePinQuickHere}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold transition disabled:opacity-60"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      {quickCheckInBusy === 'here' ? 'Saving…' : "I'm Here"}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={quickCheckInBusy !== null}
-                      onClick={handlePinQuickClear}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-red-600 hover:border-red-300 text-xs font-semibold transition disabled:opacity-60"
-                    >
-                      {quickCheckInBusy === 'clear' ? 'Clearing…' : 'Clear'}
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      disabled={quickCheckInBusy !== null}
-                      onClick={handlePinQuickHere}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold transition disabled:opacity-60"
-                      title={`Check in at ${selectedPin.name} (auto-fades after 2 hrs)`}
-                    >
-                      <Radio className="w-3.5 h-3.5 text-emerald-600" />
-                      {quickCheckInBusy === 'here' ? 'Checking in…' : 'Check In Here'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={quickCheckInBusy !== null}
-                      onClick={() =>
-                        openCheckInModal({
-                          placeName: selectedPin.name,
-                          lat: selectedPin.lat,
-                          lng: selectedPin.lng,
-                          mode: 'on_the_way',
-                          etaMinutes: suggestedEtaMinutes,
-                          etaSourceLabel: suggestedEtaSourceLabel,
-                          timingOnly: true
-                        })
-                      }
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold transition disabled:opacity-60"
-                      title={`Set your ETA to ${selectedPin.name} (defaults to ~${formatEtaMinutes(suggestedEtaMinutes)})`}
-                    >
-                      <Footprints className="w-3.5 h-3.5 text-indigo-600" />
-                      {`On the way (~${formatEtaMinutes(suggestedEtaMinutes)})`}
-                    </button>
-                  </>
-                )}
-              </div>
-            );
-          })()}
 
           {(selectedPin.locationNote || selectedPin.details) && (
             <div className="space-y-2">
@@ -2287,11 +1745,10 @@ export function CityMapView({
           )}
 
           {/* Active Directions & Step-by-Step Drawer */}
-          {directionsOpen && (locatingForDirections || activeOrigin.key !== selectedPin.key) && (() => {
-            const externalOrigin =
-              useGpsOrigin || locatingForDirections
-                ? null
-                : { lat: activeOrigin.lat, lng: activeOrigin.lng };
+          {directionsOpen && activeOrigin.key !== selectedPin.key && (() => {
+            const externalOrigin = useGpsOrigin
+              ? null
+              : { lat: activeOrigin.lat, lng: activeOrigin.lng };
             const googleMapsDirUrl = buildGoogleMapsDirectionsUrl({
               to: { lat: selectedPin.lat, lng: selectedPin.lng },
               from: externalOrigin,
@@ -2306,10 +1763,7 @@ export function CityMapView({
               <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] text-slate-600 truncate">
-                    From{' '}
-                    <strong className="text-slate-900">
-                      {locatingForDirections ? 'Current Location…' : activeOrigin.name}
-                    </strong>
+                    From <strong className="text-slate-900">{activeOrigin.name}</strong>
                   </span>
                   <div className="inline-flex rounded-lg bg-slate-200/80 p-0.5 text-[11px] font-semibold shrink-0">
                     <button
@@ -2335,12 +1789,7 @@ export function CityMapView({
                   </div>
                 </div>
 
-                {locatingForDirections ? (
-                  <div className="flex items-center gap-2 text-xs text-slate-500 py-1">
-                    <Loader2 className="w-4 h-4 animate-spin text-teal-700" />
-                    Finding your current location…
-                  </div>
-                ) : routeLoading ? (
+                {routeLoading ? (
                   <div className="flex items-center gap-2 text-xs text-slate-500 py-1">
                     <Loader2 className="w-4 h-4 animate-spin text-teal-700" />
                     Calculating {travelMode} route…
@@ -2514,17 +1963,10 @@ export function CityMapView({
                         : PIN_LABELS[pin.kind]
                     }
                     style={{
-                      backgroundColor:
-                        pin.kind === 'checkin'
-                          ? CHECKIN_PHASE_COLORS[pin.checkInPhase ?? 'here']
-                          : PIN_COLORS[pin.kind]
+                      backgroundColor: PIN_COLORS[pin.kind]
                     }}
                   >
-                    {pin.kind === 'checkin' ? (
-                      pin.initials ?? '?'
-                    ) : (
-                      <PinKindIcon kind={pin.kind} className="w-3.5 h-3.5" />
-                    )}
+                    <PinKindIcon kind={pin.kind} className="w-3.5 h-3.5" />
                   </span>
                   <span
                     className={`truncate font-medium ${
@@ -2555,24 +1997,6 @@ export function CityMapView({
           })
         )}
       </div>
-      {/* Check-In Modal */}
-      {checkInModalOpen && (
-        <CheckInModal
-          city={city}
-          currentTravelerId={currentTravelerId}
-          myCheckIn={myCheckIn}
-          quickPlaces={pins
-            .filter((p) => p.kind !== 'checkin')
-            .slice(0, 12)
-            .map((p) => ({ key: p.key, name: p.name, lat: p.lat, lng: p.lng }))}
-          origin={{ name: activeOrigin.name, lat: activeOrigin.lat, lng: activeOrigin.lng }}
-          initialDraft={checkInDraft}
-          nowMs={checkInNowMs}
-          onClose={closeCheckInModal}
-          onSave={onSaveCheckIn}
-          onClear={onClearCheckIn}
-        />
-      )}
       {/* Default Starting Location / Custom Area Modal */}
       {startAreaModalOpen && (
         <SetStartAreaModal

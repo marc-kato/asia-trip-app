@@ -94,7 +94,7 @@ describe('createRealtimeSyncController', () => {
     });
 
     controller.start();
-    mock.emitTableChange('check_ins');
+    mock.emitTableChange('stays');
     vi.advanceTimersByTime(200);
     mock.emitTableChange('itinerary_items');
     vi.advanceTimersByTime(200);
@@ -124,12 +124,12 @@ describe('createRealtimeSyncController', () => {
     });
 
     controller.start();
-    mock.emitTableChange('check_ins');
+    mock.emitTableChange('stays');
     vi.advanceTimersByTime(500);
     expect(onSync).not.toHaveBeenCalled();
 
     visible = true;
-    mock.emitTableChange('check_ins');
+    mock.emitTableChange('stays');
     vi.advanceTimersByTime(150);
     controller.stop();
     vi.advanceTimersByTime(500);

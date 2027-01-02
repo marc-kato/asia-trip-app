@@ -1,17 +1,10 @@
-import type { CheckIn, City, ItineraryItem, ItineraryLocation, Stay, Traveler } from '../data/types';
-import {
-  compareCheckInsForDisplay,
-  formatCheckInPinName,
-  formatCheckInPinSubtitle,
-  getCheckInState,
-  type VisibleCheckInPhase
-} from './checkIns';
+import type { City, ItineraryItem, ItineraryLocation, Stay, Traveler } from '../data/types';
 import { getItemLocations, getLocationPinKey } from './itineraryLocations';
 import type { SavedMapOrigin } from './mapOriginPrefs';
 import { haversineMeters } from './routing';
 import { safeHttpUrl } from './url';
 
-export type MapPinKind = 'hotel' | 'food' | 'coffee' | 'bars' | 'sight' | 'transit' | 'checkin';
+export type MapPinKind = 'hotel' | 'food' | 'coffee' | 'bars' | 'sight' | 'transit';
 
 export interface MapPinItem {
   key: string;
@@ -24,9 +17,6 @@ export interface MapPinItem {
   lat: number;
   lng: number;
   isUserHotel?: boolean;
-  checkInPhase?: VisibleCheckInPhase;
-  checkInEtaMinutes?: number | null;
-  initials?: string;
   location?: ItineraryLocation | null;
   itemDate?: string | null;
   timeLabel?: string | null;
@@ -46,8 +36,7 @@ export const PIN_COLORS: Record<MapPinKind, string> = {
   coffee: '#92400e',
   bars: '#be185d',
   sight: '#7c3aed',
-  transit: '#2563eb',
-  checkin: '#059669'
+  transit: '#2563eb'
 };
 
 export const PIN_LABELS: Record<MapPinKind, string> = {
@@ -56,8 +45,7 @@ export const PIN_LABELS: Record<MapPinKind, string> = {
   coffee: 'Coffee',
   bars: 'Bar',
   sight: 'Sight',
-  transit: 'Transit',
-  checkin: 'Check-In'
+  transit: 'Transit'
 };
 
 const COFFEE_KEYWORD_RE =
@@ -113,31 +101,15 @@ export function formatTimeAgo(iso: string, nowMs = Date.now()): string {
   return `${Math.round(hrs / 24)}d ago`;
 }
 
-export function filterRecentCityCheckIns(
-  checkIns: CheckIn[],
-  cityId: number,
-  nowMs = Date.now()
-): CheckIn[] {
-  return checkIns
-    .filter(
-      (c) => (c.city_id === null || c.city_id === cityId) && getCheckInState(c, nowMs).isVisible
-    )
-    .sort((a, b) => compareCheckInsForDisplay(a, b, nowMs));
-}
-
 export function buildCityMapPins(params: {
   cityId: number;
   stays: Stay[];
   items: ItineraryItem[];
-  cityCheckIns: CheckIn[];
   travelers: Traveler[];
   currentTravelerId: number;
-  nowMs?: number;
 }): MapPinItem[] {
-  const { cityId, stays, items, cityCheckIns, travelers, currentTravelerId, nowMs } = params;
-  const resolvedNowMs = nowMs ?? Date.now();
+  const { cityId, stays, items, travelers, currentTravelerId } = params;
   const travelerById = new Map(travelers.map((t) => [t.id, t.display_name]));
-  const travelerObjById = new Map(travelers.map((t) => [t.id, t]));
   const list: MapPinItem[] = [];
 
   for (const s of stays) {
@@ -186,25 +158,6 @@ export function buildCityMapPins(params: {
         itemDate: it.item_date,
         timeLabel: it.time_label
       });
-    });
-  }
-
-  for (const ci of cityCheckIns) {
-    const t = travelerObjById.get(ci.traveler_id);
-    if (!t) continue;
-    const state = getCheckInState(ci, resolvedNowMs);
-    if (!state.isVisible || state.phase === 'expired') continue;
-    list.push({
-      key: `checkin-${ci.traveler_id}`,
-      kind: 'checkin',
-      name: formatCheckInPinName(t.display_name, state),
-      subtitle: formatCheckInPinSubtitle(ci, resolvedNowMs),
-      details: ci.note,
-      lat: ci.lat,
-      lng: ci.lng,
-      checkInPhase: state.phase,
-      checkInEtaMinutes: state.etaMinutes,
-      initials: t.initials
     });
   }
 

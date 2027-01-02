@@ -137,9 +137,6 @@ export async function deleteCity(
     stays: currentData.stays.filter((s) => s.city_id !== cityId),
     itineraryItems: currentData.itineraryItems.filter((it) => it.city_id !== cityId),
     docs: currentData.docs.map((d) => (d.city_id === cityId ? { ...d, city_id: null } : d)),
-    checkIns: (currentData.checkIns ?? []).map((ci) =>
-      ci.city_id === cityId ? { ...ci, city_id: null } : ci
-    ),
     transportBookings: (currentData.transportBookings ?? []).map((tb) =>
       tb.city_id === cityId ? { ...tb, city_id: null } : tb
     ),

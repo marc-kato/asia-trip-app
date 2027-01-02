@@ -204,7 +204,6 @@ export async function fetchTripData(
         itemsRes,
         flightsRes,
         docsRes,
-        checkInsRes,
         travelDaysRes,
         transportRes
       ] = await Promise.all([
@@ -219,7 +218,6 @@ export async function fetchTripData(
           .order('id'),
         supabase.from('flights').select('*').order('flight_date').order('sort_order').order('id'),
         supabase.from('docs_and_lists').select('*').order('sort_order').order('id'),
-        supabase.from('check_ins').select('*').order('updated_at', { ascending: false }),
         supabase.from('travel_days').select('*').order('day_date'),
         supabase.from('transport_bookings').select('*').order('start_date').order('sort_order').order('id')
       ]);
@@ -247,7 +245,6 @@ export async function fetchTripData(
           // Gracefully default to [] if optional migrations haven't been run yet
           transportBookings: transportRes.error ? [] : (transportRes.data ?? []),
           docs: docsRes.data ?? [],
-          checkIns: checkInsRes.error ? [] : (checkInsRes.data ?? []),
           travelDays: travelDaysRes.error ? [] : (travelDaysRes.data ?? []),
           lastSyncedAt: new Date().toISOString()
         };
@@ -271,7 +268,6 @@ export async function fetchTripData(
           status: it.status === 'confirmed' ? 'confirmed' : 'idea'
         })),
         transportBookings: cached.transportBookings ?? [],
-        checkIns: cached.checkIns ?? [],
         travelDays: cached.travelDays ?? []
       },
       fromCache: true,

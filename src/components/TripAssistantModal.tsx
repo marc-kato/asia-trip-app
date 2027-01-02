@@ -143,9 +143,6 @@ function getActionIcon(tool: string) {
       return CheckSquare;
     case 'add_shopping_item':
       return ShoppingBag;
-    case 'check_in':
-    case 'clear_check_in':
-      return MapPin;
     case 'save_travel_day':
       return Calendar;
     case 'save_transport_booking':
@@ -1481,7 +1478,7 @@ export function TripAssistantModal({
                 {canUseVoiceToText
                   ? 'Tap the mic for voice-to-text or type below. '
                   : 'Type your question or request below. '}
-                Personal toggles (RSVPs, checklists, shopping, check-ins) apply right away with Undo; shared plan edits always ask you to confirm first, and you can edit any detail before saving.
+                Personal toggles (RSVPs, checklists, shopping) apply right away with Undo; shared plan edits always ask you to confirm first, and you can edit any detail before saving.
               </p>
             </div>
 

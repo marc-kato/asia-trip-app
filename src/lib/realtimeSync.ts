@@ -1,5 +1,4 @@
 export const REALTIME_TABLES = [
-  'check_ins',
   'itinerary_items',
   'docs_and_lists',
   'stays',

@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createFallbackTripData } from '../data/fallbackSeed';
-import type { CheckIn, ItineraryItem } from '../data/types';
+import type { ItineraryItem } from '../data/types';
 import {
   buildCityMapPins,
-  filterRecentCityCheckIns,
   formatTimeAgo,
   isCoffeePlaceText,
   resolveActiveOrigin,
@@ -20,67 +19,7 @@ describe('mapPins pure helpers', () => {
     expect(formatTimeAgo('2027-02-27T12:00:00Z', now)).toBe('2d ago');
   });
 
-  it('filters check-ins to current city (or global) within the active/last-seen window and orders active first', () => {
-    const now = Date.parse('2027-03-02T12:00:00Z');
-    const checkIns: CheckIn[] = [
-      {
-        traveler_id: 1,
-        city_id: 1,
-        place_name: 'Recent Here',
-        lat: 35.68,
-        lng: 139.76,
-        status: 'here',
-        note: null,
-        updated_at: '2027-03-02T11:30:00Z'
-      },
-      {
-        traveler_id: 4,
-        city_id: 1,
-        place_name: 'Coffee Walk',
-        lat: 35.682,
-        lng: 139.762,
-        status: 'here',
-        note: null,
-        arriving_at: '2027-03-02T12:10:00Z',
-        updated_at: '2027-03-02T12:00:00Z'
-      },
-      {
-        traveler_id: 5,
-        city_id: 1,
-        place_name: 'Faded Last Seen',
-        lat: 35.683,
-        lng: 139.763,
-        status: 'here',
-        note: null,
-        updated_at: '2027-03-02T09:30:00Z'
-      },
-      {
-        traveler_id: 2,
-        city_id: 1,
-        place_name: 'Expired CheckIn',
-        lat: 35.68,
-        lng: 139.76,
-        status: 'here',
-        note: null,
-        updated_at: '2027-03-02T08:00:00Z'
-      },
-      {
-        traveler_id: 3,
-        city_id: 2,
-        place_name: 'Other City',
-        lat: 35.0,
-        lng: 135.7,
-        status: 'here',
-        note: null,
-        updated_at: '2027-03-02T11:00:00Z'
-      }
-    ];
-
-    const recent = filterRecentCityCheckIns(checkIns, 1, now);
-    expect(recent.map((c) => c.traveler_id)).toEqual([1, 4, 5]);
-  });
-
-  it('builds hotel, multi-location itinerary, and check-in pins while sanitizing unsafe URLs', () => {
+  it('builds hotel and multi-location itinerary pins while sanitizing unsafe URLs', () => {
     const data = createFallbackTripData();
     const city = data.cities[0];
     const multiItem: ItineraryItem = {
@@ -111,7 +50,6 @@ describe('mapPins pure helpers', () => {
       cityId: city.id,
       stays: data.stays,
       items: [multiItem],
-      cityCheckIns: [],
       travelers: data.travelers,
       currentTravelerId: data.travelers[0].id
     });
@@ -205,7 +143,6 @@ describe('mapPins pure helpers', () => {
       cityId: city.id,
       stays: [],
       items,
-      cityCheckIns: [],
       travelers: data.travelers,
       currentTravelerId: data.travelers[0].id
     });
@@ -226,7 +163,6 @@ describe('mapPins pure helpers', () => {
       cityId: city.id,
       stays: data.stays,
       items: data.itineraryItems,
-      cityCheckIns: [],
       travelers: data.travelers,
       currentTravelerId: data.travelers[0].id
     });
