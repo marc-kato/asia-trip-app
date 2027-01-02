@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Building2, Crosshair, Loader2, LocateFixed, MapPin, RotateCcw, X } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { Building2, MapPin, RotateCcw, X } from 'lucide-react';
 import type { City } from '../data/types';
-import { formatGeolocationError, requestCurrentPosition } from '../lib/geolocation';
 import type { SavedMapOrigin } from '../lib/mapOriginPrefs';
 import { ModalShell } from './ModalShell';
 import { PlaceSearchBox } from './PlaceSearchBox';
@@ -17,8 +16,6 @@ interface SetStartAreaModalProps {
   autoLabel: string;
   currentSavedOrigin: SavedMapOrigin;
   hotelPins: HotelPinOption[];
-  mapCenter: { lat: number; lng: number } | null;
-  cachedGpsCoords?: { lat: number; lng: number } | null;
   onClose: () => void;
   onSelectOrigin: (origin: SavedMapOrigin) => void;
 }
@@ -28,95 +25,33 @@ export function SetStartAreaModal({
   autoLabel,
   currentSavedOrigin,
   hotelPins,
-  mapCenter,
-  cachedGpsCoords = null,
   onClose,
   onSelectOrigin
 }: SetStartAreaModalProps) {
-  const initialCustom = currentSavedOrigin.type === 'custom' ? currentSavedOrigin : null;
-  const [areaName, setAreaName] = useState(initialCustom?.name ?? '');
-  const [lat, setLat] = useState<number | null>(initialCustom?.lat ?? null);
-  const [lng, setLng] = useState<number | null>(initialCustom?.lng ?? null);
-  const [locating, setLocating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const mountedRef = useRef(true);
+  const [areaName, setAreaName] = useState('');
+  const [lat, setLat] = useState<number | null>(null);
+  const [lng, setLng] = useState<number | null>(null);
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+  const isAuto = currentSavedOrigin.type === 'auto';
+  const activeCustomName = currentSavedOrigin.type === 'custom' ? currentSavedOrigin.name : null;
 
-  async function handleUseGps() {
-    setLocating(true);
-    setError(null);
-    const result = await requestCurrentPosition();
-    if (!mountedRef.current) return;
-    setLocating(false);
-
-    if (result.ok) {
-      setLat(result.lat);
-      setLng(result.lng);
-      setAreaName((prev) => (prev.trim() ? prev : `My Current Area (${city.name})`));
-      return;
-    }
-
-    if (
-      cachedGpsCoords &&
-      (result.kind === 'position_unavailable' || result.kind === 'timeout')
-    ) {
-      setLat(cachedGpsCoords.lat);
-      setLng(cachedGpsCoords.lng);
-      setAreaName((prev) => (prev.trim() ? prev : `My Current Area (${city.name})`));
-      return;
-    }
-
-    setError(
-      formatGeolocationError(result.kind, {
-        fallbackHint: 'Or search a neighborhood / tap Use Map Center below.'
-      })
-    );
-  }
-
-  function handleUseMapCenter() {
-    if (!mapCenter) {
-      setError('Map center is unavailable. Search a neighborhood or place below.');
-      return;
-    }
-    setError(null);
-    setLat(mapCenter.lat);
-    setLng(mapCenter.lng);
-    setAreaName((prev) => (prev.trim() ? prev : `Pinned Area (${city.name})`));
-  }
-
-  function handleSubmitCustom(e: FormEvent) {
+  function handleSubmitManualCoords(e: FormEvent) {
     e.preventDefault();
-    setError(null);
-    const trimmed = areaName.trim();
-    if (!trimmed) {
-      setError('Search a neighborhood/place or tap Use GPS / Use Map Center.');
-      return;
-    }
-    if (lat === null || lng === null) {
-      setError('Pick a search result, paste coordinates, or tap Use GPS / Use Map Center so the map knows where to center.');
-      return;
-    }
-    onSelectOrigin({ type: 'custom', name: trimmed, lat, lng });
+    if (lat === null || lng === null) return;
+    const label = areaName.trim() || `Pinned Area (${city.name})`;
+    onSelectOrigin({ type: 'custom', name: label, lat, lng });
     onClose();
   }
 
-  const isAuto = currentSavedOrigin.type === 'auto';
-
   return (
-    <ModalShell onClose={onClose} ariaLabel={`Default Map Starting Location in ${city.name}`}>
+    <ModalShell onClose={onClose} ariaLabel={`Starting Location in ${city.name}`}>
       <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="text-base font-bold text-slate-900 truncate">
             Starting Location · {city.name}
           </h2>
           <p className="text-[11px] text-slate-500 mt-0.5">
-            Centers the map and sorts nearby pins just for you on this device.
+            Sets where distances and directions start from on this device.
           </p>
         </div>
         <button
@@ -129,8 +64,8 @@ export function SetStartAreaModal({
         </button>
       </div>
 
-      <form onSubmit={handleSubmitCustom} className="p-5 overflow-y-auto space-y-4">
-        {/* Default / Hotels Quick Pick */}
+      <form onSubmit={handleSubmitManualCoords} className="p-5 overflow-y-auto space-y-4">
+        {/* Quick Pick: Auto / Hotels (1 tap) */}
         <div className="space-y-2">
           <span className="block text-xs font-semibold text-slate-700">Quick Pick</span>
           <div className="flex flex-wrap gap-1.5">
@@ -174,91 +109,61 @@ export function SetStartAreaModal({
               );
             })}
           </div>
+          {activeCustomName && (
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-xl px-2.5 py-1">
+              <MapPin className="w-3 h-3 shrink-0" />
+              <span className="truncate">Current start: {activeCustomName}</span>
+            </div>
+          )}
         </div>
 
-        {/* Custom Area / Exploring a New Neighborhood */}
+        {/* 1-Tap Neighborhood / Station / Place Search */}
         <div className="space-y-2.5 pt-2 border-t border-slate-100">
-          <span className="block text-xs font-semibold text-slate-700">
-            Or Set a Custom Area While Exploring
-          </span>
-
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={handleUseGps}
-              disabled={locating}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:border-teal-600 text-xs font-semibold text-slate-700 disabled:opacity-60 transition"
-            >
-              {locating ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700" />
-              ) : (
-                <LocateFixed className="w-3.5 h-3.5 text-blue-600" />
-              )}
-              {locating ? 'Locating…' : 'Use My GPS'}
-            </button>
-            <button
-              type="button"
-              onClick={handleUseMapCenter}
-              disabled={!mapCenter}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:border-teal-600 text-xs font-semibold text-slate-700 disabled:opacity-50 transition"
-            >
-              <Crosshair className="w-3.5 h-3.5 text-teal-700" />
-              Use Map Center
-            </button>
-          </div>
-
           <PlaceSearchBox
             city={city}
             label={`Search Neighborhood, Station, or Place in ${city.name}`}
-            placeholder="Search area, station, or paste Maps link…"
+            placeholder={`Search an area or station in ${city.name}…`}
             locationText={areaName}
             lat={lat}
             lng={lng}
             onLocationTextChange={setAreaName}
             onSelectPlace={(place) => {
-              setAreaName(place.name);
-              setLat(place.lat);
-              setLng(place.lng);
-              setError(null);
+              onSelectOrigin({
+                type: 'custom',
+                name: place.name,
+                lat: place.lat,
+                lng: place.lng
+              });
+              onClose();
             }}
             onCoordsChange={(nextLat, nextLng) => {
               setLat(nextLat);
               setLng(nextLng);
             }}
           />
-
-          {lat !== null && lng !== null && (
-            <div className="flex items-center gap-1.5 text-[11px] text-teal-700 bg-teal-50 border border-teal-200 rounded-xl px-3 py-1.5 font-medium">
-              <MapPin className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">
-                Ready: <strong>{areaName.trim() || 'Custom Area'}</strong> ({lat.toFixed(4)}, {lng.toFixed(4)})
-              </span>
-            </div>
-          )}
-        </div>
-
-        {error && (
-          <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2 leading-relaxed">
-            {error}
+          <p className="text-[11px] text-slate-400">
+            Tap any search result to set it immediately, or use the map&apos;s GPS button for live location.
           </p>
-        )}
-
-        <div className="flex gap-2 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50 transition"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={!areaName.trim() || lat === null || lng === null}
-            className="flex-1 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold disabled:opacity-50 transition"
-          >
-            Save Custom Area
-          </button>
         </div>
+
+        {/* Only shown when coordinates were pasted/entered manually instead of tapping a search result */}
+        {lat !== null && lng !== null && (
+          <div className="flex gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50 transition"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="flex-1 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold transition"
+            >
+              Set as Start
+            </button>
+          </div>
+        )}
       </form>
     </ModalShell>
   );

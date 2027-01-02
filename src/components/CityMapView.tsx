@@ -27,6 +27,7 @@ import {
   Navigation,
   RefreshCw,
   RotateCcw,
+  Search,
   TrainFront,
   Utensils,
   Volume2,
@@ -1608,11 +1609,11 @@ export function CityMapView({
             <button
               type="button"
               onClick={() => setStartAreaModalOpen(true)}
-              title="Choose a hotel, GPS, or custom area as your default starting location"
+              title="Pick a hotel or search a neighborhood/station as your starting location"
               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 border border-teal-200 text-[11px] font-semibold text-teal-700 transition"
             >
-              <Crosshair className="w-3 h-3" />
-              Area
+              <Search className="w-3 h-3" />
+              Search
             </button>
           </div>
         </div>
@@ -2015,15 +2016,6 @@ export function CityMapView({
             name: p.name,
             isUserHotel: p.isUserHotel
           }))}
-          mapCenter={
-            mapRef.current
-              ? (() => {
-                  const c = mapRef.current.getCenter();
-                  return { lat: c.lat, lng: c.lng };
-                })()
-              : null
-          }
-          cachedGpsCoords={gpsCoords}
           onClose={() => setStartAreaModalOpen(false)}
           onSelectOrigin={(next) => applySavedOrigin(next)}
         />
