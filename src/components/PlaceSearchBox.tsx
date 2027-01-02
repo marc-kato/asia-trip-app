@@ -43,22 +43,12 @@ export function PlaceSearchBox({
   const [searching, setSearching] = useState(false);
   const [searchMessage, setSearchMessage] = useState<string | null>(null);
   const [showDropdown, setShowDropdown] = useState(false);
-  const [showManualCoords, setShowManualCoords] = useState(false);
-  const [latDraft, setLatDraft] = useState(lat !== null ? String(lat) : '');
-  const [lngDraft, setLngDraft] = useState(lng !== null ? String(lng) : '');
-  const [coordError, setCoordError] = useState<string | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
   // Don't auto-fire a live network search on initial mount when opening an Edit modal with an existing location
   const skipNextAutoSearch = useRef(locationText.trim().length > 0);
-
-  useEffect(() => {
-    setLatDraft(lat !== null ? String(lat) : '');
-    setLngDraft(lng !== null ? String(lng) : '');
-    setCoordError(null);
-  }, [lat, lng]);
 
   useEffect(() => {
     return () => {
@@ -271,52 +261,9 @@ export function PlaceSearchBox({
     setSearchMessage(null);
   }
 
-  function applyManualCoords(nextLatStr: string, nextLngStr: string) {
-    setLatDraft(nextLatStr);
-    setLngDraft(nextLngStr);
-    const latTrim = nextLatStr.trim();
-    const lngTrim = nextLngStr.trim();
-
-    if (!latTrim && !lngTrim) {
-      setCoordError(null);
-      onCoordsChange(null, null);
-      return;
-    }
-    if (!latTrim || !lngTrim) {
-      setCoordError('Enter both latitude and longitude to set a manual pin.');
-      return;
-    }
-
-    const parsedLat = Number(latTrim);
-    const parsedLng = Number(lngTrim);
-    if (
-      !Number.isFinite(parsedLat) ||
-      !Number.isFinite(parsedLng) ||
-      parsedLat < -90 ||
-      parsedLat > 90 ||
-      parsedLng < -180 ||
-      parsedLng > 180
-    ) {
-      setCoordError('Latitude must be between -90 and 90, longitude between -180 and 180.');
-      return;
-    }
-
-    setCoordError(null);
-    onCoordsChange(parsedLat, parsedLng);
-  }
-
   return (
     <div ref={containerRef} className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <label className="text-xs font-semibold text-slate-700">{label}</label>
-        <button
-          type="button"
-          onClick={() => setShowManualCoords((v) => !v)}
-          className="text-[11px] font-medium text-slate-500 hover:text-teal-700"
-        >
-          {showManualCoords ? 'Hide coordinates' : 'Manual pin'}
-        </button>
-      </div>
+      <label className="block text-xs font-semibold text-slate-700">{label}</label>
 
       {/* Search input + explicit Find button */}
       <div className="flex gap-1.5 relative">
@@ -439,42 +386,6 @@ export function PlaceSearchBox({
           >
             Clear pin
           </button>
-        </div>
-      )}
-
-      {/* Optional Manual Coordinate Inputs */}
-      {showManualCoords && (
-        <div className="space-y-1.5 pt-1">
-          <div className="grid grid-cols-2 gap-2">
-            <input
-              type="text"
-              inputMode="decimal"
-              aria-label="Latitude"
-              value={latDraft}
-              onChange={(e) => applyManualCoords(e.target.value, lngDraft)}
-              placeholder="Latitude"
-              className="w-full px-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200"
-            />
-            <input
-              type="text"
-              inputMode="decimal"
-              aria-label="Longitude"
-              value={lngDraft}
-              onChange={(e) => applyManualCoords(latDraft, e.target.value)}
-              placeholder="Longitude"
-              className="w-full px-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200"
-            />
-          </div>
-          {coordError && <p className="text-[11px] text-red-600">{coordError}</p>}
-          {city && (
-            <button
-              type="button"
-              onClick={() => onCoordsChange(city.center_lat, city.center_lng)}
-              className="text-[11px] font-medium text-teal-700 hover:underline"
-            >
-              Use {city.name} center coordinates
-            </button>
-          )}
         </div>
       )}
     </div>
