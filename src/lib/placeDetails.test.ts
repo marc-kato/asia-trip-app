@@ -33,7 +33,6 @@ function makePlace(overrides: Partial<GooglePlaceDetails> = {}): GooglePlaceDeta
     regularOpeningHours: null,
     currentOpeningHours: null,
     editorialSummary: null,
-    reservable: true,
     photoUri: null,
     photoAuthor: null,
     ...overrides

@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import {
   AlertTriangle,
-  CalendarCheck2,
   Car,
   ChevronDown,
   ChevronUp,
@@ -75,7 +74,6 @@ export function PlaceInsightsBar({
         details.editorialSummary ||
         phone ||
         websiteUrl ||
-        details.reservable ||
         mapsUrl)
   );
 
@@ -173,12 +171,6 @@ export function PlaceInsightsBar({
               >
                 {(details && details.rating !== null) || priceLabel ? '· ' : ''}
                 {priceRangeLabel}
-              </span>
-            )}
-            {details?.reservable && (
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200/80 font-medium text-[10px]">
-                <CalendarCheck2 className="w-2.5 h-2.5" />
-                Reservations
               </span>
             )}
           </div>

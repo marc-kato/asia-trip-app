@@ -45,7 +45,6 @@ export interface GooglePlaceDetails {
   regularOpeningHours: GoogleOpeningHours | null;
   currentOpeningHours: GoogleOpeningHours | null;
   editorialSummary: string | null;
-  reservable: boolean | null;
   photoUri: string | null;
   photoAuthor: string | null;
 }

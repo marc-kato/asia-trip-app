@@ -18,7 +18,7 @@
 //      and enriches with a nearby Google Places match when available.
 //    - Action B (`query`): Google Places API (New) Text Search with ratings, price, status, & Maps URI.
 //    - Action C (`placeIds`): Batched Place Details (New) lookup (hours, rating, price, summary,
-//      reservable, phone, website, photoUri) for itinerary cards & map pin sheets.
+//      phone, website, photoUri) for itinerary cards & map pin sheets.
 //    - Action D (`taxiPlaceId` + `localLanguageCode`): On-demand local-language name & address
 //      for the "Show to Taxi" screen.
 
@@ -416,7 +416,6 @@ const GOOGLE_DETAILS_FIELD_MASK = [
   'regularOpeningHours',
   'currentOpeningHours',
   'editorialSummary',
-  'reservable',
   'photos'
 ].join(',');
 
@@ -508,7 +507,6 @@ interface GooglePlaceItem {
   regularOpeningHours?: GoogleOpeningHours;
   currentOpeningHours?: GoogleOpeningHours;
   editorialSummary?: { text?: string; languageCode?: string };
-  reservable?: boolean;
   photos?: GooglePlacePhoto[];
 }
 
@@ -998,7 +996,6 @@ async function fetchPlaceDetailsById(googleApiKey: string, placeId: string) {
       regularOpeningHours: sanitizeOpeningHours(p.regularOpeningHours),
       currentOpeningHours: sanitizeOpeningHours(p.currentOpeningHours),
       editorialSummary: p.editorialSummary?.text?.trim() || null,
-      reservable: typeof p.reservable === 'boolean' ? p.reservable : null,
       photoUri,
       photoAuthor
     };
@@ -1179,7 +1176,7 @@ Deno.serve(async (req) => {
       return jsonResponse({ configured: true, place }, 200, origin, FN_NAME);
     }
 
-    // Action C: Batched Place Details (New) lookup (hours, ratings, price, summary, reservable, phone, photo)
+    // Action C: Batched Place Details (New) lookup (hours, ratings, price, summary, phone, photo)
     if (uniquePlaceIds !== null) {
       if (!googleApiKey) {
         return jsonResponse({ configured: false, details: {} }, 200, origin, FN_NAME);
