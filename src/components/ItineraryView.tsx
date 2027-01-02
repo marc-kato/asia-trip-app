@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowRight,
   ArrowRightLeft,
@@ -59,7 +60,11 @@ import { getCategoryIcon } from '../lib/categoryIcon';
 import { getCityStyle } from '../lib/cityColors';
 import { getItemLocations } from '../lib/itineraryLocations';
 import { filterRecentCityCheckIns } from '../lib/mapPins';
-import { usePlaceDetails } from '../lib/placeDetails';
+import {
+  evaluatePlanHoursSummary,
+  usePlaceDetails,
+  type PlanHoursSummary
+} from '../lib/placeDetails';
 import { bookingAppliesToTraveler, TRANSPORT_KIND_META } from '../lib/transportBookings';
 import { matchesTravelerSeat } from '../lib/travelerMatch';
 import { safeHttpUrl } from '../lib/url';
@@ -193,6 +198,7 @@ export function ItineraryView({
   const [expandedTipsCityId, setExpandedTipsCityId] = useState<number | null>(null);
   const [expandedLocationsIds, setExpandedLocationsIds] = useState<number[]>([]);
   const [todayStripExpanded, setTodayStripExpanded] = useState(true);
+  const [conflictsExpanded, setConflictsExpanded] = useState(false);
   const [checkingInSpotKey, setCheckingInSpotKey] = useState<string | null>(null);
   const [taxiTarget, setTaxiTarget] = useState<TaxiCardTarget | null>(null);
   const [pendingScrollPlanId, setPendingScrollPlanId] = useState<number | null>(null);
@@ -303,6 +309,14 @@ export function ItineraryView({
     }
   }
 
+  function scrollToPlanCard(planId: number) {
+    const el = document.getElementById(`itinerary-plan-${planId}`);
+    if (el) {
+      setHighlightedPlanId(planId);
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }
+
   useEffect(() => {
     if (jumpToTodayNonce === lastHandledTodayNonceRef.current) return;
     lastHandledTodayNonceRef.current = jumpToTodayNonce;
@@ -324,6 +338,29 @@ export function ItineraryView({
   }, [filtered]);
 
   const placeDetailsById = usePlaceDetails(visiblePlaceIds);
+
+  const planHoursSummaryById = useMemo(() => {
+    const map = new Map<number, PlanHoursSummary>();
+    for (const item of filtered) {
+      map.set(item.id, evaluatePlanHoursSummary(item, placeDetailsById, todayIso));
+    }
+    return map;
+  }, [filtered, placeDetailsById, todayIso]);
+
+  const closedDayConflictPlans = useMemo(
+    () =>
+      filtered.filter((item) => {
+        if (!item.item_date) return false;
+        const summary = planHoursSummaryById.get(item.id);
+        return Boolean(summary && (summary.hasClosedDayConflict || summary.hasBusinessClosed));
+      }),
+    [filtered, planHoursSummaryById]
+  );
+
+  const todayClosedPlans = useMemo(
+    () => closedDayConflictPlans.filter((item) => item.item_date === todayIso),
+    [closedDayConflictPlans, todayIso]
+  );
 
   // Today on-the-ground essentials for this city
   const isTodayInThisCity = todayIso >= city.start_date && todayIso <= city.end_date;
@@ -399,8 +436,13 @@ export function ItineraryView({
         todayFlights.length > 0 ||
         todayTransports.length > 0 ||
         activeCityHereCheckIns.length > 0 ||
+        todayClosedPlans.length > 0 ||
         hasTodaySection
     );
+  const bannerClosedPlans =
+    showTodayEssentials && todayStripExpanded
+      ? closedDayConflictPlans.filter((item) => item.item_date !== todayIso)
+      : closedDayConflictPlans;
 
   return (
     <div className="space-y-3 pb-24 min-w-0 max-w-full">
@@ -792,6 +834,41 @@ export function ItineraryView({
 
           {todayStripExpanded && (
             <div className="space-y-1.5 pt-1 border-t border-teal-200/70 text-xs">
+              {todayClosedPlans.length > 0 && (
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-red-50 border border-red-200 px-2.5 py-1.5">
+                  <button
+                    type="button"
+                    onClick={() => scrollToPlanCard(todayClosedPlans[0].id)}
+                    className="flex items-center gap-1.5 min-w-0 flex-1 text-left text-[11px] font-semibold text-red-900"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                    <span className="truncate">
+                      {todayClosedPlans.length === 1
+                        ? `Closed today: ${todayClosedPlans[0].title}`
+                        : `${todayClosedPlans.length} places planned today are closed`}
+                    </span>
+                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {canEditCity && todayClosedPlans.length === 1 && (
+                      <button
+                        type="button"
+                        onClick={() => onEditClick(todayClosedPlans[0])}
+                        className="px-2 py-0.5 rounded-lg bg-white border border-red-200 hover:bg-red-100 text-[11px] font-semibold text-red-800 transition"
+                      >
+                        Reschedule
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => scrollToPlanCard(todayClosedPlans[0].id)}
+                      className="text-[11px] font-semibold text-red-700 hover:underline px-1"
+                    >
+                      Jump ↓
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {tonightStay && (
                 <div className="flex items-center justify-between gap-2 rounded-xl bg-white border border-teal-200/70 px-2.5 py-1.5">
                   <div className="flex items-center gap-1.5 min-w-0">
@@ -903,6 +980,125 @@ export function ItineraryView({
                 </button>
               )}
             </div>
+          )}
+        </div>
+      )}
+
+      {/* City-level Closed-Day Conflict Summary Banner */}
+      {bannerClosedPlans.length > 0 && (
+        <div className="bg-red-50/90 border border-red-200 rounded-2xl p-3 space-y-2 shadow-2xs">
+          {bannerClosedPlans.length === 1 ? (
+            (() => {
+              const conflictItem = bannerClosedPlans[0];
+              const summary = planHoursSummaryById.get(conflictItem.id);
+              return (
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => scrollToPlanCard(conflictItem.id)}
+                    className="flex items-start gap-2 min-w-0 flex-1 text-left"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-xs font-bold text-red-900 truncate">
+                        {conflictItem.title}
+                      </span>
+                      <span className="block text-[11px] text-red-700 truncate">
+                        {conflictItem.item_date ? `${formatDateHeading(conflictItem.item_date)} · ` : ''}
+                        {summary?.primaryBadge?.label ?? 'Closed on scheduled day'}
+                      </span>
+                    </span>
+                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {canEditCity && (
+                      <button
+                        type="button"
+                        onClick={() => onEditClick(conflictItem)}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-red-200 hover:bg-red-100 text-[11px] font-semibold text-red-800 transition"
+                      >
+                        Reschedule
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => scrollToPlanCard(conflictItem.id)}
+                      className="text-[11px] font-semibold text-red-700 hover:underline px-1"
+                    >
+                      Jump ↓
+                    </button>
+                  </div>
+                </div>
+              );
+            })()
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setConflictsExpanded((v) => !v)}
+                aria-expanded={conflictsExpanded}
+                className="w-full flex items-center justify-between gap-2 text-left"
+              >
+                <span className="inline-flex items-center gap-2 min-w-0 text-xs font-bold text-red-900">
+                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                  <span className="truncate">
+                    {bannerClosedPlans.length} plans scheduled on closed days
+                  </span>
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-700 shrink-0">
+                  {conflictsExpanded ? 'Hide' : 'Review'}
+                  {conflictsExpanded ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </span>
+              </button>
+              {conflictsExpanded && (
+                <div className="space-y-1.5 pt-1.5 border-t border-red-200/70">
+                  {bannerClosedPlans.map((conflictItem) => {
+                    const summary = planHoursSummaryById.get(conflictItem.id);
+                    return (
+                      <div
+                        key={`conflict-${conflictItem.id}`}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-white border border-red-200/80 px-2.5 py-1.5"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => scrollToPlanCard(conflictItem.id)}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <span className="block text-[11px] font-semibold text-slate-900 truncate">
+                            {conflictItem.title}
+                          </span>
+                          <span className="block text-[10px] text-red-700 truncate">
+                            {conflictItem.item_date ? `${formatDateHeading(conflictItem.item_date)} · ` : ''}
+                            {summary?.primaryBadge?.label ?? 'Closed'}
+                          </span>
+                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {canEditCity && (
+                            <button
+                              type="button"
+                              onClick={() => onEditClick(conflictItem)}
+                              className="px-2 py-0.5 rounded-lg bg-red-50 border border-red-200 hover:bg-red-100 text-[11px] font-semibold text-red-800 transition"
+                            >
+                              Reschedule
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => scrollToPlanCard(conflictItem.id)}
+                            className="text-[11px] font-semibold text-red-700 hover:underline px-1"
+                          >
+                            Jump ↓
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           )}
         </div>
       )}
@@ -1052,6 +1248,23 @@ export function ItineraryView({
               const hiddenSpotCount = hasMultipleSpots ? Math.max(0, spots.length - visibleSpots.length) : 0;
 
               const isHighlighted = highlightedPlanId === item.id;
+              const planSummary = planHoursSummaryById.get(item.id) ?? null;
+              const hasCardClosedAlert = Boolean(
+                planSummary && (planSummary.hasBusinessClosed || planSummary.hasClosedDayConflict)
+              );
+              const collapsedClosedSpotNames =
+                hasCardClosedAlert && hiddenSpotCount > 0 && planSummary
+                  ? planSummary.conflicts
+                      .filter(
+                        (c) =>
+                          (c.kind === 'closed_day' || c.kind === 'business_closed') &&
+                          c.spotIndex >= visibleSpots.length
+                      )
+                      .map((c) => c.spotName.split(',')[0]?.trim() || c.spotName)
+                  : [];
+              const showAnytimeClosedToday = Boolean(
+                !item.item_date && isTodayInThisCity && planSummary?.hasClosedTodayUnscheduled
+              );
 
               return (
                 <article
@@ -1060,7 +1273,9 @@ export function ItineraryView({
                   className={`scroll-mt-32 bg-white border rounded-2xl p-3.5 space-y-2 shadow-2xs transition ${
                     isHighlighted
                       ? 'border-teal-600 ring-2 ring-teal-600/35'
-                      : 'border-slate-200'
+                      : hasCardClosedAlert
+                        ? 'border-red-300/90'
+                        : 'border-slate-200'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -1132,12 +1347,47 @@ export function ItineraryView({
                         {assignedNames.length > 0 ? assignedNames.join(', ') : 'Personal'}
                       </span>
                     )}
+                    {showAnytimeClosedToday && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200 text-[11px] font-semibold">
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        Closed today
+                      </span>
+                    )}
+                    {!hasCardClosedAlert && planSummary?.primaryBadge?.kind === 'time_conflict' && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[11px] font-semibold">
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        {planSummary.primaryBadge.label}
+                      </span>
+                    )}
                     {isPending && (
                       <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-medium">
                         Pending sync
                       </span>
                     )}
                   </div>
+
+                  {hasCardClosedAlert && planSummary?.primaryBadge && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl bg-red-50 border border-red-200 px-2.5 py-1.5 text-[11px] text-red-800">
+                      <span className="inline-flex items-center gap-1.5 font-semibold min-w-0">
+                        <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                        <span className="truncate">
+                          {planSummary.primaryBadge.label}
+                          {collapsedClosedSpotNames.length > 0
+                            ? ` · ${collapsedClosedSpotNames.slice(0, 2).join(', ')}`
+                            : ''}
+                        </span>
+                      </span>
+                      {canEditCity && (
+                        <button
+                          type="button"
+                          onClick={() => onEditClick(item)}
+                          className="px-2 py-0.5 rounded-lg bg-white border border-red-200 hover:bg-red-100 text-[11px] font-semibold text-red-800 shrink-0 transition"
+                        >
+                          Reschedule
+                        </button>
+                      )}
+                    </div>
+                  )}
 
                   {item.notes && <p className="text-xs text-slate-600 leading-relaxed break-words">{item.notes}</p>}
 
@@ -1426,6 +1676,7 @@ export function ItineraryView({
                                 city={city}
                                 compact={hasMultipleSpots}
                                 embedded
+                                highlightClosedToday={isTodayInThisCity}
                               />
                             </div>
                           );

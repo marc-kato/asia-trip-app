@@ -3,12 +3,27 @@ import { AlertTriangle, ArrowDown, ArrowUp, Car, Clock, Lightbulb, Link2, MapPin
 import type { City, ItemCategory, ItemScope, ItemStatus, ItineraryItem, ItineraryLocation, TransitMode, Traveler } from '../data/types';
 import type { NewItineraryInput } from '../lib/tripService';
 import type { PlaceResult } from '../lib/placeSearch';
-import { getPlanCityWarnings } from '../lib/assistantCardUtils';
+import { formatIsoDateShort, getPlanCityWarnings } from '../lib/assistantCardUtils';
 import { buildLocationFields, getItemLocations } from '../lib/itineraryLocations';
+import {
+  evaluateLocationHoursForPlan,
+  suggestOpenDatesForLocation,
+  usePlaceDetails,
+  type EvaluatedPlaceHours,
+  type OpenDateSuggestion
+} from '../lib/placeDetails';
 import { inferTransitMode } from '../lib/transitMode';
 import { ModalShell } from './ModalShell';
 import { PlaceSearchBox } from './PlaceSearchBox';
 import { normalizeUserUrlInput } from '../lib/url';
+
+function fallbackLocalTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 interface LocationDraft {
   key: string;
@@ -27,6 +42,7 @@ interface PlanModalProps {
   cities: City[];
   defaultCityId: number | null;
   defaultDate?: string | null;
+  todayIso?: string;
   travelers: Traveler[];
   currentTravelerId: number;
   editingItem: ItineraryItem | null;
@@ -39,6 +55,7 @@ export function PlanModal({
   cities,
   defaultCityId,
   defaultDate = null,
+  todayIso,
   travelers,
   currentTravelerId,
   editingItem,
@@ -46,6 +63,7 @@ export function PlanModal({
   onSave,
   onDelete
 }: PlanModalProps) {
+  const effectiveTodayIso = todayIso ?? fallbackLocalTodayIso();
   const initialCityId: number | null = editingItem ? editingItem.city_id : defaultCityId;
   const initialCity = initialCityId !== null ? (cities.find((c) => c.id === initialCityId) ?? null) : null;
 
@@ -142,6 +160,108 @@ export function PlanModal({
       cities
     });
   }, [cityId, isUnscheduled, itemDate, locationDrafts, cities]);
+
+  const draftPlaceIds = useMemo(
+    () =>
+      locationDrafts
+        .map((d) => d.googlePlaceId)
+        .filter((id): id is string => Boolean(id && id.trim().length > 0)),
+    [locationDrafts]
+  );
+
+  const placeDetailsById = usePlaceDetails(draftPlaceIds);
+
+  const effectivePlanDate = isUnscheduled ? null : itemDate || null;
+  const effectiveTimeLabel = timeLabel.trim() || null;
+
+  const evaluatedByDraftKey = useMemo(() => {
+    const map = new Map<string, EvaluatedPlaceHours | null>();
+    for (const draft of locationDrafts) {
+      const details = draft.googlePlaceId ? (placeDetailsById[draft.googlePlaceId] ?? null) : null;
+      map.set(
+        draft.key,
+        evaluateLocationHoursForPlan({
+          location: { hours_note: draft.hoursNote.trim() || null },
+          details,
+          itemDate: effectivePlanDate,
+          timeLabel: effectiveTimeLabel,
+          todayIso: effectiveTodayIso
+        })
+      );
+    }
+    return map;
+  }, [locationDrafts, placeDetailsById, effectivePlanDate, effectiveTimeLabel, effectiveTodayIso]);
+
+  const hoursWarnings = useMemo(() => {
+    const list: Array<{
+      id: string;
+      severity: 'error' | 'warning';
+      message: string;
+      openDateSuggestions: OpenDateSuggestion[];
+    }> = [];
+
+    for (const draft of locationDrafts) {
+      const evaluated = evaluatedByDraftKey.get(draft.key) ?? null;
+      if (!evaluated) continue;
+
+      const details = draft.googlePlaceId ? (placeDetailsById[draft.googlePlaceId] ?? null) : null;
+      const spotLabel =
+        details?.displayName?.trim() ||
+        draft.name.trim().split(',')[0]?.trim() ||
+        title.trim() ||
+        'This place';
+
+      if (evaluated.businessStatusWarning) {
+        list.push({
+          id: `hours-status-${draft.key}`,
+          severity: 'error',
+          message: `"${spotLabel}" is marked ${evaluated.businessStatusWarning.toLowerCase()} on Google Maps. Consider picking another spot.`,
+          openDateSuggestions: []
+        });
+        continue;
+      }
+
+      if (effectivePlanDate && evaluated.isClosedDay) {
+        const openDateSuggestions = suggestOpenDatesForLocation({
+          details,
+          hoursNote: draft.hoursNote.trim() || null,
+          city: selectedCity,
+          excludeDate: effectivePlanDate,
+          todayIso: effectiveTodayIso,
+          maxSuggestions: 3
+        });
+        const sourceSuffix = evaluated.closedSource === 'note' ? ' (per custom hours note)' : '';
+        list.push({
+          id: `hours-closed-${draft.key}-${effectivePlanDate}`,
+          severity: 'error',
+          message: `"${spotLabel}" is closed on ${formatIsoDateShort(effectivePlanDate)}${sourceSuffix}.`,
+          openDateSuggestions
+        });
+        continue;
+      }
+
+      if (effectivePlanDate && evaluated.timeConflict) {
+        const hoursHint = evaluated.dayHoursText ? ` (${evaluated.dayLabel}: ${evaluated.dayHoursText})` : '';
+        list.push({
+          id: `hours-time-${draft.key}-${effectivePlanDate}-${effectiveTimeLabel ?? ''}`,
+          severity: 'warning',
+          message: `"${spotLabel}" ${evaluated.timeConflict.toLowerCase()}${hoursHint}.`,
+          openDateSuggestions: []
+        });
+      }
+    }
+
+    return list;
+  }, [
+    locationDrafts,
+    evaluatedByDraftKey,
+    placeDetailsById,
+    title,
+    effectivePlanDate,
+    effectiveTimeLabel,
+    selectedCity,
+    effectiveTodayIso
+  ]);
 
   function toggleTraveler(id: number) {
     setSelectedTravelers((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -385,8 +505,48 @@ export function PlanModal({
             </div>
           </div>
 
-          {cityWarnings.length > 0 && (
+          {(cityWarnings.length > 0 || hoursWarnings.length > 0) && (
             <div className="space-y-1.5">
+              {hoursWarnings.map((warning) => {
+                const isError = warning.severity === 'error';
+                return (
+                  <div
+                    key={warning.id}
+                    className={`rounded-xl border px-3 py-2 text-xs space-y-1.5 ${
+                      isError
+                        ? 'bg-red-50 border-red-200 text-red-900'
+                        : 'bg-amber-50 border-amber-200 text-amber-900'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle
+                        className={`w-4 h-4 shrink-0 mt-0.5 ${
+                          isError ? 'text-red-600' : 'text-amber-600'
+                        }`}
+                      />
+                      <span className="leading-snug font-medium">{warning.message}</span>
+                    </div>
+                    {warning.openDateSuggestions.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pl-6">
+                        <span className="text-[11px] font-medium text-red-700/90">Open days:</span>
+                        {warning.openDateSuggestions.map((suggestion) => (
+                          <button
+                            key={suggestion.date}
+                            type="button"
+                            onClick={() => {
+                              setIsUnscheduled(false);
+                              setItemDate(suggestion.date);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-white border border-red-300 text-[11px] font-semibold text-red-900 hover:bg-red-100 transition"
+                          >
+                            Move to {suggestion.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
               {cityWarnings.map((warning) => (
                 <div
                   key={warning.id}
@@ -454,14 +614,34 @@ export function PlanModal({
                     updateLocationDraft(locationDrafts[0].key, { lat: nextLat, lng: nextLng })
                   }
                 />
-                {locationDrafts[0].googlePlaceId && (
-                  <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-teal-50/70 border border-teal-200/80 text-[11px] text-teal-800">
-                    <span className="inline-flex items-center gap-1.5 font-medium">
-                      <Sparkles className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                      Linked to Google Places — live hours, rating &amp; taxi card enabled
-                    </span>
-                  </div>
-                )}
+                {locationDrafts[0].googlePlaceId && (() => {
+                  const firstEval = evaluatedByDraftKey.get(locationDrafts[0].key) ?? null;
+                  const isClosed = Boolean(effectivePlanDate && firstEval?.isClosedDay);
+                  return (
+                    <div
+                      className={`flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-[11px] ${
+                        isClosed
+                          ? 'bg-red-50/80 border-red-200 text-red-800'
+                          : 'bg-teal-50/70 border-teal-200/80 text-teal-800'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        {isClosed ? (
+                          <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                        )}
+                        {firstEval?.dayHoursText ? (
+                          <span>
+                            <strong>{firstEval.dayLabel}:</strong> {firstEval.dayHoursText}
+                          </span>
+                        ) : (
+                          'Linked to Google Places — live hours, rating & taxi card enabled'
+                        )}
+                      </span>
+                    </div>
+                  );
+                })()}
                 {locationDrafts[0].showExtras ? (
                   <div className="space-y-1.5 pt-0.5">
                     <div className="relative">
@@ -485,7 +665,7 @@ export function PlanModal({
                           onChange={(e) =>
                             updateLocationDraft(locationDrafts[0].key, { hoursNote: e.target.value })
                           }
-                          placeholder="Custom hours (offline, e.g. Last entry 4:30 PM)"
+                          placeholder="Custom hours (offline, e.g. Closed Mon · 10–6)"
                           className="w-full pl-8 pr-2.5 py-1.5 text-base sm:text-xs rounded-xl border border-slate-200 bg-white"
                         />
                       </div>
@@ -599,12 +779,32 @@ export function PlanModal({
                       }
                     />
 
-                    {draft.googlePlaceId && (
-                      <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-teal-50/70 border border-teal-200/80 text-[11px] text-teal-800 font-medium">
-                        <Sparkles className="w-3 h-3 text-teal-700 shrink-0" />
-                        Live Google hours &amp; details linked
-                      </div>
-                    )}
+                    {draft.googlePlaceId && (() => {
+                      const draftEval = evaluatedByDraftKey.get(draft.key) ?? null;
+                      const isClosed = Boolean(effectivePlanDate && draftEval?.isClosedDay);
+                      return (
+                        <div
+                          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium ${
+                            isClosed
+                              ? 'bg-red-50/80 border-red-200 text-red-800'
+                              : 'bg-teal-50/70 border-teal-200/80 text-teal-800'
+                          }`}
+                        >
+                          {isClosed ? (
+                            <AlertTriangle className="w-3 h-3 text-red-600 shrink-0" />
+                          ) : (
+                            <Sparkles className="w-3 h-3 text-teal-700 shrink-0" />
+                          )}
+                          {draftEval?.dayHoursText ? (
+                            <span>
+                              <strong>{draftEval.dayLabel}:</strong> {draftEval.dayHoursText}
+                            </span>
+                          ) : (
+                            'Live Google hours & details linked'
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {draft.showExtras ? (
                       <div className="space-y-1.5 pt-0.5">

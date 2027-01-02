@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import type { City, ItineraryLocation } from '../data/types';
 import {
-  evaluatePlaceHoursForPlan,
+  evaluateLocationHoursForPlan,
   formatPriceLevel,
   formatPriceRange,
   formatRatingCount,
@@ -32,6 +32,7 @@ interface PlaceInsightsBarProps {
   city: City | null;
   compact?: boolean;
   embedded?: boolean;
+  highlightClosedToday?: boolean;
   onShowTaxi?: (target: TaxiCardTarget) => void;
 }
 
@@ -45,15 +46,20 @@ export function PlaceInsightsBar({
   city,
   compact = false,
   embedded = false,
+  highlightClosedToday = false,
   onShowTaxi
 }: PlaceInsightsBarProps) {
   const [expanded, setExpanded] = useState(false);
   const [photoFailed, setPhotoFailed] = useState(false);
 
   const manualHours = location.hours_note?.trim() || null;
-  const evaluated = details
-    ? evaluatePlaceHoursForPlan(details, itemDate, timeLabel, todayIso)
-    : null;
+  const evaluated = evaluateLocationHoursForPlan({
+    location,
+    details,
+    itemDate,
+    timeLabel,
+    todayIso
+  });
 
   const priceLabel = formatPriceLevel(details?.priceLevel);
   const priceRangeLabel = formatPriceRange(details?.priceRange);
@@ -73,11 +79,16 @@ export function PlaceInsightsBar({
         mapsUrl)
   );
 
+  const showClosedTodayUnscheduledPill = Boolean(
+    !itemDate && highlightClosedToday && evaluated?.isClosedDay && !evaluated.businessStatusWarning
+  );
+
   const hasAnyContent = Boolean(
     manualHours ||
       evaluated?.dayHoursText ||
       evaluated?.businessStatusWarning ||
       evaluated?.timeConflict ||
+      showClosedTodayUnscheduledPill ||
       (details?.rating !== null && details?.rating !== undefined) ||
       priceLabel ||
       priceRangeLabel ||
@@ -91,6 +102,7 @@ export function PlaceInsightsBar({
     : null;
 
   const safePhotoUri = safeHttpUrl(details?.photoUri);
+  const isClosedDayBadge = Boolean(evaluated?.isClosedDay && evaluated.timeConflict);
 
   return (
     <div
@@ -124,9 +136,21 @@ export function PlaceInsightsBar({
               </span>
             )}
             {evaluated?.timeConflict && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 font-semibold">
+              <span
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border font-semibold ${
+                  isClosedDayBadge
+                    ? 'bg-red-100 text-red-700 border-red-200'
+                    : 'bg-amber-100 text-amber-800 border-amber-300'
+                }`}
+              >
                 <AlertTriangle className="w-3 h-3 shrink-0" />
                 {evaluated.timeConflict}
+              </span>
+            )}
+            {showClosedTodayUnscheduledPill && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200 font-semibold">
+                <AlertTriangle className="w-3 h-3 shrink-0" />
+                Closed today
               </span>
             )}
             {details && details.rating !== null && (
@@ -162,8 +186,20 @@ export function PlaceInsightsBar({
           {/* Primary 1-line Hours Display (Manual offline override + Live Google hours) */}
           {manualHours && (
             <div className="flex items-start gap-1.5 text-[11px] text-slate-700">
-              <Clock className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" />
-              <span className="font-medium break-words">{manualHours}</span>
+              <Clock
+                className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                  evaluated?.isClosedDay && evaluated.closedSource === 'note'
+                    ? 'text-red-500'
+                    : 'text-teal-700'
+                }`}
+              />
+              <span
+                className={`font-medium break-words ${
+                  evaluated?.isClosedDay && evaluated.closedSource === 'note' ? 'text-red-700' : ''
+                }`}
+              >
+                {manualHours}
+              </span>
             </div>
           )}
 

@@ -1359,6 +1359,7 @@ export default function App() {
             cities={tripData.cities}
             defaultCityId={planDefaultCityId}
             defaultDate={planDefaultDate}
+            todayIso={todayIso}
             travelers={tripData.travelers}
             currentTravelerId={currentTraveler.id}
             editingItem={editingItem}
@@ -1390,6 +1391,7 @@ export default function App() {
               items={tripData.itineraryItems}
               travelers={tripData.travelers}
               currentTravelerId={currentTraveler.id}
+              todayIso={todayIso}
               onClose={() => setMovingLocationTarget(null)}
               onConfirm={handleMoveLocation}
             />

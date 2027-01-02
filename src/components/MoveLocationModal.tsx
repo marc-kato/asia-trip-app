@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import {
+  AlertTriangle,
   ArrowRightLeft,
   CalendarPlus,
   Car,
@@ -25,11 +26,25 @@ import type {
   TransitMode,
   Traveler
 } from '../data/types';
+import { formatIsoDateShort } from '../lib/assistantCardUtils';
 import { getItemLocations } from '../lib/itineraryLocations';
 import { compareItineraryItems } from '../lib/itinerarySort';
+import {
+  evaluateLocationHoursForPlan,
+  suggestOpenDatesForLocation,
+  usePlaceDetails
+} from '../lib/placeDetails';
 import { inferTransitMode } from '../lib/transitMode';
 import type { MoveLocationRequest } from '../lib/tripService';
 import { ModalShell } from './ModalShell';
+
+function fallbackLocalTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 interface MoveLocationModalProps {
   sourceItem: ItineraryItem;
@@ -38,6 +53,7 @@ interface MoveLocationModalProps {
   items: ItineraryItem[];
   travelers: Traveler[];
   currentTravelerId: number;
+  todayIso?: string;
   onClose: () => void;
   onConfirm: (req: MoveLocationRequest) => Promise<string | null>;
 }
@@ -78,11 +94,19 @@ export function MoveLocationModal({
   items,
   travelers,
   currentTravelerId,
+  todayIso,
   onClose,
   onConfirm
 }: MoveLocationModalProps) {
+  const effectiveTodayIso = todayIso ?? fallbackLocalTodayIso();
   const sourceLocations = useMemo(() => getItemLocations(sourceItem), [sourceItem]);
   const spot = sourceLocations[locationIndex] ?? null;
+  const spotPlaceIds = useMemo(
+    () => (spot?.google_place_id ? [spot.google_place_id] : []),
+    [spot?.google_place_id]
+  );
+  const spotDetailsMap = usePlaceDetails(spotPlaceIds);
+  const spotDetails = spot?.google_place_id ? (spotDetailsMap[spot.google_place_id] ?? null) : null;
   const isLastLocation = sourceLocations.length === 1;
   const sourceHasExtraDetails = Boolean(
     sourceItem.notes?.trim() || sourceItem.url?.trim() || (sourceItem.rsvp_ids?.length ?? 0) > 0
@@ -385,16 +409,35 @@ export function MoveLocationModal({
               <div className="space-y-2.5 max-h-60 overflow-y-auto pr-0.5">
                 {groupedCandidates.map(([dateKey, dayPlans]) => {
                   const isAnytime = dateKey === UNSCHEDULED_KEY;
+                  const dayEval =
+                    !isAnytime && spot
+                      ? evaluateLocationHoursForPlan({
+                          location: spot,
+                          details: spotDetails,
+                          itemDate: dateKey,
+                          timeLabel: null,
+                          todayIso: effectiveTodayIso
+                        })
+                      : null;
+                  const isClosedOnDay = Boolean(dayEval?.isClosedDay);
                   return (
                     <div key={dateKey} className="space-y-1">
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 px-1 flex items-center gap-1">
-                        {isAnytime ? (
-                          <>
-                            <Sparkles className="w-3 h-3 text-teal-700" />
-                            <span className="text-teal-700">Anytime Ideas</span>
-                          </>
-                        ) : (
-                          <span>{formatDateHeading(dateKey)}</span>
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 px-1 flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1">
+                          {isAnytime ? (
+                            <>
+                              <Sparkles className="w-3 h-3 text-teal-700" />
+                              <span className="text-teal-700">Anytime Ideas</span>
+                            </>
+                          ) : (
+                            <span>{formatDateHeading(dateKey)}</span>
+                          )}
+                        </span>
+                        {isClosedOnDay && dayEval?.timeConflict && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200 text-[10px] font-semibold normal-case tracking-normal">
+                            <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                            {dayEval.timeConflict}
+                          </span>
                         )}
                       </div>
                       <div className="space-y-1">
@@ -412,7 +455,9 @@ export function MoveLocationModal({
                               className={`w-full text-left px-3 py-2 rounded-xl border transition flex items-center justify-between gap-2 ${
                                 selected
                                   ? 'bg-teal-50 border-teal-600 ring-1 ring-teal-600'
-                                  : 'bg-white border-slate-200 hover:border-teal-400'
+                                  : isClosedOnDay
+                                    ? 'bg-red-50/40 border-red-200/80 hover:border-red-300'
+                                    : 'bg-white border-slate-200 hover:border-teal-400'
                               }`}
                             >
                               <div className="min-w-0 flex-1">
@@ -505,6 +550,75 @@ export function MoveLocationModal({
                 />
               </div>
             </div>
+
+            {!isUnscheduled && newItemDate && spot && (() => {
+              const newDateEval = evaluateLocationHoursForPlan({
+                location: spot,
+                details: spotDetails,
+                itemDate: newItemDate,
+                timeLabel: newTimeLabel.trim() || null,
+                todayIso: effectiveTodayIso
+              });
+              if (!newDateEval) return null;
+              const destCity = newCityId !== null ? (cities.find((c) => c.id === newCityId) ?? null) : null;
+              const spotLabel =
+                spotDetails?.displayName?.trim() ||
+                spot.name.trim().split(',')[0]?.trim() ||
+                sourceItem.title;
+
+              if (newDateEval.isClosedDay) {
+                const openDates = suggestOpenDatesForLocation({
+                  details: spotDetails,
+                  hoursNote: spot.hours_note,
+                  city: destCity,
+                  excludeDate: newItemDate,
+                  todayIso: effectiveTodayIso,
+                  maxSuggestions: 3
+                });
+                return (
+                  <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-900 space-y-1.5">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                      <span className="leading-snug font-medium">
+                        &ldquo;{spotLabel}&rdquo; is closed on {formatIsoDateShort(newItemDate)}.
+                      </span>
+                    </div>
+                    {openDates.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pl-6">
+                        <span className="text-[11px] font-medium text-red-700/90">Open days:</span>
+                        {openDates.map((suggestion) => (
+                          <button
+                            key={suggestion.date}
+                            type="button"
+                            onClick={() => {
+                              setIsUnscheduled(false);
+                              setNewItemDate(suggestion.date);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-white border border-red-300 text-[11px] font-semibold text-red-900 hover:bg-red-100 transition"
+                          >
+                            Move to {suggestion.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
+              if (newDateEval.timeConflict) {
+                return (
+                  <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                    <span className="leading-snug">
+                      &ldquo;{spotLabel}&rdquo; {newDateEval.timeConflict.toLowerCase()}
+                      {newDateEval.dayHoursText ? ` (${newDateEval.dayLabel}: ${newDateEval.dayHoursText})` : ''}.
+                    </span>
+                  </div>
+                );
+              }
+
+              return null;
+            })()}
 
             {/* New Plan Title */}
             <div className="space-y-1">

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { City } from '../data/types';
+import type { City, ItineraryItem, ItineraryLocation } from '../data/types';
+import { getItemLocations } from './itineraryLocations';
 import { isSupabaseConfigured, supabase, supabaseKey, supabaseUrl } from './supabase';
 
 export interface GoogleOpeningPoint {
@@ -60,10 +61,36 @@ export interface EvaluatedPlaceHours {
   dayLabel: string;
   dayHoursText: string | null;
   isClosedDay: boolean;
+  closedSource?: 'google' | 'note' | null;
   timeConflict: string | null;
   businessStatusWarning: string | null;
   isUsingCurrentHours: boolean;
   weekdayDescriptions: string[];
+}
+
+export interface OpenDateSuggestion {
+  date: string;
+  label: string;
+}
+
+export interface PlanSpotConflict {
+  spotIndex: number;
+  spotName: string;
+  kind: 'business_closed' | 'closed_day' | 'time_conflict';
+  label: string;
+  source: 'google' | 'note';
+}
+
+export interface PlanHoursSummary {
+  conflicts: PlanSpotConflict[];
+  hasBusinessClosed: boolean;
+  hasClosedDayConflict: boolean;
+  hasClosedTodayUnscheduled: boolean;
+  hasTimeConflict: boolean;
+  primaryBadge: {
+    kind: 'business_closed' | 'closed_day' | 'time_conflict';
+    label: string;
+  } | null;
 }
 
 // Session-scoped in-memory caches (ToS-compliant: never persisted permanently to DB)
@@ -478,14 +505,139 @@ export function usePlaceDetails(placeIds: string[]): Record<string, GooglePlaceD
 const WEEKDAY_NAMES_FULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const WEEKDAY_NAMES_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+function parseIsoDateUtcMs(isoDate: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return null;
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return null;
+  const [y, m, d] = parts;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+    return null;
+  }
+  return dt.getTime();
+}
+
+function daysBetweenIso(fromIso: string, toIso: string): number | null {
+  const fromMs = parseIsoDateUtcMs(fromIso);
+  const toMs = parseIsoDateUtcMs(toIso);
+  if (fromMs === null || toMs === null) return null;
+  return Math.round((toMs - fromMs) / 86_400_000);
+}
+
+function addDaysToIso(isoDate: string, deltaDays: number): string | null {
+  const baseMs = parseIsoDateUtcMs(isoDate);
+  if (baseMs === null) return null;
+  const dt = new Date(baseMs + deltaDays * 86_400_000);
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function formatShortDateWithWeekday(isoDate: string): string {
+  const ms = parseIsoDateUtcMs(isoDate);
+  if (ms === null) return isoDate;
+  return new Date(ms).toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC'
+  });
+}
+
 /**
  * Parses an ISO date (YYYY-MM-DD) into a JS day-of-week (0 = Sunday .. 6 = Saturday) in UTC.
  */
 function parseIsoWeekday(isoDate: string): number | null {
-  const parts = isoDate.split('-').map(Number);
-  if (parts.length !== 3 || parts.some(Number.isNaN)) return null;
-  const [y, m, d] = parts;
-  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  const ms = parseIsoDateUtcMs(isoDate);
+  if (ms === null) return null;
+  return new Date(ms).getUTCDay();
+}
+
+const WEEKDAY_TOKEN_RE =
+  /^(sun(?:s|days?)?|mon(?:s|days?)?|tue(?:s(?:days?)?)?|wed(?:s|nesdays?)?|thu(?:r(?:s(?:days?)?)?)?|fri(?:s|days?)?|sat(?:s|urdays?)?)(?=\b|\.)\.?/i;
+
+function weekdayTokenToIndex(token: string): number | null {
+  const prefix = token.toLowerCase().slice(0, 3);
+  switch (prefix) {
+    case 'sun':
+      return 0;
+    case 'mon':
+      return 1;
+    case 'tue':
+      return 2;
+    case 'wed':
+      return 3;
+    case 'thu':
+      return 4;
+    case 'fri':
+      return 5;
+    case 'sat':
+      return 6;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Extracts explicit closed weekdays (0 = Sun .. 6 = Sat) from a manual offline `hours_note`,
+ * e.g. "Closed Mon", "Closed on Mondays & Tuesdays", "10am-6pm (Closed Tue–Wed)".
+ * Intentionally matches only explicit "closed <weekday>" clauses to avoid false positives.
+ */
+export function parseClosedWeekdaysFromNote(hoursNote?: string | null): number[] {
+  if (!hoursNote) return [];
+  const text = hoursNote.trim();
+  if (!text) return [];
+
+  const closedDays = new Set<number>();
+  const closedKeywordRe = /\bclosed\b/gi;
+  let match: RegExpExecArray | null;
+
+  while ((match = closedKeywordRe.exec(text)) !== null) {
+    let rest = text.slice(match.index + match[0].length);
+    rest = rest.replace(/^[\s:–—-]+/, '');
+    rest = rest.replace(/^(?:on|every|all)\s+/i, '');
+
+    let guard = 0;
+    while (rest.length > 0 && guard < 14) {
+      guard += 1;
+      const dayMatch = rest.match(WEEKDAY_TOKEN_RE);
+      if (!dayMatch) break;
+      const startDay = weekdayTokenToIndex(dayMatch[1]);
+      if (startDay === null) break;
+      rest = rest.slice(dayMatch[0].length);
+
+      const rangeMatch = rest.match(/^\s*(?:-|–|—|\bto\b|\bthrough\b|\bthru\b)\s*/i);
+      if (rangeMatch) {
+        const afterRange = rest.slice(rangeMatch[0].length);
+        const endMatch = afterRange.match(WEEKDAY_TOKEN_RE);
+        if (endMatch) {
+          const endDay = weekdayTokenToIndex(endMatch[1]);
+          if (endDay !== null) {
+            let cur = startDay;
+            for (let step = 0; step < 7; step += 1) {
+              closedDays.add(cur);
+              if (cur === endDay) break;
+              cur = (cur + 1) % 7;
+            }
+            rest = afterRange.slice(endMatch[0].length);
+          } else {
+            closedDays.add(startDay);
+          }
+        } else {
+          closedDays.add(startDay);
+        }
+      } else {
+        closedDays.add(startDay);
+      }
+
+      const listMatch = rest.match(/^\s*(?:,|&|\/|\+|\band\b)\s*(?:(?:on|every)\s+)?/i);
+      if (!listMatch) break;
+      rest = rest.slice(listMatch[0].length);
+    }
+  }
+
+  return Array.from(closedDays).sort((a, b) => a - b);
 }
 
 /**
@@ -595,6 +747,10 @@ function hasAnyOpenPeriodOnDay(periods: GoogleOpeningPeriod[], dayOfWeek: number
   return periods.some((p) => p.open.day === dayOfWeek);
 }
 
+function hasScheduleData(hours?: GoogleOpeningHours | null): boolean {
+  return Boolean(hours && (hours.weekdayDescriptions.length > 0 || hours.periods.length > 0));
+}
+
 /**
  * Evaluates a place's Google opening hours against a card's scheduled date & time.
  */
@@ -606,10 +762,14 @@ export function evaluatePlaceHoursForPlan(
 ): EvaluatedPlaceHours {
   const businessStatusWarning = formatBusinessStatusWarning(details.businessStatus);
 
-  // Use currentOpeningHours (includes holiday/special hours) when viewing Today or unscheduled;
-  // use regularOpeningHours for future scheduled dates so we evaluate the right weekday reliably.
+  // Use currentOpeningHours (includes holiday/special closures) for unscheduled items
+  // and any date within the next 7 days; use regularOpeningHours for dates further out.
   const isToday = Boolean(itemDate && itemDate === todayIso);
-  const useCurrent = Boolean(details.currentOpeningHours && (isToday || !itemDate));
+  const daysFromToday = itemDate ? daysBetweenIso(todayIso, itemDate) : null;
+  const isWithinCurrentWeek = daysFromToday !== null && daysFromToday >= 0 && daysFromToday <= 6;
+  const useCurrent = Boolean(
+    hasScheduleData(details.currentOpeningHours) && (!itemDate || isWithinCurrentWeek)
+  );
   const hours = useCurrent
     ? details.currentOpeningHours
     : details.regularOpeningHours ?? details.currentOpeningHours;
@@ -623,6 +783,7 @@ export function evaluatePlaceHoursForPlan(
       dayLabel,
       dayHoursText: null,
       isClosedDay: false,
+      closedSource: null,
       timeConflict: null,
       businessStatusWarning,
       isUsingCurrentHours: useCurrent,
@@ -649,9 +810,246 @@ export function evaluatePlaceHoursForPlan(
     dayLabel,
     dayHoursText,
     isClosedDay,
+    closedSource: isClosedDay ? 'google' : null,
     timeConflict,
     businessStatusWarning,
     isUsingCurrentHours: useCurrent,
     weekdayDescriptions: hours.weekdayDescriptions
   };
 }
+
+/**
+ * Evaluates a location's opening hours using live Google Place Details when available,
+ * augmented by any explicit closed weekdays in the offline `hours_note` field.
+ */
+export function evaluateLocationHoursForPlan(params: {
+  location: Pick<ItineraryLocation, 'hours_note'>;
+  details: GooglePlaceDetails | null;
+  itemDate: string | null;
+  timeLabel: string | null;
+  todayIso: string;
+}): EvaluatedPlaceHours | null {
+  const { location, details, itemDate, timeLabel, todayIso } = params;
+  const base = details ? evaluatePlaceHoursForPlan(details, itemDate, timeLabel, todayIso) : null;
+  const closedNoteDays = parseClosedWeekdaysFromNote(location.hours_note);
+
+  if (closedNoteDays.length === 0) {
+    return base;
+  }
+
+  const isToday = Boolean(itemDate && itemDate === todayIso);
+  const targetWeekday = itemDate ? parseIsoWeekday(itemDate) : parseIsoWeekday(todayIso) ?? new Date().getDay();
+  const safeWeekday = targetWeekday ?? new Date().getDay();
+  const isClosedByNote = closedNoteDays.includes(safeWeekday);
+
+  if (!isClosedByNote) {
+    return base;
+  }
+
+  const closedLabel = itemDate ? `Closed ${WEEKDAY_NAMES_SHORT[safeWeekday]}` : null;
+
+  if (base) {
+    if (base.isClosedDay) {
+      return base;
+    }
+    return {
+      ...base,
+      isClosedDay: true,
+      closedSource: 'note',
+      timeConflict: closedLabel ?? base.timeConflict
+    };
+  }
+
+  return {
+    dayLabel: isToday || !itemDate ? 'Today' : WEEKDAY_NAMES_SHORT[safeWeekday],
+    dayHoursText: null,
+    isClosedDay: true,
+    closedSource: 'note',
+    timeConflict: closedLabel,
+    businessStatusWarning: null,
+    isUsingCurrentHours: false,
+    weekdayDescriptions: []
+  };
+}
+
+/**
+ * Suggests up to `maxSuggestions` open dates within a city's stay range for a place that is closed
+ * on `excludeDate`. Picks the closest open dates to `excludeDate` and returns them chronologically.
+ */
+export function suggestOpenDatesForLocation(params: {
+  details: GooglePlaceDetails | null;
+  hoursNote?: string | null;
+  city: City | null;
+  excludeDate: string | null;
+  todayIso: string;
+  maxSuggestions?: number;
+}): OpenDateSuggestion[] {
+  const { details, hoursNote = null, city, excludeDate, todayIso, maxSuggestions = 3 } = params;
+  if (!city) return [];
+
+  const totalDays = daysBetweenIso(city.start_date, city.end_date);
+  if (totalDays === null || totalDays < 0) return [];
+
+  const hasHoursSource =
+    hasScheduleData(details?.regularOpeningHours) ||
+    hasScheduleData(details?.currentOpeningHours) ||
+    parseClosedWeekdaysFromNote(hoursNote).length > 0;
+  if (!hasHoursSource) return [];
+
+  const maxSpan = Math.min(totalDays, 60);
+  const candidates: Array<{ date: string; dist: number; isAfter: boolean }> = [];
+
+  for (let offset = 0; offset <= maxSpan; offset += 1) {
+    const iso = addDaysToIso(city.start_date, offset);
+    if (!iso || iso === excludeDate) continue;
+
+    const evalRes = evaluateLocationHoursForPlan({
+      location: { hours_note: hoursNote },
+      details,
+      itemDate: iso,
+      timeLabel: null,
+      todayIso
+    });
+    if (evalRes?.isClosedDay) continue;
+
+    const delta = excludeDate ? daysBetweenIso(excludeDate, iso) : offset;
+    const dist = delta === null ? offset : Math.abs(delta);
+    const isAfter = delta !== null && delta > 0;
+    candidates.push({ date: iso, dist, isAfter });
+  }
+
+  candidates.sort((a, b) => {
+    if (a.dist !== b.dist) return a.dist - b.dist;
+    if (a.isAfter !== b.isAfter) return a.isAfter ? -1 : 1;
+    return a.date.localeCompare(b.date);
+  });
+
+  return candidates
+    .slice(0, maxSuggestions)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((c) => ({
+      date: c.date,
+      label: formatShortDateWithWeekday(c.date)
+    }));
+}
+
+/**
+ * Evaluates all locations on an itinerary plan (including collapsed locations #4+)
+ * so cards, day banners, and the Today strip can highlight closed-day conflicts cleanly.
+ */
+export function evaluatePlanHoursSummary(
+  item: ItineraryItem,
+  placeDetailsById: Record<string, GooglePlaceDetails>,
+  todayIso: string
+): PlanHoursSummary {
+  const spots = getItemLocations(item);
+  const conflicts: PlanSpotConflict[] = [];
+  let hasBusinessClosed = false;
+  let businessClosedLabel: string | null = null;
+  let closedDayCount = 0;
+  let closedDayLabel: string | null = null;
+  let closedTodayUnscheduledCount = 0;
+  let timeConflictCount = 0;
+  let firstTimeConflictLabel: string | null = null;
+
+  const isToday = Boolean(item.item_date && item.item_date === todayIso);
+  const targetWeekday = item.item_date ? parseIsoWeekday(item.item_date) : null;
+  const closedDayShort =
+    isToday
+      ? 'today'
+      : targetWeekday !== null
+        ? WEEKDAY_NAMES_SHORT[targetWeekday]
+        : 'this day';
+
+  spots.forEach((spot, spotIndex) => {
+    const details = spot.google_place_id ? (placeDetailsById[spot.google_place_id] ?? null) : null;
+    const evaluated = evaluateLocationHoursForPlan({
+      location: spot,
+      details,
+      itemDate: item.item_date,
+      timeLabel: item.time_label,
+      todayIso
+    });
+    if (!evaluated) return;
+
+    const spotName = (spot.name || item.title).trim();
+
+    if (evaluated.businessStatusWarning) {
+      hasBusinessClosed = true;
+      if (!businessClosedLabel || evaluated.businessStatusWarning === 'Permanently closed') {
+        businessClosedLabel = evaluated.businessStatusWarning;
+      }
+      conflicts.push({
+        spotIndex,
+        spotName,
+        kind: 'business_closed',
+        label: evaluated.businessStatusWarning,
+        source: 'google'
+      });
+      return;
+    }
+
+    if (evaluated.isClosedDay) {
+      const source = evaluated.closedSource ?? 'google';
+      if (item.item_date) {
+        closedDayCount += 1;
+        closedDayLabel = isToday ? 'Closed today' : (evaluated.timeConflict ?? `Closed ${closedDayShort}`);
+        conflicts.push({
+          spotIndex,
+          spotName,
+          kind: 'closed_day',
+          label: closedDayLabel,
+          source
+        });
+      } else {
+        closedTodayUnscheduledCount += 1;
+        conflicts.push({
+          spotIndex,
+          spotName,
+          kind: 'closed_day',
+          label: 'Closed today',
+          source
+        });
+      }
+      return;
+    }
+
+    if (item.item_date && evaluated.timeConflict) {
+      timeConflictCount += 1;
+      if (!firstTimeConflictLabel) firstTimeConflictLabel = evaluated.timeConflict;
+      conflicts.push({
+        spotIndex,
+        spotName,
+        kind: 'time_conflict',
+        label: evaluated.timeConflict,
+        source: 'google'
+      });
+    }
+  });
+
+  let primaryBadge: PlanHoursSummary['primaryBadge'] = null;
+  if (hasBusinessClosed && businessClosedLabel) {
+    primaryBadge = { kind: 'business_closed', label: businessClosedLabel };
+  } else if (closedDayCount > 0) {
+    const label =
+      spots.length <= 1 || closedDayCount === spots.length
+        ? (closedDayLabel ?? `Closed ${closedDayShort}`)
+        : `${closedDayCount} ${closedDayCount === 1 ? 'spot' : 'spots'} closed ${closedDayShort}`;
+    primaryBadge = { kind: 'closed_day', label };
+  } else if (timeConflictCount > 0) {
+    primaryBadge = {
+      kind: 'time_conflict',
+      label: timeConflictCount === 1 && firstTimeConflictLabel ? firstTimeConflictLabel : 'Hours conflict'
+    };
+  }
+
+  return {
+    conflicts,
+    hasBusinessClosed,
+    hasClosedDayConflict: closedDayCount > 0,
+    hasClosedTodayUnscheduled: closedTodayUnscheduledCount > 0,
+    hasTimeConflict: timeConflictCount > 0,
+    primaryBadge
+  };
+}
+
