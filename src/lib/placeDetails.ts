@@ -93,6 +93,15 @@ export interface PlanHoursSummary {
   } | null;
 }
 
+export interface LocationClosedTodayStatus {
+  isClosed: boolean;
+  isOpenNow: boolean;
+  kind: 'business_closed' | 'closed_today' | 'closed_now' | null;
+  label: string | null;
+  shortLabel: string | null;
+  source: 'google' | 'note' | null;
+}
+
 // Session-scoped in-memory caches (ToS-compliant: never persisted permanently to DB)
 const detailsCache = new Map<string, GooglePlaceDetails | null>();
 const inflightDetails = new Map<string, Promise<GooglePlaceDetails | null>>();
@@ -265,6 +274,100 @@ export function getLocalLanguageForCity(city: City | null): { code: string; labe
     return { code: 'ms', label: 'Malay' };
   }
   return null;
+}
+
+export function getTimeZoneForCity(
+  city: Pick<City, 'name' | 'country' | 'slug'> | null
+): string | null {
+  if (!city) return null;
+  const hay = `${city.name} ${city.country} ${city.slug}`.toLowerCase();
+  if (hay.includes('hong kong')) return 'Asia/Hong_Kong';
+  if (hay.includes('macau') || hay.includes('macao')) return 'Asia/Macau';
+  if (hay.includes('taiwan') || hay.includes('taipei') || hay.includes('kaohsiung') || hay.includes('taichung')) {
+    return 'Asia/Taipei';
+  }
+  if (hay.includes('china') || hay.includes('shanghai') || hay.includes('beijing') || hay.includes('shenzhen') || hay.includes('guangzhou') || hay.includes('chengdu')) {
+    return 'Asia/Shanghai';
+  }
+  if (hay.includes('singapore')) return 'Asia/Singapore';
+  if (hay.includes('thailand') || hay.includes('bangkok') || hay.includes('chiang mai') || hay.includes('phuket') || hay.includes('krabi')) {
+    return 'Asia/Bangkok';
+  }
+  if (hay.includes('laos') || hay.includes('vientiane') || hay.includes('luang prabang')) {
+    return 'Asia/Vientiane';
+  }
+  if (hay.includes('japan') || hay.includes('tokyo') || hay.includes('kyoto') || hay.includes('osaka') || hay.includes('sapporo') || hay.includes('fukuoka')) {
+    return 'Asia/Tokyo';
+  }
+  if (hay.includes('korea') || hay.includes('seoul') || hay.includes('busan') || hay.includes('jeju')) {
+    return 'Asia/Seoul';
+  }
+  if (hay.includes('vietnam') || hay.includes('hanoi') || hay.includes('ho chi minh') || hay.includes('saigon') || hay.includes('da nang') || hay.includes('hoi an')) {
+    return 'Asia/Ho_Chi_Minh';
+  }
+  if (hay.includes('cambodia') || hay.includes('phnom penh') || hay.includes('siem reap')) {
+    return 'Asia/Phnom_Penh';
+  }
+  if (hay.includes('bali')) return 'Asia/Makassar';
+  if (hay.includes('indonesia') || hay.includes('jakarta')) return 'Asia/Jakarta';
+  if (hay.includes('malaysia') || hay.includes('kuala lumpur') || hay.includes('penang')) {
+    return 'Asia/Kuala_Lumpur';
+  }
+  if (hay.includes('philippines') || hay.includes('manila') || hay.includes('cebu')) {
+    return 'Asia/Manila';
+  }
+  return null;
+}
+
+/**
+ * Returns the current date (YYYY-MM-DD) and minute-of-day in the city's local timezone
+ * when known, or falls back to the device's local date when the city timezone is unknown.
+ */
+export function getCityNowClock(
+  city: Pick<City, 'name' | 'country' | 'slug'> | null,
+  nowMs = Date.now()
+): { todayIso: string; minuteOfDay: number | null; timeZone: string | null } {
+  const timeZone = getTimeZoneForCity(city);
+  const dt = new Date(nowMs);
+
+  if (timeZone) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      }).formatToParts(dt);
+      const getPart = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+      const year = getPart('year');
+      const month = getPart('month');
+      const day = getPart('day');
+      const rawHour = Number(getPart('hour'));
+      const rawMinute = Number(getPart('minute'));
+      if (year && month && day && Number.isFinite(rawHour) && Number.isFinite(rawMinute)) {
+        const hour = rawHour === 24 ? 0 : rawHour;
+        return {
+          todayIso: `${year}-${month}-${day}`,
+          minuteOfDay: hour * 60 + rawMinute,
+          timeZone
+        };
+      }
+    } catch {
+      // Fall through to device local date
+    }
+  }
+
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return {
+    todayIso: `${y}-${m}-${d}`,
+    minuteOfDay: null,
+    timeZone: null
+  };
 }
 
 export async function fetchPlaceDetailsBatch(
@@ -1052,4 +1155,156 @@ export function evaluatePlanHoursSummary(
     primaryBadge
   };
 }
+
+function formatCompactClockTime(hour24: number, minute: number): string {
+  const normalizedHour = ((hour24 % 24) + 24) % 24;
+  const suffix = normalizedHour >= 12 ? 'PM' : 'AM';
+  const hour12 = normalizedHour % 12 === 0 ? 12 : normalizedHour % 12;
+  if (minute === 0) return `${hour12} ${suffix}`;
+  return `${hour12}:${String(minute).padStart(2, '0')} ${suffix}`;
+}
+
+/**
+ * Evaluates a pinned location's current open/closed status for the Map screen:
+ * 1. `business_closed` (red) — permanently or temporarily closed on Google Maps
+ * 2. `closed_today` (red) — closed all day today (Google hours or offline `hours_note`)
+ * 3. `closed_now` (amber) — open today, but closed right now due to store hours
+ *    (includes "Opens <time>" when an opening period comes later today)
+ * 4. Open now (`isOpenNow: true`) — verified open right now
+ */
+export function evaluateLocationClosedToday(params: {
+  location?: Pick<ItineraryLocation, 'hours_note'> | null;
+  details: GooglePlaceDetails | null;
+  todayIso: string;
+  currentMinuteOfDay?: number | null;
+}): LocationClosedTodayStatus {
+  const { location, details, todayIso, currentMinuteOfDay = null } = params;
+  if (!location && !details) {
+    return { isClosed: false, isOpenNow: false, kind: null, label: null, shortLabel: null, source: null };
+  }
+
+  const evaluated = evaluateLocationHoursForPlan({
+    location: location ?? {},
+    details,
+    itemDate: null,
+    timeLabel: null,
+    todayIso
+  });
+
+  if (!evaluated) {
+    return { isClosed: false, isOpenNow: false, kind: null, label: null, shortLabel: null, source: null };
+  }
+
+  if (evaluated.businessStatusWarning) {
+    return {
+      isClosed: true,
+      isOpenNow: false,
+      kind: 'business_closed',
+      label: evaluated.businessStatusWarning,
+      shortLabel:
+        evaluated.businessStatusWarning === 'Permanently closed' ? 'Perm. closed' : 'Temp. closed',
+      source: 'google'
+    };
+  }
+
+  if (evaluated.isClosedDay) {
+    return {
+      isClosed: true,
+      isOpenNow: false,
+      kind: 'closed_today',
+      label: 'Closed today',
+      shortLabel: 'Closed today',
+      source: evaluated.closedSource ?? 'google'
+    };
+  }
+
+  const hours = hasScheduleData(details?.currentOpeningHours)
+    ? details!.currentOpeningHours
+    : (details?.regularOpeningHours ?? details?.currentOpeningHours ?? null);
+  const targetWeekday = parseIsoWeekday(todayIso);
+
+  if (
+    typeof currentMinuteOfDay === 'number' &&
+    Number.isFinite(currentMinuteOfDay) &&
+    hours &&
+    hours.periods.length > 0 &&
+    targetWeekday !== null
+  ) {
+    const openNow = isOpenAtWeekMinute(hours.periods, targetWeekday, currentMinuteOfDay);
+    if (!openNow) {
+      const upcomingToday = hours.periods
+        .filter((p) => p.open.day === targetWeekday)
+        .map((p) => ({
+          hour: p.open.hour,
+          minute: p.open.minute,
+          totalMin: p.open.hour * 60 + p.open.minute
+        }))
+        .filter((p) => p.totalMin > currentMinuteOfDay)
+        .sort((a, b) => a.totalMin - b.totalMin)[0];
+
+      if (upcomingToday) {
+        const opensAt = formatCompactClockTime(upcomingToday.hour, upcomingToday.minute);
+        return {
+          isClosed: true,
+          isOpenNow: false,
+          kind: 'closed_now',
+          label: `Closed now · Opens ${opensAt}`,
+          shortLabel: `Opens ${opensAt}`,
+          source: 'google'
+        };
+      }
+
+      return {
+        isClosed: true,
+        isOpenNow: false,
+        kind: 'closed_now',
+        label: 'Closed now',
+        shortLabel: 'Closed now',
+        source: 'google'
+      };
+    }
+
+    return {
+      isClosed: false,
+      isOpenNow: true,
+      kind: null,
+      label: 'Open now',
+      shortLabel: null,
+      source: 'google'
+    };
+  }
+
+  // Fallback when city timezone or opening periods aren't available: use Google's server-computed openNow
+  const openNowFlag =
+    typeof details?.currentOpeningHours?.openNow === 'boolean'
+      ? details.currentOpeningHours.openNow
+      : typeof details?.regularOpeningHours?.openNow === 'boolean'
+        ? details.regularOpeningHours.openNow
+        : null;
+
+  if (openNowFlag === false) {
+    return {
+      isClosed: true,
+      isOpenNow: false,
+      kind: 'closed_now',
+      label: 'Closed now',
+      shortLabel: 'Closed now',
+      source: 'google'
+    };
+  }
+
+  if (openNowFlag === true) {
+    return {
+      isClosed: false,
+      isOpenNow: true,
+      kind: null,
+      label: 'Open now',
+      shortLabel: null,
+      source: 'google'
+    };
+  }
+
+  return { isClosed: false, isOpenNow: false, kind: null, label: null, shortLabel: null, source: null };
+}
+
 

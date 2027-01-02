@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { City, ItineraryItem } from '../data/types';
 import {
+  evaluateLocationClosedToday,
   evaluateLocationHoursForPlan,
   evaluatePlaceHoursForPlan,
   evaluatePlanHoursSummary,
   formatPriceLevel,
   formatPriceRange,
   getCachedTaxiLocalInfo,
+  getCityNowClock,
   getTaxiDriverPhrase,
+  getTimeZoneForCity,
   parseClosedWeekdaysFromNote,
   parseTimeLabelMinutes,
   suggestOpenDatesForLocation,
@@ -377,6 +380,160 @@ describe('evaluatePlanHoursSummary', () => {
     expect(summary.hasClosedDayConflict).toBe(false);
     expect(summary.hasClosedTodayUnscheduled).toBe(true);
     expect(summary.primaryBadge).toBeNull();
+  });
+});
+
+describe('evaluateLocationClosedToday', () => {
+  it('flags places closed all day today via Google hours, business status, or offline hours_note', () => {
+    const closedMonPlace = makePlace({
+      regularOpeningHours: {
+        periods: [{ open: { day: 2, hour: 17, minute: 0 }, close: { day: 2, hour: 23, minute: 0 } }],
+        weekdayDescriptions: ['Monday: Closed', 'Tuesday: 5:00 – 11:00 PM']
+      }
+    });
+
+    // 2027-01-11 is Monday
+    expect(
+      evaluateLocationClosedToday({ details: closedMonPlace, todayIso: '2027-01-11' })
+    ).toEqual({
+      isClosed: true,
+      isOpenNow: false,
+      kind: 'closed_today',
+      label: 'Closed today',
+      shortLabel: 'Closed today',
+      source: 'google'
+    });
+
+    // 2027-01-12 is Tuesday (open, no minute passed & no openNow flag -> neutral open)
+    expect(
+      evaluateLocationClosedToday({ details: closedMonPlace, todayIso: '2027-01-12' }).isClosed
+    ).toBe(false);
+
+    // Offline hours_note without Google details
+    expect(
+      evaluateLocationClosedToday({
+        location: { hours_note: 'Closed Mon & Tue' },
+        details: null,
+        todayIso: '2027-01-12'
+      })
+    ).toEqual({
+      isClosed: true,
+      isOpenNow: false,
+      kind: 'closed_today',
+      label: 'Closed today',
+      shortLabel: 'Closed today',
+      source: 'note'
+    });
+
+    // Permanently closed business status takes precedence
+    const permClosed = makePlace({ businessStatus: 'CLOSED_PERMANENTLY' });
+    expect(
+      evaluateLocationClosedToday({ details: permClosed, todayIso: '2027-01-12' })
+    ).toEqual({
+      isClosed: true,
+      isOpenNow: false,
+      kind: 'business_closed',
+      label: 'Permanently closed',
+      shortLabel: 'Perm. closed',
+      source: 'google'
+    });
+  });
+
+  it('flags places closed right now due to store hours with next opening time, or Open now when open', () => {
+    // 2027-01-12 is Tuesday (day 2), open 5:30 PM – 11:00 PM
+    const dinnerSpot = makePlace({
+      regularOpeningHours: {
+        periods: [{ open: { day: 2, hour: 17, minute: 30 }, close: { day: 2, hour: 23, minute: 0 } }],
+        weekdayDescriptions: ['Tuesday: 5:30 – 11:00 PM']
+      }
+    });
+
+    // At 2:30 PM (14:30) -> Closed now · Opens 5:30 PM
+    expect(
+      evaluateLocationClosedToday({
+        details: dinnerSpot,
+        todayIso: '2027-01-12',
+        currentMinuteOfDay: 14 * 60 + 30
+      })
+    ).toEqual({
+      isClosed: true,
+      isOpenNow: false,
+      kind: 'closed_now',
+      label: 'Closed now · Opens 5:30 PM',
+      shortLabel: 'Opens 5:30 PM',
+      source: 'google'
+    });
+
+    // At 7:30 PM (19:30) -> Open now
+    expect(
+      evaluateLocationClosedToday({
+        details: dinnerSpot,
+        todayIso: '2027-01-12',
+        currentMinuteOfDay: 19 * 60 + 30
+      })
+    ).toEqual({
+      isClosed: false,
+      isOpenNow: true,
+      kind: null,
+      label: 'Open now',
+      shortLabel: null,
+      source: 'google'
+    });
+
+    // At 11:30 PM (23:30) -> Closed now (already closed for the night)
+    expect(
+      evaluateLocationClosedToday({
+        details: dinnerSpot,
+        todayIso: '2027-01-12',
+        currentMinuteOfDay: 23 * 60 + 30
+      })
+    ).toEqual({
+      isClosed: true,
+      isOpenNow: false,
+      kind: 'closed_now',
+      label: 'Closed now',
+      shortLabel: 'Closed now',
+      source: 'google'
+    });
+
+    // Fallback to Google's server-computed openNow when currentMinuteOfDay is null
+    const serverClosed = makePlace({
+      currentOpeningHours: {
+        openNow: false,
+        periods: [],
+        weekdayDescriptions: ['Tuesday: 8:00 AM – 6:00 PM']
+      }
+    });
+    expect(
+      evaluateLocationClosedToday({ details: serverClosed, todayIso: '2027-01-12' })
+    ).toEqual({
+      isClosed: true,
+      isOpenNow: false,
+      kind: 'closed_now',
+      label: 'Closed now',
+      shortLabel: 'Closed now',
+      source: 'google'
+    });
+  });
+
+  it('resolves city timezones and computes local city clock accurately', () => {
+    expect(getTimeZoneForCity({ name: 'Hong Kong', country: 'Hong Kong', slug: 'hong-kong' })).toBe(
+      'Asia/Hong_Kong'
+    );
+    expect(getTimeZoneForCity({ name: 'Bangkok', country: 'Thailand', slug: 'bangkok' })).toBe(
+      'Asia/Bangkok'
+    );
+    expect(getTimeZoneForCity({ name: 'Tokyo', country: 'Japan', slug: 'tokyo' })).toBe('Asia/Tokyo');
+    expect(getTimeZoneForCity({ name: 'Paris', country: 'France', slug: 'paris' })).toBeNull();
+
+    // 2027-01-11T06:30:00Z = 2027-01-11 14:30 in Hong Kong (UTC+8)
+    const hkClock = getCityNowClock(
+      { name: 'Hong Kong', country: 'Hong Kong', slug: 'hong-kong' },
+      Date.UTC(2027, 0, 11, 6, 30, 0)
+    );
+    expect(hkClock.todayIso).toBe('2027-01-11');
+    expect(hkClock.minuteOfDay).toBe(14 * 60 + 30);
+    expect(hkClock.timeZone).toBe('Asia/Hong_Kong');
   });
 });
 

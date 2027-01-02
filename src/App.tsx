@@ -1192,6 +1192,7 @@ export default function App() {
                 travelers={tripData.travelers}
                 checkIns={tripData.checkIns ?? []}
                 currentTravelerId={currentTraveler.id}
+                todayIso={todayIso}
                 focusedPinKey={focusedPinKey}
                 onSaveCheckIn={handleSaveCheckIn}
                 onClearCheckIn={handleClearCheckIn}
