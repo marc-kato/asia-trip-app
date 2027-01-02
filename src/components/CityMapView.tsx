@@ -16,7 +16,6 @@ import {
   Crosshair,
   Download,
   ExternalLink,
-  EyeOff,
   Flag,
   Footprints,
   Landmark,
@@ -183,7 +182,6 @@ export function CityMapView({
   const [mapError, setMapError] = useState<string | null>(null);
 
   const [filterKind, setFilterKind] = useState<'all' | MapPinItem['kind']>('all');
-  const [hideClosed, setHideClosed] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(focusedPinKey);
 
   // GPS & Directions state
@@ -341,15 +339,15 @@ export function CityMapView({
     return map;
   }, [pins, pinPlaceDetails, effectiveTodayIso, cityClock.minuteOfDay]);
 
-  const kindFilteredPins = useMemo(
+  const visiblePins = useMemo(
     () => (filterKind === 'all' ? pins : pins.filter((p) => p.kind === filterKind)),
     [pins, filterKind]
   );
 
-  const { closedDayCountInCategory, closedNowCountInCategory, closedCountInCategory } = useMemo(() => {
+  const { closedDayCountInCategory, closedNowCountInCategory } = useMemo(() => {
     let closedDay = 0;
     let closedNow = 0;
-    for (const p of kindFilteredPins) {
+    for (const p of visiblePins) {
       const st = pinClosedStatusByKey.get(p.key);
       if (!st?.isClosed) continue;
       if (st.kind === 'closed_now') {
@@ -360,18 +358,9 @@ export function CityMapView({
     }
     return {
       closedDayCountInCategory: closedDay,
-      closedNowCountInCategory: closedNow,
-      closedCountInCategory: closedDay + closedNow
+      closedNowCountInCategory: closedNow
     };
-  }, [kindFilteredPins, pinClosedStatusByKey]);
-
-  const visiblePins = useMemo(
-    () =>
-      hideClosed
-        ? kindFilteredPins.filter((p) => !pinClosedStatusByKey.get(p.key)?.isClosed)
-        : kindFilteredPins,
-    [kindFilteredPins, hideClosed, pinClosedStatusByKey]
-  );
+  }, [visiblePins, pinClosedStatusByKey]);
 
   const hotelPins = useMemo(() => pins.filter((p) => p.kind === 'hotel'), [pins]);
   const planPins = useMemo(() => pins.filter((p) => p.kind !== 'hotel'), [pins]);
@@ -602,7 +591,6 @@ export function CityMapView({
     setDirectionsOpen(false);
     setRoute(null);
     setCacheLabel(null);
-    setHideClosed(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [city.id]);
 
@@ -794,7 +782,6 @@ export function CityMapView({
     lastAppliedFocusRef.current = focusedPinKey;
     setSelectedKey(focusedPinKey);
     setFilterKind((prev) => (prev === 'all' || prev === target.kind ? prev : 'all'));
-    setHideClosed(false);
     if (!isActiveRef.current) {
       pendingFocusTargetRef.current = { lat: target.lat, lng: target.lng };
       return;
@@ -1327,35 +1314,8 @@ export function CityMapView({
             })}
           </div>
 
-          {/* Row 2: Dedicated Map Actions (Hide Closed + Cache + GPS) */}
-          <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
-            <div className="flex items-center gap-1.5 shrink-0">
-              {(closedCountInCategory > 0 || hideClosed) && (
-                <button
-                  type="button"
-                  onClick={() => setHideClosed((v) => !v)}
-                  aria-pressed={hideClosed}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs font-semibold whitespace-nowrap transition ${
-                    hideClosed
-                      ? 'border-teal-700 bg-teal-700 text-white'
-                      : closedDayCountInCategory > 0
-                        ? 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
-                        : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
-                  }`}
-                  title={
-                    hideClosed
-                      ? 'Showing open places only — tap to show closed pins again'
-                      : `Hide ${closedCountInCategory} ${closedCountInCategory === 1 ? 'place' : 'places'} closed right now`
-                  }
-                >
-                  <EyeOff className="w-3.5 h-3.5 shrink-0" />
-                  {hideClosed
-                    ? 'Open now only'
-                    : `Hide closed (${closedCountInCategory})`}
-                </button>
-              )}
-            </div>
-
+          {/* Row 2: Dedicated Map Actions (Offline Cache + My Location) */}
+          <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-0">
             <div className="flex items-center gap-1.5">
               {(() => {
                 const totalCities = cities.length;
@@ -1494,13 +1454,13 @@ export function CityMapView({
           <span>
             {city.name} · {visiblePins.length} {visiblePins.length === 1 ? 'pin' : 'pins'}
           </span>
-          {closedNowCountInCategory > 0 && !hideClosed && (
+          {closedNowCountInCategory > 0 && (
             <span className="inline-flex items-center gap-1 text-amber-700 font-semibold">
               <span className="w-2 h-2 rounded-full bg-amber-500 inline-block" aria-hidden="true" />
               {closedNowCountInCategory} closed now
             </span>
           )}
-          {closedDayCountInCategory > 0 && !hideClosed && (
+          {closedDayCountInCategory > 0 && (
             <span className="inline-flex items-center gap-1 text-red-600 font-semibold">
               <span className="w-2 h-2 rounded-full bg-red-600 inline-block" aria-hidden="true" />
               {closedDayCountInCategory} closed today
@@ -1913,97 +1873,82 @@ export function CityMapView({
             From {activeOrigin.name}
           </span>
         </div>
-        {sortedVisiblePins.length === 0 && hideClosed && closedCountInCategory > 0 ? (
-          <div className="bg-white border border-slate-200 rounded-xl p-4 text-center space-y-2">
-            <p className="text-xs font-semibold text-slate-700">
-              All {closedCountInCategory} {closedCountInCategory === 1 ? 'pin' : 'pins'} in this view are closed right now.
-            </p>
-            <button
-              type="button"
-              onClick={() => setHideClosed(false)}
-              className="px-3 py-1 rounded-xl text-xs font-semibold bg-amber-50 text-amber-900 border border-amber-300 hover:bg-amber-100 transition"
-            >
-              Show closed pins
-            </button>
-          </div>
-        ) : (
-          sortedVisiblePins.map(({ pin, dist }) => {
-            const active = selectedPin?.key === pin.key;
-            const closedStatus = pinClosedStatusByKey.get(pin.key);
-            const isClosed = Boolean(closedStatus?.isClosed);
-            const isClosedNow = Boolean(closedStatus?.kind === 'closed_now');
-            const isClosedAllDay = isClosed && !isClosedNow;
+        {sortedVisiblePins.map(({ pin, dist }) => {
+          const active = selectedPin?.key === pin.key;
+          const closedStatus = pinClosedStatusByKey.get(pin.key);
+          const isClosed = Boolean(closedStatus?.isClosed);
+          const isClosedNow = Boolean(closedStatus?.kind === 'closed_now');
+          const isClosedAllDay = isClosed && !isClosedNow;
 
-            return (
-              <button
-                key={pin.key}
-                type="button"
-                onClick={() => {
-                  setSelectedKey(pin.key);
-                  mapRef.current?.flyTo({ center: [pin.lng, pin.lat], zoom: 14, duration: 450 });
-                }}
-                className={`w-full text-left px-3.5 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 transition ${
-                  active
-                    ? isClosedAllDay
-                      ? 'bg-white border-red-500 ring-1 ring-red-500'
+          return (
+            <button
+              key={pin.key}
+              type="button"
+              onClick={() => {
+                setSelectedKey(pin.key);
+                mapRef.current?.flyTo({ center: [pin.lng, pin.lat], zoom: 14, duration: 450 });
+              }}
+              className={`w-full text-left px-3.5 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 transition ${
+                active
+                  ? isClosedAllDay
+                    ? 'bg-white border-red-500 ring-1 ring-red-500'
+                    : isClosedNow
+                      ? 'bg-white border-amber-500 ring-1 ring-amber-500'
+                      : 'bg-white border-teal-600 ring-1 ring-teal-600'
+                  : isClosedAllDay
+                    ? 'bg-red-50/35 border-red-200/80'
+                    : isClosedNow
+                      ? 'bg-amber-50/35 border-amber-200/80'
+                      : 'bg-white border-slate-200'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className={`w-6 h-6 rounded-full inline-flex items-center justify-center text-white shrink-0 text-[10px] font-bold ${
+                    isClosedAllDay
+                      ? 'opacity-60 ring-2 ring-red-200'
                       : isClosedNow
-                        ? 'bg-white border-amber-500 ring-1 ring-amber-500'
-                        : 'bg-white border-teal-600 ring-1 ring-teal-600'
-                    : isClosedAllDay
-                      ? 'bg-red-50/35 border-red-200/80'
-                      : isClosedNow
-                        ? 'bg-amber-50/35 border-amber-200/80'
-                        : 'bg-white border-slate-200'
-                }`}
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
+                        ? 'opacity-80 ring-2 ring-amber-200'
+                        : ''
+                  }`}
+                  title={
+                    isClosed && closedStatus?.label
+                      ? `${PIN_LABELS[pin.kind]} · ${closedStatus.label}`
+                      : PIN_LABELS[pin.kind]
+                  }
+                  style={{
+                    backgroundColor: PIN_COLORS[pin.kind]
+                  }}
+                >
+                  <PinKindIcon kind={pin.kind} className="w-3.5 h-3.5" />
+                </span>
+                <span
+                  className={`truncate font-medium ${
+                    isClosedAllDay ? 'text-slate-600' : 'text-slate-900'
+                  }`}
+                >
+                  {pin.name}
+                </span>
+              </span>
+              <span className="flex items-center gap-1.5 shrink-0">
+                {isClosed && closedStatus?.shortLabel && (
                   <span
-                    className={`w-6 h-6 rounded-full inline-flex items-center justify-center text-white shrink-0 text-[10px] font-bold ${
-                      isClosedAllDay
-                        ? 'opacity-60 ring-2 ring-red-200'
-                        : isClosedNow
-                          ? 'opacity-80 ring-2 ring-amber-200'
-                          : ''
-                    }`}
-                    title={
-                      isClosed && closedStatus?.label
-                        ? `${PIN_LABELS[pin.kind]} · ${closedStatus.label}`
-                        : PIN_LABELS[pin.kind]
-                    }
-                    style={{
-                      backgroundColor: PIN_COLORS[pin.kind]
-                    }}
-                  >
-                    <PinKindIcon kind={pin.kind} className="w-3.5 h-3.5" />
-                  </span>
-                  <span
-                    className={`truncate font-medium ${
-                      isClosedAllDay ? 'text-slate-600' : 'text-slate-900'
+                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full border text-[10px] font-semibold ${
+                      isClosedNow
+                        ? 'bg-amber-100 text-amber-900 border-amber-300'
+                        : 'bg-red-100 text-red-700 border-red-200'
                     }`}
                   >
-                    {pin.name}
+                    {closedStatus.shortLabel}
                   </span>
+                )}
+                <span className="text-[11px] text-slate-500 font-medium">
+                  {dist !== null ? formatShortDistance(dist) : 'Start'}
                 </span>
-                <span className="flex items-center gap-1.5 shrink-0">
-                  {isClosed && closedStatus?.shortLabel && (
-                    <span
-                      className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full border text-[10px] font-semibold ${
-                        isClosedNow
-                          ? 'bg-amber-100 text-amber-900 border-amber-300'
-                          : 'bg-red-100 text-red-700 border-red-200'
-                      }`}
-                    >
-                      {closedStatus.shortLabel}
-                    </span>
-                  )}
-                  <span className="text-[11px] text-slate-500 font-medium">
-                    {dist !== null ? formatShortDistance(dist) : 'Start'}
-                  </span>
-                </span>
-              </button>
-            );
-          })
-        )}
+              </span>
+            </button>
+          );
+        })}
       </div>
       {/* Default Starting Location / Custom Area Modal */}
       {startAreaModalOpen && (
