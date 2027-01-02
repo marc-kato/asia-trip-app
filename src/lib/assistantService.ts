@@ -154,7 +154,7 @@ function truncateText(val: string | null | undefined, maxLen: number): string | 
 
 /**
  * Serializes TripData into a compact, token-efficient snapshot for Gemini
- * while keeping exact IDs, dates, times, statuses, RSVPs, check-ins, and checklists.
+ * while keeping exact IDs, dates, times, statuses, RSVPs, and checklists.
  */
 export function buildCompactTripContext(
   tripData: TripData,

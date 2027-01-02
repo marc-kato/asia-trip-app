@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Building2, MapPin, X } from 'lucide-react';
 import type { City } from '../data/types';
 import type { SavedMapOrigin } from '../lib/mapOriginPrefs';
+import { formatShortPinName } from '../lib/mapPins';
 import { ModalShell } from './ModalShell';
 import { PlaceSearchBox } from './PlaceSearchBox';
 
@@ -35,9 +36,10 @@ export function SetStartAreaModal({
   const [lng, setLng] = useState<number | null>(null);
 
   const isAuto = currentSavedOrigin.type === 'auto';
-  const activeCustomName = currentSavedOrigin.type === 'custom' ? currentSavedOrigin.name : null;
+  const activeCustomName =
+    currentSavedOrigin.type === 'custom' ? formatShortPinName(currentSavedOrigin.name) : null;
 
-  function handleSubmitManualCoords(e: FormEvent) {
+  function handleSubmitResolvedCoords(e: FormEvent) {
     e.preventDefault();
     if (lat === null || lng === null) return;
     const label = areaName.trim() || `Pinned Area (${city.name})`;
@@ -66,7 +68,7 @@ export function SetStartAreaModal({
         </button>
       </div>
 
-      <form onSubmit={handleSubmitManualCoords} className="p-5 overflow-y-auto space-y-4">
+      <form onSubmit={handleSubmitResolvedCoords} className="p-5 overflow-y-auto space-y-4">
         {/* Quick Pick: City Hotels or City Center fallback (1 tap, no duplicates) */}
         <div className="space-y-2">
           <span className="block text-xs font-semibold text-slate-700">Quick Pick</span>
@@ -154,7 +156,7 @@ export function SetStartAreaModal({
           </p>
         </div>
 
-        {/* Only shown when coordinates were pasted/entered manually instead of tapping a search result */}
+        {/* Only shown when coordinates were parsed from a pasted Google Maps link without auto-enrichment */}
         {lat !== null && lng !== null && (
           <div className="flex gap-2 pt-1">
             <button

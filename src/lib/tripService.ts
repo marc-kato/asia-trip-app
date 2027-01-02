@@ -45,7 +45,7 @@ export {
   toggleDocCheck,
   updateTravelerRole,
   type SaveTicketInput
-} from './trip/docsAndCheckIns';
+} from './trip/docsAndTravelers';
 
 export {
   addCity,

@@ -277,7 +277,7 @@ export function AccountModal({
                 ? 'Can manage traveler roles, passwords, and all trip plans.'
                 : traveler.role === 'editor'
                   ? 'Can add & edit plans, stays, flights, transit, and checklists.'
-                  : 'Can view everything, RSVP, check in on the map, and update your own checklists.'}
+                  : 'Can view everything, RSVP, and update your own checklists.'}
             </p>
           </div>
         </div>

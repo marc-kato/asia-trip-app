@@ -523,7 +523,7 @@ export function CityMapView({
       if (watchIdRef.current !== null) {
         navigator.geolocation.clearWatch(watchIdRef.current);
       }
-      setGpsStatus('Live navigation active · tracking GPS…');
+      setGpsStatus('Live navigation active · tracking your location…');
       watchIdRef.current = navigator.geolocation.watchPosition(
         (pos) => {
           if (!mountedRef.current) return;
@@ -531,7 +531,7 @@ export function CityMapView({
           const coords = { lat: latitude, lng: longitude };
           gpsCoordsRef.current = coords;
           setGpsCoords(coords);
-          setGpsStatus('Live GPS tracking active');
+          setGpsStatus('Live location tracking active');
           placeOrMoveGpsDot(latitude, longitude);
           if (!useGpsOriginRef.current) {
             useGpsOriginRef.current = true;
@@ -575,7 +575,8 @@ export function CityMapView({
     if (distToDest <= 30) {
       if (!arrived) {
         setArrived(true);
-        speakInstruction(`You have arrived at ${selectedPin.name}`);
+        const destLabel = shortPinLabelByKey.get(selectedPin.key) ?? selectedPin.name;
+        speakInstruction(`You have arrived at ${destLabel}`);
       }
       return;
     }
@@ -1132,10 +1133,11 @@ export function CityMapView({
     customOriginMarkerRef.current = null;
     if (!map || activeOrigin.key !== 'custom') return;
 
+    const shortStartName = formatShortPinName(activeOrigin.name);
     const el = document.createElement('button');
     el.type = 'button';
-    el.title = `Start Area: ${activeOrigin.name}`;
-    el.setAttribute('aria-label', `Start Area: ${activeOrigin.name}`);
+    el.title = `Starting Location: ${shortStartName}`;
+    el.setAttribute('aria-label', `Starting Location: ${shortStartName}`);
     el.textContent = '★';
     el.style.width = '28px';
     el.style.height = '28px';
@@ -1251,7 +1253,7 @@ export function CityMapView({
                     setRerouteTick((n) => n + 1);
                   }}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 font-semibold"
-                  title="Recalculate route from current GPS position"
+                  title="Recalculate route from my current location"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   Reroute
@@ -1281,7 +1283,7 @@ export function CityMapView({
         </div>
       )}
 
-      {/* Filter & GPS bar (hidden while actively navigating for cleaner screen) */}
+      {/* Filter & Location bar (hidden while actively navigating for cleaner screen) */}
       {!navigating && (
         <div className="space-y-2 min-w-0">
           {/* Row 1: Full-width Pin Category Filters (also serves as color + icon pin legend) */}
@@ -1327,54 +1329,52 @@ export function CityMapView({
 
           {/* Row 2: Dedicated Map Actions (Offline Cache + My Location) */}
           <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-0">
-            <div className="flex items-center gap-1.5">
-              {(() => {
-                const totalCities = cities.length;
-                const cachedCount = cities.filter((c) => cachedCityIds.includes(c.id)).length;
-                const isCityCached = cachedCityIds.includes(city.id);
-                return (
-                  <button
-                    type="button"
-                    onClick={() => setOfflineCacheOpen((v) => !v)}
-                    aria-expanded={offlineCacheOpen}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs font-medium whitespace-nowrap transition ${
-                      cachingMap || offlineCacheOpen
-                        ? 'border-teal-200 bg-teal-50 text-teal-800'
-                        : isCityCached
-                          ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-teal-600'
-                    }`}
-                    title={
-                      totalCities > 1
-                        ? `Offline map downloads (${cachedCount}/${totalCities} cities cached)`
-                        : `Download ${city.name} map tiles for offline use`
-                    }
-                  >
-                    {cachingMap ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700" />
-                    ) : isCityCached ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-600" />
-                    ) : (
-                      <Download className="w-3.5 h-3.5 text-teal-700" />
-                    )}
-                    <span>{isCityCached ? 'Cached' : 'Offline'}</span>
-                  </button>
-                );
-              })()}
-              <button
-                type="button"
-                onClick={handleLocateMe}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs font-medium whitespace-nowrap transition ${
-                  gpsCoords
-                    ? 'border-blue-300 bg-blue-50 text-blue-700'
-                    : 'border-slate-200 bg-white text-slate-700 hover:border-teal-600'
-                }`}
-                title="Show my location on the map and measure distances from me"
-              >
-                <LocateFixed className="w-3.5 h-3.5 text-blue-600" />
-                My Location
-              </button>
-            </div>
+            {(() => {
+              const totalCities = cities.length;
+              const cachedCount = cities.filter((c) => cachedCityIds.includes(c.id)).length;
+              const isCityCached = cachedCityIds.includes(city.id);
+              return (
+                <button
+                  type="button"
+                  onClick={() => setOfflineCacheOpen((v) => !v)}
+                  aria-expanded={offlineCacheOpen}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs font-medium whitespace-nowrap transition ${
+                    cachingMap || offlineCacheOpen
+                      ? 'border-teal-200 bg-teal-50 text-teal-800'
+                      : isCityCached
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-teal-600'
+                  }`}
+                  title={
+                    totalCities > 1
+                      ? `Offline map downloads (${cachedCount}/${totalCities} cities cached)`
+                      : `Download ${city.name} map tiles for offline use`
+                  }
+                >
+                  {cachingMap ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700" />
+                  ) : isCityCached ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5 text-teal-700" />
+                  )}
+                  <span>{isCityCached ? 'Cached' : 'Offline'}</span>
+                </button>
+              );
+            })()}
+            <button
+              type="button"
+              onClick={handleLocateMe}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs font-medium whitespace-nowrap transition ${
+                gpsCoords
+                  ? 'border-blue-300 bg-blue-50 text-blue-700'
+                  : 'border-slate-200 bg-white text-slate-700 hover:border-teal-600'
+              }`}
+              title="Show my location on the map and measure distances from me"
+            >
+              <LocateFixed className="w-3.5 h-3.5 text-blue-600" />
+              My Location
+            </button>
           </div>
 
           {(offlineCacheOpen || cachingMap || cacheLabel) && (() => {
@@ -1685,7 +1685,7 @@ export function CityMapView({
                   type="button"
                   onClick={() => applySavedOrigin({ type: 'pin', pinKey: selectedPin.key }, false)}
                   className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:underline"
-                  title={`Use ${selectedPin.name} as your default starting point in ${city.name}`}
+                  title={`Use ${shortPinLabelByKey.get(selectedPin.key) ?? selectedPin.name} as your default starting point in ${city.name}`}
                 >
                   <Crosshair className="w-3 h-3" />
                   Set as Start
@@ -1808,7 +1808,7 @@ export function CityMapView({
 
                     {route.isEstimate && (
                       <div className="text-[11px] px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">
-                        Offline mode: showing cached/estimated distance. Live GPS dot still tracks you!
+                        Offline mode: showing cached/estimated distance. Your blue location dot still tracks you!
                       </div>
                     )}
 
