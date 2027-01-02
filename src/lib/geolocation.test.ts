@@ -81,23 +81,32 @@ describe('geolocation helper', () => {
     expect(getCurrentPosition.mock.calls[1][2]).toMatchObject({ enableHighAccuracy: false });
   });
 
-  it('does not retry when permission is denied and returns an actionable message', async () => {
+  it('does not retry when permission is denied and tailors copy for iOS Home Screen vs Safari', async () => {
     const getCurrentPosition = vi.fn<GeolocationLike['getCurrentPosition']>((_success, error) => {
       error?.(makeGeoError(1, 'User denied Geolocation'));
     });
 
-    const iosResult = await requestCurrentPosition({
+    const pwaResult = await requestCurrentPosition({
       geolocation: { getCurrentPosition },
       isSecureContext: true,
-      isIos: true
+      isIos: true,
+      isStandalone: true
     });
 
-    expect(iosResult.ok).toBe(false);
-    if (!iosResult.ok) {
-      expect(iosResult.kind).toBe('permission_denied');
-      expect(iosResult.message).toContain('Safari Websites');
+    expect(pwaResult.ok).toBe(false);
+    if (!pwaResult.ok) {
+      expect(pwaResult.kind).toBe('permission_denied');
+      expect(pwaResult.message).toContain('Close and reopen the app');
+      expect(pwaResult.message).toContain('Safari Websites');
     }
     expect(getCurrentPosition).toHaveBeenCalledTimes(1);
+
+    const safariMsg = formatGeolocationError('permission_denied', {
+      isIos: true,
+      isStandalone: false
+    });
+    expect(safariMsg).toContain('Website Settings');
+    expect(safariMsg).toContain('Safari Websites');
   });
 
   it('reports insecure context before calling geolocation', async () => {

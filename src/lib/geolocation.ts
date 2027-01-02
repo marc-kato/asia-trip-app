@@ -32,6 +32,7 @@ export interface RequestPositionOptions {
   geolocation?: GeolocationLike | null;
   isSecureContext?: boolean;
   isIos?: boolean;
+  isStandalone?: boolean;
   highAccuracyTimeoutMs?: number;
   fallbackTimeoutMs?: number;
   highAccuracyMaxAgeMs?: number;
@@ -44,6 +45,17 @@ export function isIosDevice(): boolean {
   if (/iPad|iPhone|iPod/i.test(ua)) return true;
   // iPadOS Safari reports MacIntel with touch points
   return navigator.platform === 'MacIntel' && (navigator.maxTouchPoints ?? 0) > 1;
+}
+
+export function isStandalonePwa(): boolean {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    if (window.matchMedia('(display-mode: standalone)').matches) return true;
+  }
+  if (typeof navigator !== 'undefined') {
+    const nav = navigator as Navigator & { standalone?: boolean };
+    if (nav.standalone === true) return true;
+  }
+  return false;
 }
 
 export function classifyGeolocationError(
@@ -63,9 +75,10 @@ export function classifyGeolocationError(
 
 export function formatGeolocationError(
   kind: GeolocationFailureKind,
-  opts?: { isIos?: boolean; fallbackHint?: string }
+  opts?: { isIos?: boolean; isStandalone?: boolean; fallbackHint?: string }
 ): string {
   const ios = opts?.isIos ?? isIosDevice();
+  const standalone = opts?.isStandalone ?? isStandalonePwa();
   const suffix = opts?.fallbackHint ? ` ${opts.fallbackHint}` : '';
 
   switch (kind) {
@@ -74,8 +87,11 @@ export function formatGeolocationError(
     case 'insecure_context':
       return `Location requires a secure HTTPS connection.${suffix}`;
     case 'permission_denied':
+      if (ios && standalone) {
+        return `Location permission was denied. Close and reopen the app to be asked again—or check Settings → Privacy & Security → Location Services → Safari Websites (While Using).${suffix}`;
+      }
       return ios
-        ? `Location permission is blocked. On iPhone/iPad, enable Settings → Privacy & Security → Location Services → Safari Websites (While Using) and allow Location in Safari's site settings.${suffix}`
+        ? `Location permission is blocked. Tap the address bar settings → Website Settings → Location (Allow), or check Settings → Privacy & Security → Location Services → Safari Websites (While Using).${suffix}`
         : `Location permission is blocked. Allow Location in your browser's site settings and make sure device Location Services are on.${suffix}`;
     case 'position_unavailable':
       return `Couldn't get a location fix right now. Make sure device Location Services and Wi-Fi are turned on.${suffix}`;
@@ -127,12 +143,13 @@ export async function requestCurrentPosition(
         : null;
 
   const ios = options.isIos ?? isIosDevice();
+  const standalone = options.isStandalone ?? isStandalonePwa();
 
   if (!geo) {
     return {
       ok: false,
       kind: 'unsupported',
-      message: formatGeolocationError('unsupported', { isIos: ios })
+      message: formatGeolocationError('unsupported', { isIos: ios, isStandalone: standalone })
     };
   }
 
@@ -147,7 +164,7 @@ export async function requestCurrentPosition(
     return {
       ok: false,
       kind: 'insecure_context',
-      message: formatGeolocationError('insecure_context', { isIos: ios })
+      message: formatGeolocationError('insecure_context', { isIos: ios, isStandalone: standalone })
     };
   }
 
@@ -172,7 +189,7 @@ export async function requestCurrentPosition(
     return {
       ok: false,
       kind: 'permission_denied',
-      message: formatGeolocationError('permission_denied', { isIos: ios })
+      message: formatGeolocationError('permission_denied', { isIos: ios, isStandalone: standalone })
     };
   }
 
@@ -198,6 +215,6 @@ export async function requestCurrentPosition(
   return {
     ok: false,
     kind: finalKind,
-    message: formatGeolocationError(finalKind, { isIos: ios })
+    message: formatGeolocationError(finalKind, { isIos: ios, isStandalone: standalone })
   };
 }
