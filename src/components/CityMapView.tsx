@@ -1493,91 +1493,103 @@ export function CityMapView({
       </div>
 
       {/* Starting Point Selector for Distances, Directions & Map Default (under the map) */}
-      {!navigating && (
-        <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
-          <span className="text-slate-500 font-medium shrink-0">From:</span>
-          <select
-            aria-label="Default starting point for map, distances, and directions"
-            value={
-              useGpsOrigin && gpsCoords
-                ? 'gps'
-                : savedOrigin.type === 'auto'
-                  ? 'auto'
-                  : savedOrigin.type === 'custom'
-                    ? 'custom'
-                    : pins.some((p) => p.key === savedOrigin.pinKey)
-                      ? savedOrigin.pinKey
-                      : 'auto'
-            }
-            onChange={(e) => {
-              const val = e.target.value;
-              if (val === 'gps') {
-                setUseGpsOrigin(true);
-                if (gpsCoords && mapRef.current) {
-                  mapRef.current.flyTo({ center: [gpsCoords.lng, gpsCoords.lat], zoom: 14, duration: 500 });
+      {!navigating && (() => {
+        const defaultHotelPin = hotelPins.find((p) => p.key === autoBaseOrigin.key) ?? null;
+        const otherHotelPins = hotelPins.filter((p) => p.key !== autoBaseOrigin.key);
+        const isOnDefaultOrigin =
+          !useGpsOrigin &&
+          (savedOrigin.type === 'auto' ||
+            (savedOrigin.type === 'pin' && savedOrigin.pinKey === autoBaseOrigin.key));
+        const selectValue =
+          useGpsOrigin && gpsCoords
+            ? 'gps'
+            : savedOrigin.type === 'custom'
+              ? 'custom'
+              : savedOrigin.type === 'pin' &&
+                  savedOrigin.pinKey !== autoBaseOrigin.key &&
+                  pins.some((p) => p.key === savedOrigin.pinKey)
+                ? savedOrigin.pinKey
+                : 'auto';
+
+        return (
+          <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
+            <span className="text-slate-500 font-medium shrink-0">From:</span>
+            <select
+              aria-label="Default starting point for map, distances, and directions"
+              value={selectValue}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === 'gps') {
+                  setUseGpsOrigin(true);
+                  if (gpsCoords && mapRef.current) {
+                    mapRef.current.flyTo({ center: [gpsCoords.lng, gpsCoords.lat], zoom: 14, duration: 500 });
+                  }
+                } else if (val === 'auto') {
+                  applySavedOrigin({ type: 'auto' });
+                } else if (val === 'custom') {
+                  setUseGpsOrigin(false);
+                  if (savedOrigin.type === 'custom' && mapRef.current) {
+                    mapRef.current.flyTo({ center: [savedOrigin.lng, savedOrigin.lat], zoom: 13.8, duration: 500 });
+                  }
+                } else {
+                  applySavedOrigin({ type: 'pin', pinKey: val });
                 }
-              } else if (val === 'auto') {
-                applySavedOrigin({ type: 'auto' });
-              } else if (val === 'custom') {
-                setUseGpsOrigin(false);
-                if (savedOrigin.type === 'custom' && mapRef.current) {
-                  mapRef.current.flyTo({ center: [savedOrigin.lng, savedOrigin.lat], zoom: 13.8, duration: 500 });
-                }
-              } else {
-                applySavedOrigin({ type: 'pin', pinKey: val });
-              }
-            }}
-            className="flex-1 min-w-0 bg-transparent font-semibold text-slate-800 text-xs focus:outline-none truncate"
-          >
-            {gpsCoords && <option value="gps">My Location</option>}
-            <option value="auto">Auto ({autoBaseOrigin.name})</option>
-            {savedOrigin.type === 'custom' && (
-              <option value="custom">Area: {savedOrigin.name}</option>
-            )}
-            {hotelPins.length > 0 && (
-              <optgroup label="Hotels & Stays">
-                {hotelPins.map((p) => (
-                  <option key={p.key} value={p.key}>
-                    {p.name}
-                    {p.isUserHotel ? ' (My Stay)' : ''}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-            {planPins.length > 0 && (
-              <optgroup label="Saved Places">
-                {planPins.map((p) => (
-                  <option key={p.key} value={p.key}>
-                    {p.name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-          </select>
-          <div className="flex items-center gap-1 shrink-0">
-            {(savedOrigin.type !== 'auto' || useGpsOrigin) && (
+              }}
+              className="flex-1 min-w-0 bg-transparent font-semibold text-slate-800 text-xs focus:outline-none truncate"
+            >
+              {gpsCoords && <option value="gps">My Location</option>}
+              <option value="auto">
+                {autoBaseOrigin.name}
+                {defaultHotelPin?.isUserHotel ? ' (My Stay)' : ''}
+              </option>
+              {savedOrigin.type === 'custom' && (
+                <option value="custom">{savedOrigin.name}</option>
+              )}
+              {otherHotelPins.length > 0 && (
+                <optgroup label="Other Hotels & Stays">
+                  {otherHotelPins.map((p) => (
+                    <option key={p.key} value={p.key}>
+                      {p.name}
+                      {p.isUserHotel ? ' (My Stay)' : ''}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {planPins.length > 0 && (
+                <optgroup label="Saved Places">
+                  {planPins.map((p) => (
+                    <option key={p.key} value={p.key}>
+                      {p.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+            <div className="flex items-center gap-1 shrink-0">
+              {!isOnDefaultOrigin && (
+                <button
+                  type="button"
+                  onClick={() => applySavedOrigin({ type: 'auto' })}
+                  title={`Reset starting location to ${autoBaseOrigin.name}`}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:border-teal-600 text-[11px] font-semibold text-slate-600 hover:text-teal-700 transition"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Reset
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => applySavedOrigin({ type: 'auto' })}
-                title={`Reset starting location to ${autoBaseOrigin.name}`}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:border-teal-600 text-[11px] font-semibold text-slate-600 hover:text-teal-700 transition"
+                onClick={() => setStartAreaModalOpen(true)}
+                title="Pick a hotel or search a neighborhood/station as your starting location"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 border border-teal-200 text-[11px] font-semibold text-teal-700 transition"
               >
-                <RotateCcw className="w-3 h-3" />
-                Reset
+                <Search className="w-3 h-3" />
+                Search
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setStartAreaModalOpen(true)}
-              title="Pick a hotel or search a neighborhood/station as your starting location"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 border border-teal-200 text-[11px] font-semibold text-teal-700 transition"
-            >
-              <Search className="w-3 h-3" />
-              Search
-            </button>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Selected Pin Card + In-App Directions & Start Navigation */}
       {selectedPin && (
@@ -1954,6 +1966,7 @@ export function CityMapView({
       {startAreaModalOpen && (
         <SetStartAreaModal
           city={city}
+          autoOriginKey={autoBaseOrigin.key}
           autoLabel={autoBaseOrigin.name}
           currentSavedOrigin={savedOrigin}
           hotelPins={hotelPins.map((p) => ({
