@@ -68,6 +68,8 @@ import {
 import { loadSavedMapOrigin, saveMapOrigin, type SavedMapOrigin } from '../lib/mapOriginPrefs';
 import {
   buildCityMapPins,
+  buildShortPinLabelMap,
+  formatShortPinName,
   PIN_COLORS,
   PIN_LABELS,
   resolveActiveOrigin,
@@ -364,9 +366,14 @@ export function CityMapView({
 
   const hotelPins = useMemo(() => pins.filter((p) => p.kind === 'hotel'), [pins]);
   const planPins = useMemo(() => pins.filter((p) => p.kind !== 'hotel'), [pins]);
+  const shortPinLabelByKey = useMemo(() => buildShortPinLabelMap(pins), [pins]);
 
   // Automatic base origin: user's assigned hotel in this city > first hotel > city center
   const autoBaseOrigin = useMemo(() => resolveAutoBaseOrigin(pins, city), [pins, city]);
+  const autoBaseOriginLabel = useMemo(
+    () => shortPinLabelByKey.get(autoBaseOrigin.key) ?? formatShortPinName(autoBaseOrigin.name),
+    [shortPinLabelByKey, autoBaseOrigin.key, autoBaseOrigin.name]
+  );
 
   const activeOrigin = useMemo(
     () =>
@@ -378,6 +385,10 @@ export function CityMapView({
         autoBaseOrigin
       }),
     [useGpsOrigin, gpsCoords, savedOrigin, pins, autoBaseOrigin]
+  );
+  const activeOriginLabel = useMemo(
+    () => shortPinLabelByKey.get(activeOrigin.key) ?? formatShortPinName(activeOrigin.name),
+    [shortPinLabelByKey, activeOrigin.key, activeOrigin.name]
   );
 
   function applySavedOrigin(next: SavedMapOrigin, flyToNew = true) {
@@ -1539,17 +1550,17 @@ export function CityMapView({
             >
               {gpsCoords && <option value="gps">My Location</option>}
               <option value="auto">
-                {autoBaseOrigin.name}
+                {autoBaseOriginLabel}
                 {defaultHotelPin?.isUserHotel ? ' (My Stay)' : ''}
               </option>
               {savedOrigin.type === 'custom' && (
-                <option value="custom">{savedOrigin.name}</option>
+                <option value="custom">{formatShortPinName(savedOrigin.name)}</option>
               )}
               {otherHotelPins.length > 0 && (
                 <optgroup label="Other Hotels & Stays">
                   {otherHotelPins.map((p) => (
                     <option key={p.key} value={p.key}>
-                      {p.name}
+                      {shortPinLabelByKey.get(p.key) ?? p.name}
                       {p.isUserHotel ? ' (My Stay)' : ''}
                     </option>
                   ))}
@@ -1559,7 +1570,7 @@ export function CityMapView({
                 <optgroup label="Saved Places">
                   {planPins.map((p) => (
                     <option key={p.key} value={p.key}>
-                      {p.name}
+                      {shortPinLabelByKey.get(p.key) ?? p.name}
                     </option>
                   ))}
                 </optgroup>
@@ -1570,7 +1581,7 @@ export function CityMapView({
                 <button
                   type="button"
                   onClick={() => applySavedOrigin({ type: 'auto' })}
-                  title={`Reset starting location to ${autoBaseOrigin.name}`}
+                  title={`Reset starting location to ${autoBaseOriginLabel}`}
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:border-teal-600 text-[11px] font-semibold text-slate-600 hover:text-teal-700 transition"
                 >
                   <RotateCcw className="w-3 h-3" />
@@ -1743,7 +1754,7 @@ export function CityMapView({
               <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] text-slate-600 truncate">
-                    From <strong className="text-slate-900">{activeOrigin.name}</strong>
+                    From <strong className="text-slate-900">{activeOriginLabel}</strong>
                   </span>
                   <div className="inline-flex rounded-lg bg-slate-200/80 p-0.5 text-[11px] font-semibold shrink-0">
                     <button
@@ -1882,7 +1893,7 @@ export function CityMapView({
             {city.name} Saved Pins
           </h3>
           <span className="text-[11px] text-slate-400 truncate max-w-[180px]">
-            From {activeOrigin.name}
+            From {activeOriginLabel}
           </span>
         </div>
         {sortedVisiblePins.map(({ pin, dist }) => {
@@ -1891,6 +1902,7 @@ export function CityMapView({
           const isClosed = Boolean(closedStatus?.isClosed);
           const isClosedNow = Boolean(closedStatus?.kind === 'closed_now');
           const isClosedAllDay = isClosed && !isClosedNow;
+          const displayLabel = shortPinLabelByKey.get(pin.key) ?? pin.name;
 
           return (
             <button
@@ -1939,7 +1951,7 @@ export function CityMapView({
                     isClosedAllDay ? 'text-slate-600' : 'text-slate-900'
                   }`}
                 >
-                  {pin.name}
+                  {displayLabel}
                 </span>
               </span>
               <span className="flex items-center gap-1.5 shrink-0">
@@ -1967,11 +1979,11 @@ export function CityMapView({
         <SetStartAreaModal
           city={city}
           autoOriginKey={autoBaseOrigin.key}
-          autoLabel={autoBaseOrigin.name}
+          autoLabel={autoBaseOriginLabel}
           currentSavedOrigin={savedOrigin}
           hotelPins={hotelPins.map((p) => ({
             key: p.key,
-            name: p.name,
+            name: shortPinLabelByKey.get(p.key) ?? p.name,
             isUserHotel: p.isUserHotel
           }))}
           onClose={() => setStartAreaModalOpen(false)}

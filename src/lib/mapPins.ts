@@ -250,3 +250,111 @@ export function sortPinsByDistance(
       return a.dist - b.dist;
     });
 }
+
+const ADDRESS_CUE_RE =
+  /\d|\b(st|street|rd|road|ave|avenue|blvd|lane|ln|alley|soi|rua|estrada|av\.?|travessa|largo|cal[çc]ada|floor|fl|g\/f|ug\/f|lg\/f|b\d|shop|unit|suite|no\.?|tower|plaza|mall|building|bldg|centre|center|district|quarter|ward|khwaeng|khet|ban|hong kong|kowloon|new territories|central|sheung wan|wan chai|causeway bay|tsim sha tsui|mong kok|sai ying pun|macau|macao|cotai|taipa|coloane|vientiane|luang prabang|laos|lao pdr|bangkok|silom|sukhumvit|sathorn|thailand)\b/i;
+
+const LEADING_UNIT_OR_NUMBER_RE =
+  /^(?:\d+[a-z]?(?:[-–]\d+[a-z]?)?|(?:no\.?|unit|shop|suite|rm|room|flat|lot|blk|block)\s*[a-z0-9-]+|(?:g|ug|lg|b\d*|\d+(?:st|nd|rd|th)?)\s*\/\s*f|\d+(?:st|nd|rd|th)?\s*(?:fl|floor))$/i;
+
+const GENERIC_REGION_SEGMENT_RE =
+  /^(?:hong kong|macau|macao|china|thailand|laos|lao pdr|bangkok|vientiane|luang prabang|sar|\d{4,6})$/i;
+
+/**
+ * Trims trailing street addresses from Google Places / OSM full labels
+ * (e.g., "Bakehouse, 5 Staunton St, Central, Hong Kong" -> "Bakehouse")
+ * while preserving normal titles and unit/street-number prefixes.
+ */
+export function formatShortPinName(rawName: string): string {
+  const trimmed = rawName.trim();
+  if (!trimmed.includes(',')) return trimmed;
+
+  const parts = trimmed
+    .split(',')
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0);
+  if (parts.length < 2) return trimmed;
+
+  const rest = parts.slice(1).join(', ');
+  const looksLikeAddress = parts.length >= 3 || ADDRESS_CUE_RE.test(rest);
+  if (!looksLikeAddress) return trimmed;
+
+  if (LEADING_UNIT_OR_NUMBER_RE.test(parts[0]) && parts.length >= 2) {
+    return `${parts[0]}, ${parts[1]}`;
+  }
+  return parts[0];
+}
+
+function extractNeighborhoodQualifier(rawName: string, baseShort: string): string | null {
+  const parts = rawName
+    .split(',')
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0);
+  if (parts.length < 2) return null;
+
+  const startIdx = baseShort.includes(',') ? 2 : 1;
+  const remaining = parts.slice(startIdx);
+  if (remaining.length === 0) return null;
+
+  const specific = remaining.filter(
+    (seg) => !GENERIC_REGION_SEGMENT_RE.test(seg) && seg.toLowerCase() !== baseShort.toLowerCase()
+  );
+  if (specific.length > 0) {
+    // Google/OSM addresses put neighborhood/district right before city/country
+    return specific[specific.length - 1];
+  }
+  return remaining[0];
+}
+
+/**
+ * Builds clean, concise display labels for a set of map pins, automatically
+ * disambiguating duplicate venue names (e.g., "Bakehouse · Central" vs "Bakehouse · Wan Chai").
+ */
+export function buildShortPinLabelMap(
+  pins: ReadonlyArray<{ key: string; name: string }>
+): Map<string, string> {
+  const baseByKey = new Map<string, string>();
+  const baseCounts = new Map<string, number>();
+
+  for (const p of pins) {
+    const base = formatShortPinName(p.name);
+    baseByKey.set(p.key, base);
+    const norm = base.toLowerCase();
+    baseCounts.set(norm, (baseCounts.get(norm) ?? 0) + 1);
+  }
+
+  const candidateByKey = new Map<string, string>();
+  const candidateCounts = new Map<string, number>();
+
+  for (const p of pins) {
+    const base = baseByKey.get(p.key) ?? p.name;
+    let label = base;
+    if ((baseCounts.get(base.toLowerCase()) ?? 0) > 1) {
+      const qualifier = extractNeighborhoodQualifier(p.name, base);
+      if (qualifier) {
+        label = `${base} · ${qualifier}`;
+      }
+    }
+    candidateByKey.set(p.key, label);
+    const norm = label.toLowerCase();
+    candidateCounts.set(norm, (candidateCounts.get(norm) ?? 0) + 1);
+  }
+
+  const result = new Map<string, string>();
+  for (const p of pins) {
+    const candidate = candidateByKey.get(p.key) ?? p.name;
+    if ((candidateCounts.get(candidate.toLowerCase()) ?? 0) > 1) {
+      // Still collided (e.g., two pins in the same neighborhood) — keep the next street segment
+      const parts = p.name
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      result.set(p.key, parts.length >= 2 ? `${parts[0]} · ${parts[1]}` : p.name.trim());
+    } else {
+      result.set(p.key, candidate);
+    }
+  }
+
+  return result;
+}
+

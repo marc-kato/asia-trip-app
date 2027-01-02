@@ -3,6 +3,8 @@ import { createFallbackTripData } from '../data/fallbackSeed';
 import type { ItineraryItem } from '../data/types';
 import {
   buildCityMapPins,
+  buildShortPinLabelMap,
+  formatShortPinName,
   formatTimeAgo,
   isCoffeePlaceText,
   resolveActiveOrigin,
@@ -195,5 +197,30 @@ describe('mapPins pure helpers', () => {
     for (let i = 2; i < sorted.length; i++) {
       expect(sorted[i].dist!).toBeGreaterThanOrEqual(sorted[i - 1].dist!);
     }
+  });
+
+  it('trims street addresses from full place labels while preserving normal names and disambiguating branches', () => {
+    expect(formatShortPinName('Bakehouse, 5 Staunton St, Central, Hong Kong')).toBe('Bakehouse');
+    expect(formatShortPinName('The St. Regis Macao, Estrada do Istmo, Cotai, Macao')).toBe(
+      'The St. Regis Macao'
+    );
+    expect(formatShortPinName("Lord Stow's Bakery, 1 Rua do Tassara, Coloane, Macao")).toBe(
+      "Lord Stow's Bakery"
+    );
+    expect(formatShortPinName('G/F, 11-15 Bridges St, Central, Hong Kong')).toBe(
+      'G/F, 11-15 Bridges St'
+    );
+    expect(formatShortPinName('Dinner, Drinks')).toBe('Dinner, Drinks');
+    expect(formatShortPinName("Ruins of St. Paul's")).toBe("Ruins of St. Paul's");
+
+    const labels = buildShortPinLabelMap([
+      { key: 'a', name: 'Bakehouse, 5 Staunton St, Central, Hong Kong' },
+      { key: 'b', name: 'Bakehouse, 14 Tai Wong St East, Wan Chai, Hong Kong' },
+      { key: 'c', name: 'Bar Leone, 11-15 Bridges St, Central, Hong Kong' }
+    ]);
+
+    expect(labels.get('a')).toBe('Bakehouse · Central');
+    expect(labels.get('b')).toBe('Bakehouse · Wan Chai');
+    expect(labels.get('c')).toBe('Bar Leone');
   });
 });
