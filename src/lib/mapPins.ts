@@ -201,7 +201,7 @@ export function resolveActiveOrigin(params: {
   if (useGpsOrigin && gpsCoords) {
     return {
       key: 'gps',
-      name: 'My Live GPS Location',
+      name: 'My Location',
       lat: gpsCoords.lat,
       lng: gpsCoords.lng,
       isFallbackCenter: false

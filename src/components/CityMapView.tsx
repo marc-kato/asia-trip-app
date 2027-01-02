@@ -1170,7 +1170,7 @@ export function CityMapView({
 
   async function handleLocateMe() {
     const reqId = ++gpsRequestIdRef.current;
-    setGpsStatus('Finding GPS…');
+    setGpsStatus('Finding your location…');
     const result = await requestCurrentPosition();
     if (!mountedRef.current || gpsRequestIdRef.current !== reqId) return;
 
@@ -1187,8 +1187,8 @@ export function CityMapView({
     setRerouteTick((n) => n + 1);
     setGpsStatus(
       result.usedFallback
-        ? 'Location locked (Wi-Fi/network) — distances now measured from your location'
-        : 'GPS locked — distances now measured from your location'
+        ? 'Location locked (Wi-Fi/network) — distances now measured from you'
+        : 'Location locked — distances now measured from you'
     );
     placeOrMoveGpsDot(result.lat, result.lng);
     mapRef.current?.flyTo({ center: [result.lng, result.lat], zoom: 14, duration: 600 });
@@ -1398,10 +1398,10 @@ export function CityMapView({
                     ? 'border-blue-300 bg-blue-50 text-blue-700'
                     : 'border-slate-200 bg-white text-slate-700 hover:border-teal-600'
                 }`}
-                title="Locate me using phone GPS (works offline)"
+                title="Show my location on the map and measure distances from me"
               >
                 <LocateFixed className="w-3.5 h-3.5 text-blue-600" />
-                GPS
+                My Location
               </button>
             </div>
           </div>
@@ -1569,7 +1569,7 @@ export function CityMapView({
             }}
             className="flex-1 min-w-0 bg-transparent font-semibold text-slate-800 text-xs focus:outline-none truncate"
           >
-            {gpsCoords && <option value="gps">My Live GPS Location</option>}
+            {gpsCoords && <option value="gps">My Location</option>}
             <option value="auto">Auto ({autoBaseOrigin.name})</option>
             {savedOrigin.type === 'custom' && (
               <option value="custom">Area: {savedOrigin.name}</option>

@@ -142,7 +142,7 @@ export function SetStartAreaModal({
             }}
           />
           <p className="text-[11px] text-slate-400">
-            Tap any search result to set it immediately, or use the map&apos;s GPS button for live location.
+            Tap any search result to set it immediately, or tap My Location on the map for your current spot.
           </p>
         </div>
 
