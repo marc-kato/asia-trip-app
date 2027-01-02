@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Building2, Crosshair, Loader2, LocateFixed, MapPin, RotateCcw, X } from 'lucide-react';
 import type { City } from '../data/types';
+import { formatGeolocationError, requestCurrentPosition } from '../lib/geolocation';
 import type { SavedMapOrigin } from '../lib/mapOriginPrefs';
 import { ModalShell } from './ModalShell';
 import { PlaceSearchBox } from './PlaceSearchBox';
@@ -17,6 +18,7 @@ interface SetStartAreaModalProps {
   currentSavedOrigin: SavedMapOrigin;
   hotelPins: HotelPinOption[];
   mapCenter: { lat: number; lng: number } | null;
+  cachedGpsCoords?: { lat: number; lng: number } | null;
   onClose: () => void;
   onSelectOrigin: (origin: SavedMapOrigin) => void;
 }
@@ -27,6 +29,7 @@ export function SetStartAreaModal({
   currentSavedOrigin,
   hotelPins,
   mapCenter,
+  cachedGpsCoords = null,
   onClose,
   onSelectOrigin
 }: SetStartAreaModalProps) {
@@ -45,27 +48,34 @@ export function SetStartAreaModal({
     };
   }, []);
 
-  function handleUseGps() {
-    if (!('geolocation' in navigator)) {
-      setError('GPS is not supported on this device.');
-      return;
-    }
+  async function handleUseGps() {
     setLocating(true);
     setError(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        if (!mountedRef.current) return;
-        setLat(pos.coords.latitude);
-        setLng(pos.coords.longitude);
-        setAreaName((prev) => (prev.trim() ? prev : `My Current Area (${city.name})`));
-        setLocating(false);
-      },
-      () => {
-        if (!mountedRef.current) return;
-        setError('Location permission denied or unavailable. Search a neighborhood or use the map center below.');
-        setLocating(false);
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
+    const result = await requestCurrentPosition();
+    if (!mountedRef.current) return;
+    setLocating(false);
+
+    if (result.ok) {
+      setLat(result.lat);
+      setLng(result.lng);
+      setAreaName((prev) => (prev.trim() ? prev : `My Current Area (${city.name})`));
+      return;
+    }
+
+    if (
+      cachedGpsCoords &&
+      (result.kind === 'position_unavailable' || result.kind === 'timeout')
+    ) {
+      setLat(cachedGpsCoords.lat);
+      setLng(cachedGpsCoords.lng);
+      setAreaName((prev) => (prev.trim() ? prev : `My Current Area (${city.name})`));
+      return;
+    }
+
+    setError(
+      formatGeolocationError(result.kind, {
+        fallbackHint: 'Or search a neighborhood / tap Use Map Center below.'
+      })
     );
   }
 

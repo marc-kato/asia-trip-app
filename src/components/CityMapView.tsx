@@ -60,6 +60,11 @@ import {
   getOfflineStorageStatus,
   loadCachedCityIds
 } from '../lib/mapCache';
+import {
+  classifyGeolocationError,
+  formatGeolocationError,
+  requestCurrentPosition
+} from '../lib/geolocation';
 import { loadSavedMapOrigin, saveMapOrigin, type SavedMapOrigin } from '../lib/mapOriginPrefs';
 import {
   buildCityMapPins,
@@ -536,11 +541,16 @@ export function CityMapView({
             mapRef.current.easeTo({ center: [longitude, latitude], zoom: Math.max(mapRef.current.getZoom(), 15.5), duration: 400 });
           }
         },
-        () => {
+        (err) => {
           if (!mountedRef.current) return;
-          setGpsStatus('GPS unavailable — you can still step through directions manually.');
+          const kind = classifyGeolocationError(err);
+          setGpsStatus(
+            formatGeolocationError(kind, {
+              fallbackHint: 'You can still step through directions manually.'
+            })
+          );
         },
-        { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 }
+        { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
       );
     }
   }
@@ -1157,33 +1167,30 @@ export function CityMapView({
     drawRouteOnMap(null, travelMode);
   }
 
-  function handleLocateMe() {
-    if (!('geolocation' in navigator)) {
-      setGpsStatus('GPS not supported on this device.');
-      return;
-    }
+  async function handleLocateMe() {
     const reqId = ++gpsRequestIdRef.current;
     setGpsStatus('Finding GPS…');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        if (!mountedRef.current || gpsRequestIdRef.current !== reqId) return;
-        const { latitude, longitude } = pos.coords;
-        const coords = { lat: latitude, lng: longitude };
-        gpsCoordsRef.current = coords;
-        useGpsOriginRef.current = true;
-        setGpsCoords(coords);
-        setUseGpsOrigin(true);
-        setRerouteTick((n) => n + 1);
-        setGpsStatus('GPS locked — distances now measured from your location');
-        placeOrMoveGpsDot(latitude, longitude);
-        mapRef.current?.flyTo({ center: [longitude, latitude], zoom: 14, duration: 600 });
-      },
-      () => {
-        if (!mountedRef.current || gpsRequestIdRef.current !== reqId) return;
-        setGpsStatus('Location permission denied or unavailable.');
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
+    const result = await requestCurrentPosition();
+    if (!mountedRef.current || gpsRequestIdRef.current !== reqId) return;
+
+    if (!result.ok) {
+      setGpsStatus(result.message);
+      return;
+    }
+
+    const coords = { lat: result.lat, lng: result.lng };
+    gpsCoordsRef.current = coords;
+    useGpsOriginRef.current = true;
+    setGpsCoords(coords);
+    setUseGpsOrigin(true);
+    setRerouteTick((n) => n + 1);
+    setGpsStatus(
+      result.usedFallback
+        ? 'Location locked (Wi-Fi/network) — distances now measured from your location'
+        : 'GPS locked — distances now measured from your location'
     );
+    placeOrMoveGpsDot(result.lat, result.lng);
+    mapRef.current?.flyTo({ center: [result.lng, result.lat], zoom: 14, duration: 600 });
   }
 
   const activeStep = route?.steps[currentStepIdx] ?? null;
@@ -2016,6 +2023,7 @@ export function CityMapView({
                 })()
               : null
           }
+          cachedGpsCoords={gpsCoords}
           onClose={() => setStartAreaModalOpen(false)}
           onSelectOrigin={(next) => applySavedOrigin(next)}
         />
